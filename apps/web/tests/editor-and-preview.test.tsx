@@ -663,4 +663,166 @@ describe('Conceito 3 (Issues #8, #9, #19 e #20) — Estúdio Modular 50/50, Abas
     expect(screen.getByRole('button', { name: 'Salvar' })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Enviar para revisão' })).toBeInTheDocument();
   });
+
+  it('abre item do acervo em modo virtual (lazy draft), fecha sem criar cópia e pede confirmação ao descartar alterações (#31)', async () => {
+    const createSpy = vi.fn();
+    const backSpy = vi.fn();
+
+    const createdDraft: Draft = {
+      ...baseDraft,
+      id: 'd-created-from-virtual',
+      title: 'A Guerra Civil na França (Revisada)',
+      payload: {
+        ...baseDraft.payload,
+        titulo: 'A Guerra Civil na França (Revisada)',
+      },
+    };
+
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (url: string | URL, init?: RequestInit) => {
+        const s = String(url);
+        if (s.includes('/api/site/content/')) {
+          return new Response(JSON.stringify({ items: [] }), {
+            status: 200,
+            headers: { 'Content-Type': 'application/json' },
+          });
+        }
+        if (s === '/api/drafts' && init?.method === 'POST') {
+          createSpy(JSON.parse(String(init.body)));
+          return new Response(JSON.stringify({ draft: createdDraft }), {
+            status: 201,
+            headers: { 'Content-Type': 'application/json' },
+          });
+        }
+        return new Response(JSON.stringify({ draft: createdDraft, comments: [] }), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        });
+      }),
+    );
+
+    const virtualDraft: Draft = {
+      ...baseDraft,
+      id: 'virtual:textos:a-guerra-civil-na-franca',
+    };
+
+    function VirtualHarness() {
+      const [current, setCurrent] = useState<Draft>(virtualDraft);
+      const [isVirtual, setIsVirtual] = useState(true);
+      return (
+        <ToastProvider>
+          <TextAnalysisEditor
+            draft={current}
+            currentUser={writer}
+            isVirtualDraft={isVirtual}
+            onBack={backSpy}
+            onDraftUpdated={setCurrent}
+            onVirtualDraftPromoted={(created) => {
+              setIsVirtual(false);
+              setCurrent(created);
+            }}
+          />
+        </ToastProvider>
+      );
+    }
+
+    const { unmount } = render(<VirtualHarness />);
+
+    // 1. Sem alterações: badge "Acervo Publicado", Salvar rascunho e Enviar desabilitados, Histórico oculto
+    expect(screen.getByText('Acervo Publicado')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Salvar rascunho' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'Enviar para revisão' })).toBeDisabled();
+    expect(screen.queryByRole('button', { name: 'Abrir histórico do documento' })).not.toBeInTheDocument();
+
+    // 2. Clicar em Fechar sem alterar nada fecha direto e não cria cópia no backend
+    fireEvent.click(screen.getByTestId('editor-close-button'));
+    expect(backSpy).toHaveBeenCalledTimes(1);
+    expect(screen.queryByTestId('editor-discard-panel')).not.toBeInTheDocument();
+    expect(createSpy).not.toHaveBeenCalled();
+
+    // 3. Alterar título muda estado para sujo; clicar em Fechar abre confirmação de descarte
+    fireEvent.change(screen.getByLabelText('Título'), {
+      target: { value: 'A Guerra Civil na França (Revisada)' },
+    });
+    expect(screen.getByText('Cópia não salva')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Salvar rascunho' })).toBeEnabled();
+
+    fireEvent.click(screen.getByTestId('editor-close-button'));
+    expect(backSpy).toHaveBeenCalledTimes(1);
+    const discardPanel = screen.getByTestId('editor-discard-panel');
+    expect(discardPanel).toHaveTextContent(/Deseja descartar as alterações/i);
+
+    // 4. "Continuar editando" mantém o editor aberto sem fechar
+    fireEvent.click(within(discardPanel).getByRole('button', { name: 'Continuar editando' }));
+    expect(screen.queryByTestId('editor-discard-panel')).not.toBeInTheDocument();
+    expect(backSpy).toHaveBeenCalledTimes(1);
+
+    // 5. Confirmar descarte fecha sem chamar POST /api/drafts
+    fireEvent.click(screen.getByTestId('editor-close-button'));
+    fireEvent.click(screen.getByTestId('confirm-discard-close'));
+    expect(backSpy).toHaveBeenCalledTimes(2);
+    expect(createSpy).not.toHaveBeenCalled();
+
+    // 6. Salvar rascunho após edição cria a cópia via POST /api/drafts e promove para rascunho real
+    unmount();
+    backSpy.mockClear();
+    render(<VirtualHarness />);
+    fireEvent.change(screen.getByLabelText('Título'), {
+      target: { value: 'A Guerra Civil na França (Revisada)' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Salvar rascunho' }));
+
+    await waitFor(() => expect(createSpy).toHaveBeenCalledTimes(1));
+    await waitFor(() =>
+      expect(screen.getByRole('button', { name: 'Abrir histórico do documento' })).toBeInTheDocument(),
+    );
+    expect(screen.getByRole('button', { name: 'Salvar' })).toBeInTheDocument();
+
+    // Após salvo, Fechar não pede confirmação de descarte
+    fireEvent.click(screen.getByTestId('editor-close-button'));
+    expect(backSpy).toHaveBeenCalledTimes(1);
+    expect(screen.queryByTestId('editor-discard-panel')).not.toBeInTheDocument();
+  });
+
+  it('pede confirmação ao fechar rascunho persistido com alterações não salvas (#31)', () => {
+    const backSpy = vi.fn();
+
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (url: string | URL) => {
+        if (String(url).includes('/api/site/content/')) {
+          return new Response(JSON.stringify({ items: [] }), {
+            status: 200,
+            headers: { 'Content-Type': 'application/json' },
+          });
+        }
+        return new Response(JSON.stringify({ draft: baseDraft, comments: [] }), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        });
+      }),
+    );
+
+    render(
+      <ToastProvider>
+        <TextAnalysisEditor
+          draft={baseDraft}
+          currentUser={writer}
+          onBack={backSpy}
+          onDraftUpdated={vi.fn()}
+        />
+      </ToastProvider>,
+    );
+
+    fireEvent.change(screen.getByLabelText('Título'), {
+      target: { value: 'Título modificado sem salvar' },
+    });
+    fireEvent.click(screen.getByTestId('editor-close-button'));
+    expect(screen.getByTestId('editor-discard-panel')).toBeInTheDocument();
+    expect(backSpy).not.toHaveBeenCalled();
+
+    fireEvent.click(screen.getByTestId('confirm-discard-close'));
+    expect(backSpy).toHaveBeenCalledTimes(1);
+  });
 });

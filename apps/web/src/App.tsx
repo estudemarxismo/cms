@@ -128,6 +128,8 @@ function AppShell() {
   const [categoryFilter, setCategoryFilter] = useState<string>('all');
   const [statusFilter, setStatusFilter] = useState<string>('all');
   const [activeDraft, setActiveDraft] = useState<Draft | null>(null);
+  const [activeDraftIsVirtual, setActiveDraftIsVirtual] = useState(false);
+  const [editorSessionKey, setEditorSessionKey] = useState<string>('');
   const [editorInitialTab, setEditorInitialTab] = useState<'editor' | 'metadata'>('editor');
   const [busyDraftId, setBusyDraftId] = useState<string | null>(null);
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
@@ -168,6 +170,20 @@ function AppShell() {
       });
   }, [loadAuthConfig]);
 
+  function openPersistedDraft(draft: Draft, tab: 'editor' | 'metadata' = 'editor') {
+    setActiveDraftIsVirtual(false);
+    setEditorSessionKey(draft.id);
+    setEditorInitialTab(tab);
+    setActiveDraft(draft);
+  }
+
+  function closeActiveDraft() {
+    setActiveDraft(null);
+    setActiveDraftIsVirtual(false);
+    setEditorSessionKey('');
+    setEditorInitialTab('editor');
+  }
+
   async function handleLogout() {
     setLoggingOut(true);
     try {
@@ -177,7 +193,7 @@ function AppShell() {
         return;
       }
       setSession(null);
-      setActiveDraft(null);
+      closeActiveDraft();
       setDrafts([]);
       setActiveSection('drafts');
       setStatusFilter('all');
@@ -207,7 +223,7 @@ function AppShell() {
       setSession(nextSession);
       setAuthNotice(null);
       setDevLoginEmail('');
-      setActiveDraft(null);
+      closeActiveDraft();
       setActiveSection('drafts');
       setStatusFilter('all');
       notify({
@@ -270,8 +286,7 @@ function AppShell() {
         bodyMdx: '## Introdução\n\nEscreva aqui o texto introdutório.',
       });
       setDrafts((prev) => [draft, ...prev]);
-      setEditorInitialTab('editor');
-      setActiveDraft(draft);
+      openPersistedDraft(draft, 'editor');
       notify({
         message: `Rascunho "${draft.title}" criado.`,
         tone: 'success',
@@ -302,8 +317,7 @@ function AppShell() {
               : 'Preencha os campos obrigatórios e a revisão de direitos autorais antes de enviar para revisão.',
           tone: 'error',
         });
-        setEditorInitialTab('metadata');
-        setActiveDraft(draft);
+        openPersistedDraft(draft, 'metadata');
         return;
       }
     }
@@ -653,7 +667,7 @@ function AppShell() {
             <button
               type="button"
               onClick={() => {
-                setActiveDraft(null);
+                closeActiveDraft();
                 setActiveSection('drafts');
               }}
               className="flex shrink-0 items-center gap-2.5 rounded-lg py-1 pr-2 text-left transition-opacity hover:opacity-85 focus-visible:outline-2 focus-visible:outline-[var(--accent)]"
@@ -686,7 +700,7 @@ function AppShell() {
                     type="button"
                     aria-current={isCurrent ? 'page' : undefined}
                     onClick={() => {
-                      setActiveDraft(null);
+                      closeActiveDraft();
                       setActiveSection(id);
                     }}
                     className="cms-nav-link h-full px-3.5 text-sm font-medium"
@@ -786,7 +800,7 @@ function AppShell() {
                     type="button"
                     aria-current={isCurrent ? 'page' : undefined}
                     onClick={() => {
-                      setActiveDraft(null);
+                      closeActiveDraft();
                       setActiveSection(id);
                       setMobileMenuOpen(false);
                     }}
@@ -822,23 +836,35 @@ function AppShell() {
       >
         {activeDraft ? (
           <TextAnalysisEditor
-            key={activeDraft.id}
+            key={editorSessionKey || activeDraft.id}
             draft={activeDraft}
             currentUser={user}
+            isVirtualDraft={activeDraftIsVirtual}
             initialTab={editorInitialTab}
             onBack={() => {
-              setActiveDraft(null);
-              setEditorInitialTab('editor');
+              closeActiveDraft();
               void loadDrafts();
             }}
             onDraftUpdated={(updated) => {
               setActiveDraft(updated);
-              setDrafts((prev) => prev.map((d) => (d.id === updated.id ? updated : d)));
+              setDrafts((prev) =>
+                prev.some((d) => d.id === updated.id)
+                  ? prev.map((d) => (d.id === updated.id ? updated : d))
+                  : [updated, ...prev],
+              );
+            }}
+            onVirtualDraftPromoted={(created) => {
+              setActiveDraftIsVirtual(false);
+              setActiveDraft(created);
+              setDrafts((prev) =>
+                prev.some((d) => d.id === created.id)
+                  ? prev.map((d) => (d.id === created.id ? created : d))
+                  : [created, ...prev],
+              );
             }}
             onDraftDeleted={(deletedId) => {
               setDrafts((prev) => prev.filter((d) => d.id !== deletedId));
-              setActiveDraft(null);
-              setEditorInitialTab('editor');
+              closeActiveDraft();
             }}
           />
         ) : activeSection === 'users' && permissions.canManageUsers ? (
@@ -849,10 +875,36 @@ function AppShell() {
           <SiteCatalogView
             canSync={permissions.canReview}
             canArchive={permissions.canReview}
-            onDraftCreated={(created) => {
-              setDrafts((prev) => [created, ...prev]);
+            onOpenCatalogEntry={(entry) => {
+              const now = new Date().toISOString();
+              const virtualKey = `virtual:${entry.type}:${entry.slug}`;
+              setActiveDraftIsVirtual(true);
+              setEditorSessionKey(virtualKey);
               setEditorInitialTab('editor');
-              setActiveDraft(created);
+              setActiveDraft({
+                id: virtualKey,
+                targetType: entry.type,
+                slug: entry.slug,
+                title: entry.title,
+                payload: { ...entry.data },
+                bodyMdx: entry.bodyMdx,
+                status: 'draft',
+                authorId: user.id,
+                authorName: user.name,
+                reviewerId: null,
+                prNumber: null,
+                prUrl: null,
+                createdAt: now,
+                updatedAt: now,
+              });
+            }}
+            onDraftCreated={(created) => {
+              setDrafts((prev) =>
+                prev.some((d) => d.id === created.id)
+                  ? prev.map((d) => (d.id === created.id ? created : d))
+                  : [created, ...prev],
+              );
+              openPersistedDraft(created, 'editor');
             }}
           />
         ) : activeSection === 'webmaster' && permissions.canManageWebmaster ? (
@@ -1051,8 +1103,7 @@ function AppShell() {
                                 <button
                                   type="button"
                                   onClick={() => {
-                                    setEditorInitialTab('editor');
-                                    setActiveDraft(d);
+                                    openPersistedDraft(d, 'editor');
                                   }}
                                   className="text-left font-display text-base font-semibold text-[var(--ink)] transition-colors hover:text-[var(--accent)] hover:underline focus-visible:outline-2 focus-visible:outline-[var(--accent)]"
                                 >
@@ -1220,8 +1271,7 @@ function AppShell() {
                                     title="Editar"
                                     aria-label={`Editar ${d.title}`}
                                     onClick={() => {
-                                      setEditorInitialTab('editor');
-                                      setActiveDraft(d);
+                                      openPersistedDraft(d, 'editor');
                                     }}
                                     className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-[var(--border-hairline)] bg-[var(--surface-pure)] text-[var(--ink-secondary)] transition-colors hover:border-[var(--accent)] hover:bg-[var(--accent-soft)] hover:text-[var(--accent)] disabled:opacity-50"
                                   >
@@ -1234,8 +1284,7 @@ function AppShell() {
                                     title="Visualizar (somente leitura)"
                                     aria-label={`Visualizar ${d.title}`}
                                     onClick={() => {
-                                      setEditorInitialTab('editor');
-                                      setActiveDraft(d);
+                                      openPersistedDraft(d, 'editor');
                                     }}
                                     className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-[var(--border-hairline)] bg-[var(--surface-pure)] text-[var(--ink-muted)] transition-colors hover:border-[var(--border-strong)] hover:text-[var(--ink)] disabled:opacity-50"
                                   >

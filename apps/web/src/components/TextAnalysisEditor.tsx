@@ -17,6 +17,7 @@ import {
   Send,
   Settings2,
   Trash2,
+  X,
   XCircle,
 } from 'lucide-react';
 import {
@@ -98,18 +99,22 @@ const WORKSPACE_TABS: {
 interface TextAnalysisEditorProps {
   draft: Draft;
   currentUser: User;
+  isVirtualDraft?: boolean;
   initialTab?: WorkspaceTab;
   onBack: () => void;
   onDraftUpdated: (draft: Draft) => void;
+  onVirtualDraftPromoted?: (draft: Draft) => void;
   onDraftDeleted?: (draftId: string) => void;
 }
 
 export function TextAnalysisEditor({
   draft,
   currentUser,
+  isVirtualDraft = false,
   initialTab = 'editor',
   onBack,
   onDraftUpdated,
+  onVirtualDraftPromoted,
   onDraftDeleted,
 }: TextAnalysisEditorProps) {
   const { notify } = useToast();
@@ -177,9 +182,14 @@ export function TextAnalysisEditor({
 
   // Estado de salvamento e envio
   const [saveState, setSaveState] = useState<'saved' | 'dirty' | 'saving' | 'error'>('saved');
-  const [saveMessage, setSaveMessage] = useState('Salvo automaticamente');
+  const [saveMessage, setSaveMessage] = useState(
+    isVirtualDraft
+      ? 'Visualizando acervo (nenhuma cópia criada ainda)'
+      : 'Salvo automaticamente',
+  );
   const [submittingAction, setSubmittingAction] = useState(false);
   const [confirmingDelete, setConfirmingDelete] = useState(false);
+  const [confirmingDiscard, setConfirmingDiscard] = useState(false);
   const [rejectPanelOpen, setRejectPanelOpen] = useState(false);
   const [rejectReason, setRejectReason] = useState('');
   const [reviewComments, setReviewComments] = useState<ReviewComment[]>(
@@ -188,12 +198,24 @@ export function TextAnalysisEditor({
   const [actionError, setActionError] = useState<string | null>(null);
   const [showValidationSummary, setShowValidationSummary] = useState(initialTab === 'metadata');
 
-  const isFirstRender = useRef(true);
+  const autosaveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const tabRefs = useRef<Partial<Record<WorkspaceTab, HTMLButtonElement | null>>>({});
 
   const availableActions = useMemo(
-    () => getAvailableDraftActions(currentUser, draft),
-    [currentUser, draft],
+    () =>
+      isVirtualDraft
+        ? {
+            canEdit: true,
+            canSubmitForReview: true,
+            canApprove: false,
+            canRequestChanges: false,
+            canArchive: false,
+            canRestore: false,
+            canDelete: false,
+            canRestoreDeleted: false,
+          }
+        : getAvailableDraftActions(currentUser, draft),
+    [currentUser, draft, isVirtualDraft],
   );
   const isLockedForWriter = !availableActions.canEdit;
 
@@ -209,6 +231,7 @@ export function TextAnalysisEditor({
   }, []);
 
   useEffect(() => {
+    if (isVirtualDraft) return;
     let active = true;
     void cmsApi
       .getDraft(draft.id)
@@ -226,7 +249,7 @@ export function TextAnalysisEditor({
     return () => {
       active = false;
     };
-  }, [draft.id]);
+  }, [draft.id, isVirtualDraft]);
 
   const formattedAutor = useMemo(() => formatAuthorsList(autores), [autores]);
   const combinedAuthorSlug = useMemo(() => {
@@ -359,25 +382,88 @@ export function TextAnalysisEditor({
     'revisao_direitos_autorais',
   ].filter((key) => Boolean(fieldErrors[key])).length;
 
-  async function persistNow(manual = false) {
-    if (isLockedForWriter) return;
+  const currentSnapshot = useMemo(
+    () =>
+      JSON.stringify({
+        slug,
+        payload: assembledPayload,
+        body: editableBody,
+      }),
+    [slug, assembledPayload, editableBody],
+  );
+  const lastSavedSnapshotRef = useRef<string>(currentSnapshot);
+  const isDirty = currentSnapshot !== lastSavedSnapshotRef.current;
+
+  function cancelPendingAutosave() {
+    if (autosaveTimerRef.current) {
+      clearTimeout(autosaveTimerRef.current);
+      autosaveTimerRef.current = null;
+    }
+  }
+
+  function handleRequestClose() {
+    cancelPendingAutosave();
+    if (isDirty) {
+      setConfirmingDelete(false);
+      setRejectPanelOpen(false);
+      setConfirmingDiscard(true);
+      return;
+    }
+    onBack();
+  }
+
+  async function persistNow(manual = false): Promise<Draft | null> {
+    if (isLockedForWriter) return draft;
+    cancelPendingAutosave();
     setSaveState('saving');
-    setSaveMessage('Salvando...');
+    setSaveMessage(isVirtualDraft ? 'Criando cópia em rascunho...' : 'Salvando...');
     setActionError(null);
+    const snapshotBeingSaved = currentSnapshot;
     try {
       const fullBodyMdx = recombineMdxImports(preservedImports, editableBody);
-      const res = await cmsApi.updateDraft(draft.id, {
-        slug: slug.trim() || draft.slug,
-        title: titulo.trim() || draft.title,
-        payload: assembledPayload,
-        bodyMdx: fullBodyMdx,
-      });
-      onDraftUpdated(res.draft);
-      setSaveState('saved');
-      setSaveMessage(`Salvo às ${new Date().toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' })}`);
-      if (manual) {
-        notify({ message: 'Rascunho salvo com sucesso.', tone: 'success' });
+      let persisted: Draft;
+      if (isVirtualDraft) {
+        const res = await cmsApi.createDraft({
+          targetType: draft.targetType,
+          slug: slug.trim() || draft.slug,
+          title: titulo.trim() || draft.title,
+          payload: assembledPayload,
+          bodyMdx: fullBodyMdx,
+        });
+        persisted = res.draft;
+        lastSavedSnapshotRef.current = snapshotBeingSaved;
+        setConfirmingDiscard(false);
+        if (onVirtualDraftPromoted) {
+          onVirtualDraftPromoted(persisted);
+        } else {
+          onDraftUpdated(persisted);
+        }
+      } else {
+        const res = await cmsApi.updateDraft(draft.id, {
+          slug: slug.trim() || draft.slug,
+          title: titulo.trim() || draft.title,
+          payload: assembledPayload,
+          bodyMdx: fullBodyMdx,
+        });
+        persisted = res.draft;
+        lastSavedSnapshotRef.current = snapshotBeingSaved;
+        setConfirmingDiscard(false);
+        onDraftUpdated(persisted);
       }
+
+      setSaveState('saved');
+      setSaveMessage(
+        `Salvo às ${new Date().toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' })}`,
+      );
+      if (manual) {
+        notify({
+          message: isVirtualDraft
+            ? 'Cópia em rascunho criada e salva com sucesso.'
+            : 'Rascunho salvo com sucesso.',
+          tone: 'success',
+        });
+      }
+      return persisted;
     } catch (err) {
       const msg = err instanceof ApiError ? err.message : 'Falha ao salvar alterações.';
       setSaveState('error');
@@ -386,24 +472,36 @@ export function TextAnalysisEditor({
       if (manual) {
         notify({ message: msg, tone: 'error' });
       }
+      return null;
     }
   }
 
-  // Autosave debounced (1200ms)
+  // Autosave debounced (1200ms) apenas para rascunhos já persistidos (em cópia virtual do acervo, só salva ao alterar e confirmar ou salvar)
   useEffect(() => {
-    if (isFirstRender.current) {
-      isFirstRender.current = false;
+    if (isLockedForWriter) return;
+    if (!isDirty) {
+      cancelPendingAutosave();
+      setSaveState('saved');
+      if (isVirtualDraft) {
+        setSaveMessage('Visualizando acervo (nenhuma cópia criada ainda)');
+      }
       return;
     }
-    if (isLockedForWriter) return;
 
     setSaveState('dirty');
+    if (isVirtualDraft) {
+      setSaveMessage('Alterações não salvas (salve para criar cópia em rascunho)');
+      return;
+    }
+
     setSaveMessage('Alterações pendentes...');
-    const timer = setTimeout(() => {
+    cancelPendingAutosave();
+    autosaveTimerRef.current = setTimeout(() => {
+      autosaveTimerRef.current = null;
       void persistNow(false);
     }, 1200);
-    return () => clearTimeout(timer);
-  }, [slug, assembledPayload, editableBody]);
+    return () => cancelPendingAutosave();
+  }, [currentSnapshot, isDirty, isLockedForWriter, isVirtualDraft]);
 
   async function handleSubmitForReview() {
     setShowValidationSummary(true);
@@ -419,8 +517,9 @@ export function TextAnalysisEditor({
 
     setSubmittingAction(true);
     try {
-      await persistNow(false);
-      const res = await cmsApi.transitionDraftStatus(draft.id, { status: 'in_review' });
+      const persisted = await persistNow(false);
+      if (!persisted) return;
+      const res = await cmsApi.transitionDraftStatus(persisted.id, { status: 'in_review' });
       onDraftUpdated(res.draft);
       notify({
         message: 'Rascunho enviado para a fila de revisão.',
@@ -564,11 +663,18 @@ export function TextAnalysisEditor({
     <div
       className="space-y-4"
       onKeyDown={(e) => {
+        if (e.key === 'Escape' && confirmingDiscard) {
+          e.preventDefault();
+          setConfirmingDiscard(false);
+          return;
+        }
         if (
           isPrimaryActionShortcut(e) &&
           !rejectPanelOpen &&
           !confirmingDelete &&
+          !confirmingDiscard &&
           availableActions.canEdit &&
+          !(isVirtualDraft && !isDirty) &&
           !submittingAction
         ) {
           e.preventDefault();
@@ -583,7 +689,7 @@ export function TextAnalysisEditor({
           <div className="flex flex-wrap items-center gap-1.5">
             <button
               type="button"
-              onClick={onBack}
+              onClick={handleRequestClose}
               className="inline-flex items-center gap-1 rounded-md px-1.5 py-1 font-medium text-[var(--ink-secondary)] transition-colors hover:bg-[var(--surface-subtle)] hover:text-[var(--ink)]"
             >
               <ArrowLeft className="h-3.5 w-3.5" aria-hidden="true" />
@@ -596,18 +702,24 @@ export function TextAnalysisEditor({
           </div>
 
           <div className="flex items-center gap-2">
-            <button
-              type="button"
-              title="Ver linha do tempo de criação, edição e revisão"
-              aria-label="Abrir histórico do documento"
-              onClick={() => setHistoryOpen(true)}
-              className="inline-flex items-center gap-1.5 rounded-full border border-[var(--border-hairline)] bg-[var(--surface-pure)] px-2.5 py-0.5 text-[11px] font-medium text-[var(--ink-secondary)] transition-colors hover:border-[var(--accent)] hover:text-[var(--accent)]"
-            >
-              <History className="h-3 w-3" aria-hidden="true" />
-              Histórico
-            </button>
+            {!isVirtualDraft && (
+              <button
+                type="button"
+                title="Ver linha do tempo de criação, edição e revisão"
+                aria-label="Abrir histórico do documento"
+                onClick={() => setHistoryOpen(true)}
+                className="inline-flex items-center gap-1.5 rounded-full border border-[var(--border-hairline)] bg-[var(--surface-pure)] px-2.5 py-0.5 text-[11px] font-medium text-[var(--ink-secondary)] transition-colors hover:border-[var(--accent)] hover:text-[var(--accent)]"
+              >
+                <History className="h-3 w-3" aria-hidden="true" />
+                Histórico
+              </button>
+            )}
             <span className="rounded-full border border-[var(--border-hairline)] bg-[var(--surface-pure)] px-2.5 py-0.5 font-mono text-[11px] text-[var(--ink-secondary)]">
-              {STATUS_LABELS[draft.status]}
+              {isVirtualDraft
+                ? isDirty
+                  ? 'Cópia não salva'
+                  : 'Acervo Publicado'
+                : STATUS_LABELS[draft.status]}
             </span>
           </div>
         </div>
@@ -708,22 +820,47 @@ export function TextAnalysisEditor({
             {availableActions.canEdit && (
               <button
                 type="button"
-                disabled={submittingAction}
-                title="Salvar alterações (Ctrl+Enter)"
+                disabled={submittingAction || (isVirtualDraft && !isDirty)}
+                title={
+                  isVirtualDraft && !isDirty
+                    ? 'Faça alguma alteração para criar uma cópia em rascunho'
+                    : 'Salvar alterações (Ctrl+Enter)'
+                }
                 onClick={() => void persistNow(true)}
-                className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--border-strong)] bg-[var(--surface-pure)] px-3 py-1.5 text-xs font-semibold text-[var(--ink)] transition-colors hover:border-[var(--ink-secondary)] disabled:opacity-60"
+                className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--border-strong)] bg-[var(--surface-pure)] px-3 py-1.5 text-xs font-semibold text-[var(--ink)] transition-colors hover:border-[var(--ink-secondary)] disabled:cursor-not-allowed disabled:opacity-50"
               >
                 <Save className="h-3.5 w-3.5" aria-hidden="true" />
-                Salvar
+                {isVirtualDraft ? 'Salvar rascunho' : 'Salvar'}
               </button>
             )}
+
+            <button
+              type="button"
+              data-testid="editor-close-button"
+              disabled={submittingAction}
+              title={
+                isDirty
+                  ? 'Fechar editor (há alterações não salvas)'
+                  : 'Fechar sem alterar nada'
+              }
+              onClick={handleRequestClose}
+              className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--border-hairline)] bg-[var(--surface-pure)] px-3 py-1.5 text-xs font-medium text-[var(--ink-secondary)] transition-colors hover:border-[var(--border-strong)] hover:bg-[var(--surface-subtle)] hover:text-[var(--ink)] disabled:opacity-60"
+            >
+              <X className="h-3.5 w-3.5" aria-hidden="true" />
+              Fechar
+            </button>
 
             {availableActions.canSubmitForReview && (
               <button
                 type="button"
-                disabled={submittingAction}
+                disabled={submittingAction || (isVirtualDraft && !isDirty)}
+                title={
+                  isVirtualDraft && !isDirty
+                    ? 'Faça alguma alteração antes de enviar para revisão'
+                    : undefined
+                }
                 onClick={() => void handleSubmitForReview()}
-                className="inline-flex items-center gap-1.5 rounded-lg bg-[var(--accent)] px-3.5 py-1.5 text-xs font-semibold text-white transition-colors hover:bg-[var(--accent-hover)] disabled:opacity-60"
+                className="inline-flex items-center gap-1.5 rounded-lg bg-[var(--accent)] px-3.5 py-1.5 text-xs font-semibold text-white transition-colors hover:bg-[var(--accent-hover)] disabled:cursor-not-allowed disabled:opacity-50"
               >
                 <Send className="h-3.5 w-3.5" aria-hidden="true" />
                 {submittingAction ? 'Enviando...' : 'Enviar para revisão'}
@@ -826,6 +963,47 @@ export function TextAnalysisEditor({
           </div>
         </div>
       </div>
+
+      {confirmingDiscard && (
+        <div
+          role="alertdialog"
+          aria-labelledby="discard-dialog-title"
+          data-testid="editor-discard-panel"
+          className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-amber-300 bg-amber-50/90 px-4 py-3 text-sm text-amber-950"
+        >
+          <div>
+            <p id="discard-dialog-title" className="font-semibold">
+              Há alterações não salvas. Deseja descartar as alterações?
+            </p>
+            <p className="mt-0.5 text-xs text-amber-900/90">
+              {isVirtualDraft
+                ? 'Se fechar agora, as alterações serão descartadas e nenhuma cópia em rascunho será criada.'
+                : 'Se fechar agora, as alterações feitas desde o último salvamento serão descartadas.'}
+            </p>
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={() => setConfirmingDiscard(false)}
+              className="rounded-lg border border-amber-300 bg-white px-3 py-1.5 text-xs font-medium text-amber-950 transition-colors hover:bg-amber-100"
+            >
+              Continuar editando
+            </button>
+            <button
+              type="button"
+              data-testid="confirm-discard-close"
+              onClick={() => {
+                cancelPendingAutosave();
+                setConfirmingDiscard(false);
+                onBack();
+              }}
+              className="rounded-lg bg-red-700 px-3 py-1.5 text-xs font-semibold text-white transition-colors hover:bg-red-800"
+            >
+              Descartar alterações e fechar
+            </button>
+          </div>
+        </div>
+      )}
 
       {rejectPanelOpen && availableActions.canRequestChanges && (
         <div

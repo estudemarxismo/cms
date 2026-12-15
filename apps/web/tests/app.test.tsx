@@ -672,4 +672,135 @@ describe('Fase 2.1, #19 e #20 (Conceito 3) — Navegação superior, RBAC, filtr
     expect(within(nextNav).queryByRole('button', { name: 'Equipe' })).not.toBeInTheDocument();
     expect(within(nextNav).queryByRole('button', { name: 'Webmaster' })).not.toBeInTheDocument();
   });
+
+  it('abre item do Acervo sem criar rascunho imediato e reutiliza rascunho aberto existente (#31)', async () => {
+    const escritor: User = {
+      id: 'u-esc',
+      email: 'clara@estudemarxismo.com.br',
+      name: 'Clara Escritora',
+      role: 'escritor',
+      active: true,
+      createdAt: '2026-12-15T00:00:00Z',
+      updatedAt: '2026-12-15T00:00:00Z',
+    };
+
+    const existingOpenDraft: Draft = {
+      id: 'd-open-existing',
+      targetType: 'textos',
+      slug: 'o-capital',
+      title: 'O Capital — Rascunho em andamento',
+      payload: {
+        titulo: 'O Capital — Rascunho em andamento',
+        resumo: 'Resumo do livro I.',
+        autor: 'Karl Marx',
+        autor_slug: 'karl-marx',
+        ano: 1867,
+        categoria_principal: 'economia-politica',
+        nivel_leitura: 'avancado',
+        tempo_leitura_min: 30,
+        licenca: 'Dominio Publico',
+        fonte_nome: 'Redação',
+        revisao_direitos_autorais: true,
+      },
+      bodyMdx: 'A riqueza das sociedades...',
+      status: 'draft',
+      authorId: 'u-esc',
+      reviewerId: null,
+      prNumber: null,
+      prUrl: null,
+      createdAt: '2026-12-15T00:00:00Z',
+      updatedAt: '2026-12-15T00:00:00Z',
+    };
+
+    const createDraftSpy = vi.fn();
+
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (url: string | URL, init?: RequestInit) => {
+        const s = String(url);
+        if (s === '/api/health') return mockJson({ status: 'ok' });
+        if (s === '/api/me') return mockJson({ user: escritor, permissions: ROLE_PERMISSIONS.escritor });
+        if (s === '/api/site/content/textos') {
+          return mockJson({
+            items: [
+              {
+                type: 'textos',
+                slug: 'manifesto',
+                title: 'Manifesto Comunista',
+                relativePath: 'src/content/textos/pt-br/manifesto.mdx',
+                data: { categoria_principal: 'materialismo-historico' },
+              },
+              {
+                type: 'textos',
+                slug: 'o-capital',
+                title: 'O Capital',
+                relativePath: 'src/content/textos/pt-br/o-capital.mdx',
+                data: { categoria_principal: 'economia-politica' },
+              },
+            ],
+          });
+        }
+        if (s === '/api/site/content/textos/manifesto') {
+          return mockJson({
+            entry: {
+              type: 'textos',
+              slug: 'manifesto',
+              title: 'Manifesto Comunista',
+              relativePath: 'src/content/textos/pt-br/manifesto.mdx',
+              data: {
+                titulo: 'Manifesto Comunista',
+                resumo: 'Texto de 1848.',
+                autor: 'Karl Marx e Friedrich Engels',
+                autor_slug: 'karl-marx-friedrich-engels',
+                ano: 1848,
+                categoria_principal: 'materialismo-historico',
+                nivel_leitura: 'iniciante',
+                tempo_leitura_min: 14,
+                licenca: 'Dominio Publico',
+                fonte_nome: 'Redação',
+                revisao_direitos_autorais: true,
+              },
+              bodyMdx: 'Um espectro ronda a Europa.',
+              raw: '',
+            },
+          });
+        }
+        if (s === '/api/site/content/glossario') return mockJson({ items: [] });
+        if (s === '/api/drafts' && init?.method === 'POST') {
+          createDraftSpy(JSON.parse(String(init.body)));
+          return mockJson({ draft: { ...existingOpenDraft, id: 'd-new-manifesto', slug: 'manifesto' } }, 201);
+        }
+        if (s.endsWith(`/api/drafts/${existingOpenDraft.id}`)) {
+          return mockJson({ draft: existingOpenDraft, comments: [] });
+        }
+        if (s.startsWith('/api/drafts')) {
+          return mockJson({ drafts: [existingOpenDraft] });
+        }
+        return mockJson({});
+      }),
+    );
+
+    render(<App />);
+    const nav = await screen.findByRole('navigation', { name: 'Navegação do CMS' });
+    fireEvent.click(within(nav).getByRole('button', { name: 'Acervo' }));
+
+    // 1. Abrir Manifesto Comunista não cria cópia no backend
+    fireEvent.click(await screen.findByRole('button', { name: 'Manifesto Comunista' }));
+    await waitFor(() => expect(screen.getByText('Acervo Publicado')).toBeInTheDocument());
+    expect(createDraftSpy).not.toHaveBeenCalled();
+
+    // Fechar sem alterar retorna ao Acervo sem criar cópia
+    fireEvent.click(screen.getByTestId('editor-close-button'));
+    await waitFor(() =>
+      expect(screen.getByRole('heading', { name: 'Acervo Publicado' })).toBeInTheDocument(),
+    );
+    expect(createDraftSpy).not.toHaveBeenCalled();
+
+    // 2. Abrir O Capital reutiliza o rascunho já aberto em andamento sem criar outro
+    fireEvent.click(screen.getByRole('button', { name: 'O Capital' }));
+    await waitFor(() =>
+      expect(screen.getByDisplayValue('O Capital — Rascunho em andamento')).toBeInTheDocument(),
+    );
+    expect(createDraftSpy).not.toHaveBeenCalled();
+  });
 });

@@ -1,4 +1,6 @@
-import { dirname, join } from 'node:path';
+import { existsSync } from 'node:fs';
+import { dirname, isAbsolute, join, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { serve } from '@hono/node-server';
 import { createApp } from './app.js';
 import { createCloudflareAccessVerifier } from './auth/cloudflare-access.js';
@@ -6,11 +8,33 @@ import { createDatabase } from './db/client.js';
 import { createGitHubAppClient } from './git/github-app.js';
 import { SiteRepoService } from './git/site-repo.js';
 
+const apiPackageDir = resolve(dirname(fileURLToPath(import.meta.url)), '..');
+const invokeCwd = process.env.INIT_CWD?.trim() || process.cwd();
+
+function resolveRuntimePath(rawPath: string): string {
+  if (rawPath === ':memory:') return ':memory:';
+  if (isAbsolute(rawPath)) return resolve(rawPath);
+  const fromInvokeCwd = resolve(invokeCwd, rawPath);
+  const fromApiDir = resolve(apiPackageDir, rawPath);
+  if (existsSync(fromInvokeCwd)) return fromInvokeCwd;
+  if (existsSync(fromApiDir)) return fromApiDir;
+  return fromInvokeCwd;
+}
+
 const port = Number(process.env.PORT ?? 3000);
 const nodeEnv = process.env.NODE_ENV ?? 'development';
-const dbPath = process.env.DATABASE_PATH ?? '/data/cms.db';
-const mediaDir = process.env.MEDIA_STORAGE_DIR ?? join(dirname(dbPath), 'uploads');
-const siteRepoPath = process.env.SITE_REPO_PATH ?? '/workspace/site';
+const rawDbPath =
+  process.env.DATABASE_PATH?.trim() ||
+  (nodeEnv === 'production' ? '/data/cms.db' : join(apiPackageDir, 'data', 'cms-dev.db'));
+const resolvedDbPath = resolveRuntimePath(rawDbPath);
+const mediaDir = process.env.MEDIA_STORAGE_DIR?.trim()
+  ? resolveRuntimePath(process.env.MEDIA_STORAGE_DIR.trim())
+  : resolvedDbPath === ':memory:'
+    ? join(apiPackageDir, 'data', 'uploads')
+    : join(dirname(resolvedDbPath), 'uploads');
+const siteRepoPath = process.env.SITE_REPO_PATH?.trim()
+  ? resolveRuntimePath(process.env.SITE_REPO_PATH.trim())
+  : '/workspace/site';
 const siteRepoRemote =
   process.env.SITE_REPO_REMOTE ?? 'https://github.com/estudemarxismo/site.git';
 const teamDomain = process.env.CF_ACCESS_TEAM_DOMAIN?.trim();
@@ -19,7 +43,7 @@ const githubAppId = process.env.GITHUB_APP_ID?.trim();
 const githubInstallationId = process.env.GITHUB_APP_INSTALLATION_ID?.trim();
 const githubPrivateKeyBase64 = process.env.GITHUB_APP_PRIVATE_KEY_BASE64?.trim();
 
-const { db } = createDatabase(dbPath, {
+const { db, migrationResult } = createDatabase(resolvedDbPath, {
   initialWebmasterEmail: process.env.INITIAL_WEBMASTER_EMAIL,
 });
 
@@ -56,4 +80,7 @@ const app = createApp({
 
 serve({ fetch: app.fetch, port }, (info) => {
   console.log(`Estude Marxismo CMS API listening on http://0.0.0.0:${info.port}`);
+  console.log(
+    `SQLite database: ${resolvedDbPath}${migrationResult.migratedFromLegacy ? ' (migrado do esquema legado com sucesso)' : ''}`,
+  );
 });

@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
-import { Archive, Pencil, RefreshCw, RotateCcw, Search, Trash2 } from 'lucide-react';
+import { Archive, Eye, Pencil, RefreshCw, RotateCcw, Search, Trash2 } from 'lucide-react';
 import {
   CATEGORY_META,
   CONTENT_TYPES,
@@ -9,7 +9,7 @@ import {
   type ContentType,
   type Draft,
 } from '@estudemarxismo/shared';
-import { ApiError, cmsApi, type SiteContentSummary } from '../lib/api.js';
+import { ApiError, cmsApi, type SiteContentEntry, type SiteContentSummary } from '../lib/api.js';
 import { useToast } from './ToastProvider.js';
 
 const TYPE_LABELS: Record<ContentType, string> = {
@@ -24,9 +24,17 @@ interface SiteCatalogViewProps {
   canSync: boolean;
   canArchive: boolean;
   onDraftCreated: (draft: Draft) => void;
+  onOpenCatalogEntry?: (entry: SiteContentEntry) => void;
 }
 
-export function SiteCatalogView({ canSync, canArchive, onDraftCreated }: SiteCatalogViewProps) {
+const OPEN_DRAFT_STATUSES = new Set(['draft', 'in_review', 'changes_requested', 'pr_open']);
+
+export function SiteCatalogView({
+  canSync,
+  canArchive,
+  onDraftCreated,
+  onOpenCatalogEntry,
+}: SiteCatalogViewProps) {
   const { notify } = useToast();
   const [selectedType, setSelectedType] = useState<ContentType>('textos');
   const [categoryFilter, setCategoryFilter] = useState<string>('all');
@@ -80,10 +88,67 @@ export function SiteCatalogView({ canSync, canArchive, onDraftCreated }: SiteCat
     }
   }
 
+  async function findExistingOpenDraft(type: ContentType, slug: string): Promise<Draft | null> {
+    try {
+      const res = await cmsApi.listDrafts({ targetType: type });
+      return (
+        res.drafts.find(
+          (d) => d.slug === slug && !d.deletedAt && OPEN_DRAFT_STATUSES.has(d.status),
+        ) ?? null
+      );
+    } catch {
+      return null;
+    }
+  }
+
+  async function handleOpenForReadOrEdit(item: SiteContentSummary) {
+    setCopyingSlug(item.slug);
+    setConfirmDeleteSlug(null);
+    setError(null);
+    try {
+      const existingOpen = await findExistingOpenDraft(item.type, item.slug);
+      if (existingOpen) {
+        notify({
+          message: `Abrindo rascunho já em andamento para "${existingOpen.title}".`,
+          tone: 'info',
+        });
+        onDraftCreated(existingOpen);
+        return;
+      }
+
+      const { entry } = await cmsApi.getSiteContent(item.type, item.slug);
+      if (onOpenCatalogEntry) {
+        onOpenCatalogEntry(entry);
+        return;
+      }
+
+      // Fallback para callers que não informarem onOpenCatalogEntry
+      const { draft } = await cmsApi.createDraft({
+        targetType: item.type,
+        slug: item.slug,
+        title: entry.title,
+        payload: { ...entry.data },
+        bodyMdx: entry.bodyMdx,
+      });
+      onDraftCreated(draft);
+    } catch (err) {
+      const msg = err instanceof ApiError ? err.message : 'Falha ao abrir conteúdo do acervo.';
+      setError(msg);
+      notify({ message: msg, tone: 'error' });
+    } finally {
+      setCopyingSlug(null);
+    }
+  }
+
   async function handleCloneToDraft(
     item: SiteContentSummary,
     mode: 'edit' | 'archive' | 'soft_delete' | 'restore' = 'edit',
   ) {
+    if (mode === 'edit') {
+      await handleOpenForReadOrEdit(item);
+      return;
+    }
+
     setCopyingSlug(item.slug);
     setConfirmDeleteSlug(null);
     setError(null);
@@ -104,18 +169,30 @@ export function SiteCatalogView({ canSync, canArchive, onDraftCreated }: SiteCat
         delete nextPayload.deleted_at;
       }
 
-      const { draft } = await cmsApi.createDraft({
-        targetType: item.type,
-        slug: item.slug,
-        title: entry.title,
-        payload: nextPayload,
-        bodyMdx: entry.bodyMdx,
-      });
-      const modeMessages: Record<typeof mode, string> = {
-        edit: `Cópia editorial criada para "${entry.title}".`,
-        archive: `Rascunho de arquivamento criado para "${entry.title}" (status: arquivado, arquivo preservado no Git).`,
-        soft_delete: `Rascunho de exclusão lógica (Soft Delete) criado para "${entry.title}" (status: excluido, arquivo preservado no Git).`,
-        restore: `Rascunho de restauração criado para "${entry.title}" (status: publicado).`,
+      const existingOpen = await findExistingOpenDraft(item.type, item.slug);
+      let draft: Draft;
+      if (existingOpen) {
+        const updated = await cmsApi.updateDraft(existingOpen.id, {
+          title: entry.title,
+          payload: nextPayload,
+          bodyMdx: entry.bodyMdx,
+        });
+        draft = updated.draft;
+      } else {
+        const created = await cmsApi.createDraft({
+          targetType: item.type,
+          slug: item.slug,
+          title: entry.title,
+          payload: nextPayload,
+          bodyMdx: entry.bodyMdx,
+        });
+        draft = created.draft;
+      }
+
+      const modeMessages: Record<'archive' | 'soft_delete' | 'restore', string> = {
+        archive: `Rascunho de arquivamento preparado para "${entry.title}" (status: arquivado, arquivo preservado no Git).`,
+        soft_delete: `Rascunho de exclusão lógica (Soft Delete) preparado para "${entry.title}" (status: excluido, arquivo preservado no Git).`,
+        restore: `Rascunho de restauração preparado para "${entry.title}" (status: publicado).`,
       };
       notify({
         message: modeMessages[mode],
@@ -153,8 +230,8 @@ export function SiteCatalogView({ canSync, canArchive, onDraftCreated }: SiteCat
             Acervo Publicado
           </h2>
           <p className="mt-1 text-sm text-[var(--ink-muted)]">
-            Clone espelhado de <code>estudemarxismo/site</code>. Crie uma cópia editorial para
-            propor revisões via Pull Request.
+            Clone espelhado de <code>estudemarxismo/site</code>. Abra qualquer item para visualizar
+            — uma cópia em rascunho só será criada se você alterar e salvar.
           </p>
         </div>
 
@@ -352,7 +429,18 @@ export function SiteCatalogView({ canSync, canArchive, onDraftCreated }: SiteCat
                         <button
                           type="button"
                           disabled={copyingSlug === item.slug}
-                          title="Editar (criar cópia em rascunho)"
+                          title="Visualizar ou editar (só cria cópia se você alterar e salvar)"
+                          aria-label={`Abrir ${item.title}`}
+                          onClick={() => void handleCloneToDraft(item, 'edit')}
+                          className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-[var(--border-hairline)] bg-[var(--surface-pure)] text-[var(--ink-secondary)] transition-colors hover:border-[var(--accent)] hover:bg-[var(--accent-soft)] hover:text-[var(--accent)] disabled:opacity-60"
+                        >
+                          <Eye className="h-3.5 w-3.5" aria-hidden="true" />
+                        </button>
+
+                        <button
+                          type="button"
+                          disabled={copyingSlug === item.slug}
+                          title="Editar (cria cópia em rascunho ao salvar alterações)"
                           aria-label={`Editar ${item.title}`}
                           onClick={() => void handleCloneToDraft(item, 'edit')}
                           className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-[var(--border-hairline)] bg-[var(--surface-pure)] text-[var(--ink-secondary)] transition-colors hover:border-[var(--accent)] hover:bg-[var(--accent-soft)] hover:text-[var(--accent)] disabled:opacity-60"
