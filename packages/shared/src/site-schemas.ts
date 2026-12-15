@@ -25,7 +25,7 @@ export type PerfilTrilha = (typeof PERFIS_TRILHA)[number];
 export const LICENCAS = ['Dominio Publico', 'CC BY-SA 4.0'] as const;
 export type LicencaConteudo = (typeof LICENCAS)[number];
 
-export const STATUS_CONTEUDO = ['rascunho', 'publicado'] as const;
+export const STATUS_CONTEUDO = ['rascunho', 'publicado', 'arquivado', 'excluido'] as const;
 export type StatusConteudo = (typeof STATUS_CONTEUDO)[number];
 
 export const IDIOMAS = ['pt-br', 'es', 'en'] as const;
@@ -58,8 +58,70 @@ const slugString = z
   .min(1, 'O slug é obrigatório.')
   .regex(/^[a-z0-9]+(?:-[a-z0-9]+)*$/, 'Use apenas slug em minúsculas com hífens (ex.: o-capital).');
 
+export const authorRefSchema = z.object({
+  nome: z.string().trim().min(2, 'Informe o nome do autor (mín. 2 caracteres).'),
+  slug: slugString,
+});
+export type AuthorRef = z.infer<typeof authorRefSchema>;
+
+export function slugifyAuthorName(name: string): string {
+  return name
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-+|-+$/g, '')
+    .slice(0, 120);
+}
+
+export function formatAuthorsList(authors: Pick<AuthorRef, 'nome'>[]): string {
+  const names = authors.map((a) => a.nome.trim()).filter(Boolean);
+  if (names.length === 0) return '';
+  if (names.length === 1) return names[0];
+  if (names.length === 2) return `${names[0]} e ${names[1]}`;
+  return `${names.slice(0, -1).join(', ')} e ${names[names.length - 1]}`;
+}
+
+export function parseAuthorsFromPayload(payload: Record<string, unknown>): AuthorRef[] {
+  const rawList = payload.autores;
+  if (Array.isArray(rawList) && rawList.length > 0) {
+    const valid: AuthorRef[] = [];
+    for (const item of rawList) {
+      if (typeof item === 'string') {
+        const nome = item.trim();
+        if (nome) valid.push({ nome, slug: slugifyAuthorName(nome) || 'autor' });
+      } else if (item && typeof item === 'object') {
+        const obj = item as { nome?: unknown; slug?: unknown };
+        const nome = typeof obj.nome === 'string' ? obj.nome.trim() : '';
+        const slugRaw = typeof obj.slug === 'string' ? obj.slug.trim() : '';
+        if (nome) {
+          valid.push({ nome, slug: slugRaw || slugifyAuthorName(nome) || 'autor' });
+        }
+      }
+    }
+    if (valid.length > 0) return valid;
+  }
+
+  const rawAuthor = typeof payload.autor === 'string' ? payload.autor.trim() : '';
+  const rawSlug = typeof payload.autor_slug === 'string' ? payload.autor_slug.trim() : '';
+  if (!rawAuthor) return [];
+
+  // Divide automaticamente autores compostos (ex.: "Karl Marx e Friedrich Engels" ou "A, B e C")
+  const parts = rawAuthor
+    .split(/\s*(?:,|;|\se\s|\s&\s)\s*/i)
+    .map((p) => p.trim())
+    .filter((p) => p.length >= 2);
+
+  if (parts.length > 1) {
+    return parts.map((nome) => ({ nome, slug: slugifyAuthorName(nome) || 'autor' }));
+  }
+
+  return [{ nome: rawAuthor, slug: rawSlug || slugifyAuthorName(rawAuthor) || 'autor' }];
+}
+
 const provenanceFields = {
   status: z.enum(STATUS_CONTEUDO).default('publicado'),
+  deleted_at: z.string().datetime().optional(),
   licenca: z.enum(LICENCAS),
   fonte_nome: z.string().min(2, 'Informe o nome da fonte.'),
   fonte_url: z.string().url('Informe uma URL válida em fonte_url.').optional(),
@@ -133,8 +195,9 @@ export const textoSchema = z
     titulo: z.string().min(3, 'O título deve ter pelo menos 3 caracteres.'),
     titulo_curto: z.string().min(2).optional(),
     resumo: z.string().min(10, 'O resumo deve ter pelo menos 10 caracteres.'),
-    autor: z.string().min(2, 'Informe o autor.'),
+    autor: z.string().min(2, 'Informe ao menos um autor.'),
     autor_slug: slugString,
+    autores: z.array(authorRefSchema).min(1, 'Adicione pelo menos um autor.').optional(),
     ano: z.number().int().min(1700).max(2100),
     idioma: z.enum(IDIOMAS).default('pt-br'),
     categoria_principal: z.enum(CATEGORIAS_PRINCIPAIS),
@@ -241,6 +304,7 @@ export const analiseSchema = z
     resumo: z.string().min(10),
     autor: z.string().min(2),
     autor_slug: slugString,
+    autores: z.array(authorRefSchema).min(1, 'Adicione pelo menos um autor.').optional(),
     ano: z.number().int().min(1700).max(2100),
     idioma: z.enum(IDIOMAS).default('pt-br'),
     categoria_principal: z.enum(CATEGORIAS_PRINCIPAIS),

@@ -4,6 +4,8 @@ import {
   CONTENT_TYPES,
   USER_ROLES,
   WEBMASTER_AREAS,
+  formatAuthorsList,
+  parseAuthorsFromPayload,
   resolveContentRelativePath,
   validateSiteContentPayload,
 } from '../src/index.js';
@@ -87,5 +89,62 @@ describe('@estudemarxismo/shared contratos base e schemas do site', () => {
         'índice válido',
       );
     }
+
+    // Soft Delete no site: aceita status "arquivado" e "excluido" + deleted_at ISO
+    const softDeletedSite = validateSiteContentPayload('textos', {
+      titulo: 'Obra Despublicada Logicamente',
+      resumo: 'Registro preservado no Git com status excluido para nunca haver remoção física.',
+      autor: 'Karl Marx',
+      autor_slug: 'karl-marx',
+      ano: 1848,
+      categoria_principal: 'materialismo-historico',
+      nivel_leitura: 'iniciante',
+      tempo_leitura_min: 10,
+      status: 'excluido',
+      deleted_at: '2026-12-15T14:00:00.000Z',
+      licenca: 'Dominio Publico',
+      fonte_nome: 'Redação Estude Marxismo',
+      revisao_direitos_autorais: true,
+    });
+    expect(softDeletedSite.success).toBe(true);
+
+    // Múltiplos autores (#27): formatação, parsing retrocompatível e validação Zod
+    expect(
+      formatAuthorsList([
+        { nome: 'Karl Marx' },
+        { nome: 'Friedrich Engels' },
+        { nome: 'Vladimir Lenin' },
+      ]),
+    ).toBe('Karl Marx, Friedrich Engels e Vladimir Lenin');
+
+    expect(
+      parseAuthorsFromPayload({
+        autor: 'Karl Marx e Friedrich Engels',
+        autor_slug: 'marx-engels',
+      }),
+    ).toEqual([
+      { nome: 'Karl Marx', slug: 'karl-marx' },
+      { nome: 'Friedrich Engels', slug: 'friedrich-engels' },
+    ]);
+
+    const multiAuthorValid = validateSiteContentPayload('textos', {
+      titulo: 'Manifesto do Partido Comunista',
+      resumo: 'Obra fundadora do materialismo histórico escrita em coautoria em 1848.',
+      autor: 'Karl Marx e Friedrich Engels',
+      autor_slug: 'karl-marx-friedrich-engels',
+      autores: [
+        { nome: 'Karl Marx', slug: 'karl-marx' },
+        { nome: 'Friedrich Engels', slug: 'friedrich-engels' },
+      ],
+      ano: 1848,
+      categoria_principal: 'materialismo-historico',
+      nivel_leitura: 'iniciante',
+      tempo_leitura_min: 14,
+      status: 'publicado',
+      licenca: 'Dominio Publico',
+      fonte_nome: 'Redação Estude Marxismo',
+      revisao_direitos_autorais: true,
+    });
+    expect(multiAuthorValid.success).toBe(true);
   });
 });

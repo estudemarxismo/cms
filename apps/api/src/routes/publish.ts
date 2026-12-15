@@ -36,7 +36,7 @@ export function createPublishRouter(options: PublishRouterOptions) {
 
     const id = c.req.param('id');
     const row = await options.db.select().from(drafts).where(eq(drafts.id, id)).get();
-    if (!row) {
+    if (!row || row.deletedAt) {
       return c.json({ error: 'DRAFT_NOT_FOUND', message: 'Rascunho não encontrado.' }, 404);
     }
 
@@ -112,6 +112,7 @@ export function createPublishRouter(options: PublishRouterOptions) {
       .set({
         status: 'pr_open',
         reviewerId: actor.id,
+        lastReviewedAt: now,
         prNumber: pr.number,
         prUrl: pr.url,
         updatedAt: now,
@@ -153,7 +154,7 @@ export function createPublishRouter(options: PublishRouterOptions) {
 
     const id = c.req.param('id');
     const row = await options.db.select().from(drafts).where(eq(drafts.id, id)).get();
-    if (!row || !row.prNumber) {
+    if (!row || row.deletedAt || !row.prNumber) {
       return c.json(
         { error: 'PR_NOT_FOUND', message: 'Rascunho sem Pull Request associado.' },
         404,

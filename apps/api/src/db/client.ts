@@ -33,9 +33,14 @@ CREATE TABLE IF NOT EXISTS drafts (
   body_mdx TEXT NOT NULL DEFAULT '',
   status TEXT NOT NULL DEFAULT 'draft',
   author_id TEXT NOT NULL REFERENCES users(id),
+  last_edited_by TEXT REFERENCES users(id),
+  last_edited_at TEXT,
   reviewer_id TEXT REFERENCES users(id),
+  last_reviewed_at TEXT,
   pr_number INTEGER,
   pr_url TEXT,
+  deleted_at TEXT,
+  deleted_by TEXT REFERENCES users(id),
   created_at TEXT NOT NULL,
   updated_at TEXT NOT NULL
 );
@@ -46,9 +51,10 @@ CREATE INDEX IF NOT EXISTS idx_drafts_target_slug ON drafts(target_type, slug);
 
 CREATE TABLE IF NOT EXISTS review_comments (
   id TEXT PRIMARY KEY,
-  draft_id TEXT NOT NULL REFERENCES drafts(id) ON DELETE CASCADE,
+  draft_id TEXT NOT NULL REFERENCES drafts(id),
   author_id TEXT NOT NULL REFERENCES users(id),
   body TEXT NOT NULL,
+  deleted_at TEXT,
   created_at TEXT NOT NULL
 );
 
@@ -67,7 +73,38 @@ CREATE TABLE IF NOT EXISTS audit_logs (
 
 CREATE INDEX IF NOT EXISTS idx_audit_logs_entity ON audit_logs(entity_type, entity_id);
 CREATE INDEX IF NOT EXISTS idx_audit_logs_created ON audit_logs(created_at);
+
+CREATE TABLE IF NOT EXISTS media_assets (
+  id TEXT PRIMARY KEY,
+  filename TEXT NOT NULL UNIQUE,
+  original_name TEXT NOT NULL,
+  mime_type TEXT NOT NULL,
+  extension TEXT NOT NULL,
+  kind TEXT NOT NULL,
+  size_bytes INTEGER NOT NULL,
+  alt_text TEXT NOT NULL DEFAULT '',
+  storage_path TEXT NOT NULL,
+  uploaded_by TEXT NOT NULL REFERENCES users(id),
+  deleted_at TEXT,
+  deleted_by TEXT REFERENCES users(id),
+  created_at TEXT NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_media_assets_kind ON media_assets(kind);
+CREATE INDEX IF NOT EXISTS idx_media_assets_created ON media_assets(created_at);
 `;
+
+function ensureColumnExists(
+  sqlite: DatabaseSync,
+  table: 'drafts' | 'review_comments' | 'media_assets',
+  column: string,
+  definition: string,
+) {
+  const columns = sqlite.prepare(`PRAGMA table_info(${table})`).all() as { name: string }[];
+  if (!columns.some((col) => col.name === column)) {
+    sqlite.exec(`ALTER TABLE ${table} ADD COLUMN ${column} ${definition};`);
+  }
+}
 
 export function createDatabase(
   dbPath: string,
@@ -83,6 +120,18 @@ export function createDatabase(
   }
   sqlite.exec('PRAGMA foreign_keys = ON;');
   sqlite.exec(MIGRATION_SQL);
+
+  // Migração segura para bancos SQLite já existentes (Soft Delete e rastreabilidade editorial)
+  ensureColumnExists(sqlite, 'drafts', 'deleted_at', 'TEXT');
+  ensureColumnExists(sqlite, 'drafts', 'deleted_by', 'TEXT REFERENCES users(id)');
+  ensureColumnExists(sqlite, 'drafts', 'last_edited_by', 'TEXT REFERENCES users(id)');
+  ensureColumnExists(sqlite, 'drafts', 'last_edited_at', 'TEXT');
+  ensureColumnExists(sqlite, 'drafts', 'last_reviewed_at', 'TEXT');
+  ensureColumnExists(sqlite, 'review_comments', 'deleted_at', 'TEXT');
+  ensureColumnExists(sqlite, 'media_assets', 'deleted_at', 'TEXT');
+  ensureColumnExists(sqlite, 'media_assets', 'deleted_by', 'TEXT REFERENCES users(id)');
+  sqlite.exec('CREATE INDEX IF NOT EXISTS idx_drafts_deleted_at ON drafts(deleted_at);');
+  sqlite.exec('CREATE INDEX IF NOT EXISTS idx_media_assets_deleted_at ON media_assets(deleted_at);');
 
   const db = drizzle(
     async (sql, params, method) => {

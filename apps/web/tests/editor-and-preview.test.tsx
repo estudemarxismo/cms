@@ -1,0 +1,666 @@
+// @vitest-environment jsdom
+import '@testing-library/jest-dom/vitest';
+import { useState } from 'react';
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
+import type { Draft, User } from '@estudemarxismo/shared';
+import { TextAnalysisEditor } from '../src/components/TextAnalysisEditor.js';
+import { ToastProvider } from '../src/components/ToastProvider.js';
+
+beforeAll(() => {
+  // jsdom não implementa getClientRects/getBoundingClientRect em Range/Text (usado pelo ProseMirror scrollIntoView)
+  const emptyRectList = {
+    length: 0,
+    item: () => null,
+    [Symbol.iterator]: function* () {},
+  } as unknown as DOMRectList;
+  const emptyRect = {
+    x: 0,
+    y: 0,
+    top: 0,
+    left: 0,
+    bottom: 0,
+    right: 0,
+    width: 0,
+    height: 0,
+    toJSON: () => ({}),
+  } as DOMRect;
+
+  if (!Range.prototype.getClientRects) Range.prototype.getClientRects = () => emptyRectList;
+  if (!Range.prototype.getBoundingClientRect) Range.prototype.getBoundingClientRect = () => emptyRect;
+  if (!HTMLElement.prototype.getClientRects) HTMLElement.prototype.getClientRects = () => emptyRectList;
+  if (typeof Text !== 'undefined' && !(Text.prototype as unknown as { getClientRects?: unknown }).getClientRects) {
+    (Text.prototype as unknown as { getClientRects: () => DOMRectList }).getClientRects = () =>
+      emptyRectList;
+  }
+});
+
+afterEach(() => {
+  cleanup();
+  vi.unstubAllGlobals();
+});
+
+const writer: User = {
+  id: 'u-1',
+  email: 'escritor@estudemarxismo.com.br',
+  name: 'Escritor Teste',
+  role: 'escritor',
+  active: true,
+  createdAt: '2026-12-15T00:00:00Z',
+  updatedAt: '2026-12-15T00:00:00Z',
+};
+
+const baseDraft: Draft = {
+  id: 'd-edit-1',
+  targetType: 'textos',
+  slug: 'a-guerra-civil-na-franca',
+  title: 'A Guerra Civil na França',
+  payload: {
+    titulo: 'A Guerra Civil na França',
+    resumo: 'Análise histórica de Karl Marx sobre a Comuna de Paris de 1871 e o Estado operário.',
+    autor: 'Karl Marx',
+    autor_slug: 'karl-marx',
+    ano: 1871,
+    categoria_principal: 'historia-movimentos',
+    nivel_leitura: 'intermediario',
+    tempo_leitura_min: 15,
+    licenca: 'CC BY-SA 4.0',
+    fonte_nome: 'Redação Estude Marxismo',
+    revisao_direitos_autorais: false,
+  },
+  bodyMdx: [
+    "import Termo from '../../../components/Termo.astro';",
+    "import NotaRef from '../../../components/mdx/NotaRef.astro';",
+    "import NotaItem from '../../../components/mdx/NotaItem.astro';",
+    '',
+    'Redigida após a repressão à <Termo id="comuna-de-paris">Comuna de Paris</Termo>, a obra analisa o Estado.<NotaRef n={1} />',
+    '',
+    '<section class="footnotes" aria-label="Notas de rodapé">',
+    '  <ol class="list-decimal space-y-2 pl-5">',
+    '    <NotaItem n={1}>',
+    '      Nota original do prefácio de 1872 ao <em>Manifesto Comunista</em>.',
+    '    </NotaItem>',
+    '  </ol>',
+    '</section>',
+  ].join('\n'),
+  status: 'draft',
+  authorId: 'u-1',
+  reviewerId: null,
+  prNumber: null,
+  prUrl: null,
+  createdAt: '2026-12-15T00:00:00Z',
+  updatedAt: '2026-12-15T00:00:00Z',
+};
+
+describe('Conceito 3 (Issues #8, #9, #19 e #20) — Estúdio Modular 50/50, Abas, Editor Rico e Preview MDX', () => {
+  it('opera o estúdio 50/50, abas do documento, componentes MDX, Desktop/Mobile, 3 temas, XSS e validação Zod', async () => {
+    const statusSpy = vi.fn();
+    const updatePayloads: Record<string, unknown>[] = [];
+
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (url: string | URL, init?: RequestInit) => {
+        const s = String(url);
+        if (s.includes('/api/site/content/glossario')) {
+          return new Response(
+            JSON.stringify({
+              items: [
+                {
+                  type: 'glossario',
+                  slug: 'comuna-de-paris',
+                  title: 'Comuna de Paris',
+                  relativePath: 'src/content/glossario/pt-br/comuna-de-paris.mdx',
+                  data: {
+                    termo: 'Comuna de Paris',
+                    categoria_principal: 'historia-movimentos',
+                    definicao_curta: 'Primeiro governo operário da história, em Paris (1871).',
+                  },
+                },
+              ],
+            }),
+            { status: 200, headers: { 'Content-Type': 'application/json' } },
+          );
+        }
+        if (s.includes('/api/media') && init?.method === 'POST') {
+          return new Response(
+            JSON.stringify({
+              asset: {
+                id: 'm-pdf-1',
+                filename: '2026-12-15-caderno.pdf',
+                originalName: 'caderno.pdf',
+                mimeType: 'application/pdf',
+                extension: 'pdf',
+                kind: 'document',
+                sizeBytes: 102400,
+                altText: 'Caderno de Estudo PDF',
+                url: '/api/media/files/2026-12-15-caderno.pdf',
+                uploadedBy: 'u-1',
+                createdAt: '2026-12-15T12:00:00Z',
+              },
+            }),
+            { status: 201, headers: { 'Content-Type': 'application/json' } },
+          );
+        }
+        if (s.includes('/api/media')) {
+          return new Response(JSON.stringify({ assets: [] }), {
+            status: 200,
+            headers: { 'Content-Type': 'application/json' },
+          });
+        }
+        if (s.includes('/api/site/content/')) {
+          return new Response(JSON.stringify({ items: [] }), {
+            status: 200,
+            headers: { 'Content-Type': 'application/json' },
+          });
+        }
+        if (s.endsWith('/status') && init?.method === 'POST') {
+          statusSpy(JSON.parse(String(init.body)));
+          return new Response(JSON.stringify({ draft: { ...baseDraft, status: 'in_review' } }), {
+            status: 200,
+            headers: { 'Content-Type': 'application/json' },
+          });
+        }
+        if (s.includes('/api/drafts/') && init?.method === 'PATCH') {
+          updatePayloads.push(JSON.parse(String(init.body)));
+          return new Response(JSON.stringify({ draft: baseDraft }), {
+            status: 200,
+            headers: { 'Content-Type': 'application/json' },
+          });
+        }
+        return new Response(JSON.stringify({ draft: baseDraft }), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        });
+      }),
+    );
+
+    render(
+      <ToastProvider>
+        <TextAnalysisEditor
+          draft={baseDraft}
+          currentUser={writer}
+          onBack={vi.fn()}
+          onDraftUpdated={vi.fn()}
+        />
+      </ToastProvider>,
+    );
+
+    // 1. Aba padrão "Editor & Preview" exibe Título + Editor Rico na esquerda e Live Preview na direita (sem metadados poluindo)
+    expect(screen.getByRole('tab', { name: /Editor & Preview/i })).toHaveAttribute(
+      'aria-selected',
+      'true',
+    );
+    // Issue #22: botões contextuais no editor (escritor em draft vê Salvar, Enviar, Arquivar e Excluir; não vê Aprovar nem Restaurar)
+    expect(screen.getByRole('button', { name: 'Salvar' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Enviar para revisão' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Arquivar' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Excluir' })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Aprovar' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Recusar' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Restaurar' })).not.toBeInTheDocument();
+    const mainColumn = screen.getByTestId('editor-main-column');
+    expect(within(mainColumn).getByLabelText('Título')).toBeInTheDocument();
+    expect(
+      within(mainColumn).getByRole('textbox', { name: 'Editor rico do conteúdo' }),
+    ).toBeInTheDocument();
+    expect(within(mainColumn).queryByLabelText('Slug (URL)')).not.toBeInTheDocument();
+    expect(mainColumn.textContent).not.toContain('import Termo');
+
+    // 2. Preview renderiza <Termo>, <NotaRef> e <NotaItem> sem avisos falsos e alterna Desktop / Mobile
+    expect(screen.queryByText(/Avisos do compilador MDX/i)).not.toBeInTheDocument();
+    const surface = screen.getByTestId('mdx-preview-surface');
+    expect(surface).toHaveAttribute('data-preview-viewport', 'desktop');
+    fireEvent.click(screen.getByTestId('preview-viewport-mobile'));
+    expect(surface).toHaveAttribute('data-preview-viewport', 'mobile');
+    fireEvent.click(screen.getByTestId('preview-viewport-desktop'));
+
+    expect(within(surface).getByTestId('preview-termo')).toHaveTextContent('Comuna de Paris');
+    expect(within(surface).getByTestId('preview-notaref')).toHaveTextContent('[1]');
+    expect(within(surface).getByTestId('preview-footnotes')).toHaveTextContent(
+      /Nota original do prefácio de 1872/i,
+    );
+
+    // Clicar no "?" do <Termo> exibe popover flutuante ancorado (absolute, sem deslocar texto) e fecha com Escape
+    await waitFor(() =>
+      expect(
+        within(surface).getByRole('button', { name: /Ver significado de Comuna de Paris/i }),
+      ).toBeInTheDocument(),
+    );
+    fireEvent.click(
+      within(surface).getByRole('button', { name: /Ver significado de Comuna de Paris/i }),
+    );
+    const termoCard = screen.getByTestId('preview-termo-card');
+    expect(termoCard).toHaveTextContent(/Primeiro governo operário da história/i);
+    expect(termoCard.className).toContain('absolute');
+    fireEvent.keyDown(document, { key: 'Escape' });
+    expect(screen.queryByTestId('preview-termo-card')).not.toBeInTheDocument();
+
+    // 3. Inserções guiadas de + Termo (e edição de termo já inserido!), + Nota e + Original
+    fireEvent.click(screen.getByRole('button', { name: '+ Termo' }));
+    fireEvent.change(screen.getByLabelText('Slug do verbete'), {
+      target: { value: 'estado-operario' },
+    });
+    fireEvent.change(screen.getByLabelText('Texto exibido no parágrafo'), {
+      target: { value: 'Estado operário' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Inserir termo' }));
+    await waitFor(() => expect(within(surface).getByText('Estado operário')).toBeInTheDocument());
+
+    // Clicar em um termo já inserido no editor permite editar slug e rótulo em tempo real
+    const insertedChip = within(mainColumn)
+      .getAllByTestId('editor-termo-chip')
+      .find((el) => el.getAttribute('data-termo-id') === 'estado-operario');
+    expect(insertedChip).toBeDefined();
+    fireEvent.click(insertedChip!);
+    expect(screen.getByText('Editar Termo do Glossário')).toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText('Texto exibido no parágrafo'), {
+      target: { value: 'Estado operário e popular' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Atualizar termo' }));
+    await waitFor(() =>
+      expect(within(surface).getByText('Estado operário e popular')).toBeInTheDocument(),
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: '+ Nota' }));
+    fireEvent.change(screen.getByLabelText('Texto da nota de rodapé'), {
+      target: { value: 'Segunda nota inserida no estúdio.' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Inserir nota' }));
+    await waitFor(() =>
+      expect(within(surface).getByTestId('preview-footnotes')).toHaveTextContent(
+        /Segunda nota inserida no estúdio/i,
+      ),
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: '+ Original' }));
+    const parallelOriginalInput = screen.getByLabelText('Trecho no idioma original');
+    fireEvent.change(parallelOriginalInput, {
+      target: { value: 'Die Philosophen haben die Welt nur verschieden interpretiert.' },
+    });
+    const parallelTranslationInput = screen.getByLabelText('Tradução em português');
+    fireEvent.change(parallelTranslationInput, {
+      target: { value: 'Os filósofos apenas interpretaram o mundo de diferentes maneiras.' },
+    });
+    // Issue #24: Enter simples no textarea não fecha/insere; Ctrl+Enter aciona a ação principal do painel
+    fireEvent.keyDown(parallelTranslationInput, { key: 'Enter' });
+    expect(screen.getByTestId('editor-parallel-helper')).toBeInTheDocument();
+    fireEvent.keyDown(parallelTranslationInput, { key: 'Enter', ctrlKey: true });
+    expect(screen.queryByTestId('editor-parallel-helper')).not.toBeInTheDocument();
+
+    // Inserção de arquivo para download (+ Arquivo) e mídia externa (+ Embutir YouTube)
+    fireEvent.click(screen.getByRole('button', { name: '+ Arquivo' }));
+    fireEvent.change(screen.getByLabelText('Legenda / texto alternativo (opcional)'), {
+      target: { value: 'Caderno de Estudo PDF' },
+    });
+    const fileInput = screen.getByLabelText('Selecionar arquivo para upload');
+    fireEvent.change(fileInput, {
+      target: {
+        files: [new File(['%PDF-1.4'], 'caderno.pdf', { type: 'application/pdf' })],
+      },
+    });
+    await waitFor(() =>
+      expect(within(surface).getByTestId('preview-media-document')).toHaveTextContent(
+        /Caderno de Estudo PDF/i,
+      ),
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: '+ Embutir' }));
+    fireEvent.change(screen.getByLabelText('Link da mídia'), {
+      target: { value: 'https://www.youtube.com/watch?v=dQw4w9WgXcQ' },
+    });
+    fireEvent.change(screen.getByLabelText('Título / legenda (opcional)'), {
+      target: { value: 'Aula sobre a Comuna' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Inserir mídia incorporada' }));
+    await waitFor(() =>
+      expect(within(surface).getByTestId('preview-embed-media')).toHaveAttribute(
+        'data-embed-provider',
+        'youtube',
+      ),
+    );
+
+    // Switch acessível Exibir Original alterna exibição do original
+    const parallelSwitch = screen.getByTestId('preview-parallel-toggle');
+    await waitFor(() => expect(parallelSwitch).not.toBeDisabled());
+    expect(parallelSwitch).toHaveAttribute('aria-checked', 'false');
+    expect(within(surface).queryByText(/Die Philosophen haben die Welt/)).not.toBeInTheDocument();
+    fireEvent.click(parallelSwitch);
+    expect(parallelSwitch).toHaveAttribute('aria-checked', 'true');
+    expect(within(surface).getByText(/Die Philosophen haben die Welt/)).toBeInTheDocument();
+
+    // 4. Salvar via atalho Ctrl+Enter no campo de título recombina imports ocultos + novo import TextoParalelo e dispara Toast
+    fireEvent.keyDown(within(mainColumn).getByLabelText('Título'), {
+      key: 'Enter',
+      ctrlKey: true,
+    });
+    await waitFor(() => expect(updatePayloads.length).toBeGreaterThan(0));
+    const savedBody = String(updatePayloads[updatePayloads.length - 1].bodyMdx);
+    expect(savedBody).toContain("import Termo from '../../../components/Termo.astro';");
+    expect(savedBody).toContain("import NotaRef from '../../../components/mdx/NotaRef.astro';");
+    expect(savedBody).toContain("import NotaItem from '../../../components/mdx/NotaItem.astro';");
+    expect(savedBody).toContain(
+      "import TextoParalelo from '../../../components/mdx/TextoParalelo.astro';",
+    );
+
+    const toastRegion = screen.getByRole('region', { name: 'Notificações' });
+    expect(within(toastRegion).getByText(/Rascunho salvo com sucesso/i)).toBeInTheDocument();
+
+    // 5. Alternador dos 3 temas (Papel -> Arquivo Escuro -> Sépia)
+    expect(surface).toHaveAttribute('data-preview-theme', 'papel');
+    fireEvent.click(screen.getByRole('button', { name: 'Arquivo Escuro' }));
+    expect(surface).toHaveAttribute('data-preview-theme', 'escuro');
+    fireEvent.click(screen.getByRole('button', { name: 'Sépia' }));
+    expect(surface).toHaveAttribute('data-preview-theme', 'sepia');
+
+    // 6. Aba Código MDX oculta imports da caixa editável e Preview bloqueia XSS
+    fireEvent.click(screen.getByRole('tab', { name: /Código MDX/i }));
+    const mdxInput = screen.getByLabelText(/Corpo do Texto \(MDX\)/i) as HTMLTextAreaElement;
+    expect(mdxInput.value).not.toContain('import Termo');
+    fireEvent.change(mdxInput, {
+      target: { value: 'Texto seguro\n\n<script>window.__xss=1</script>' },
+    });
+    expect(screen.getByText(/Tags HTML\/script potencialmente inseguras/i)).toBeInTheDocument();
+    expect(screen.getByTestId('mdx-preview-surface').querySelector('script')).toBeNull();
+
+    // 7. Aba Conexões do Grafo exibe o Grafo visual interativo (#21)
+    fireEvent.click(screen.getByRole('tab', { name: /Conexões do Grafo/i }));
+    expect(screen.getByTestId('graph-panel')).toBeInTheDocument();
+    expect(screen.getByTestId('connections-graph-visual')).toBeInTheDocument();
+
+    // 8. Pílula Zod mostra pendência; enviar redireciona para Ficha & Metadados com blocos recolhíveis e lista de autores (#27)
+    expect(screen.getByTestId('zod-schema-pill')).toHaveTextContent(/1 pendência/i);
+    fireEvent.click(screen.getByRole('button', { name: 'Enviar para revisão' }));
+    expect(screen.getByRole('alert')).toHaveTextContent(/Corrija os campos obrigatórios/i);
+    expect(screen.getByTestId('metadata-panel')).toBeInTheDocument();
+    expect(screen.getByTestId('meta-group-identificacao')).toBeInTheDocument();
+    expect(screen.getByTestId('meta-group-resumo')).toBeInTheDocument();
+    expect(screen.getByTestId('meta-group-proveniencia')).toBeInTheDocument();
+    expect(statusSpy).not.toHaveBeenCalled();
+
+    // Adicionar segundo autor na lista de autores da obra (#27)
+    const authorsField = screen.getByTestId('authors-list-field');
+    expect(within(authorsField).getByDisplayValue('Karl Marx')).toBeInTheDocument();
+    fireEvent.change(within(authorsField).getByLabelText(/Autores da obra/i), {
+      target: { value: 'Friedrich Engels' },
+    });
+    fireEvent.click(within(authorsField).getByRole('button', { name: 'Adicionar autor' }));
+    expect(within(authorsField).getByDisplayValue('Friedrich Engels')).toBeInTheDocument();
+    expect(authorsField).toHaveTextContent('Karl Marx e Friedrich Engels');
+
+    // 9. Após marcar revisao_direitos_autorais, pílula muda para Schema Válido e envio grava lista de autores
+    fireEvent.click(screen.getByRole('checkbox'));
+    expect(screen.getByTestId('zod-schema-pill')).toHaveTextContent(/Schema Válido/i);
+    fireEvent.click(screen.getByRole('button', { name: 'Enviar para revisão' }));
+    await waitFor(() => expect(statusSpy).toHaveBeenCalledWith({ status: 'in_review' }));
+    const lastSavedPayload = updatePayloads[updatePayloads.length - 1].payload as Record<string, unknown>;
+    expect(lastSavedPayload.autor).toBe('Karl Marx e Friedrich Engels');
+    expect(lastSavedPayload.autores).toEqual([
+      { nome: 'Karl Marx', slug: 'karl-marx' },
+      { nome: 'Friedrich Engels', slug: 'friedrich-engels' },
+    ]);
+    expect(
+      within(toastRegion).getByText(/Rascunho enviado para a fila de revisão/i),
+    ).toBeInTheDocument();
+  });
+
+  it('exibe botões contextuais de Aprovar, Arquivar, Restaurar e Excluir no editor conforme papel/status (#22)', async () => {
+    const reviewer: User = {
+      id: 'u-rev',
+      email: 'revisor@estudemarxismo.com.br',
+      name: 'Revisor Editorial',
+      role: 'revisor',
+      active: true,
+      createdAt: '2026-12-15T00:00:00Z',
+      updatedAt: '2026-12-15T00:00:00Z',
+    };
+
+    const validReviewDraft: Draft = {
+      ...baseDraft,
+      id: 'd-rev-editor',
+      status: 'in_review',
+      payload: {
+        ...baseDraft.payload,
+        revisao_direitos_autorais: true,
+      },
+    };
+
+    const statusSpy = vi.fn();
+    const deleteSpy = vi.fn();
+    const deletedCallback = vi.fn();
+
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (url: string | URL, init?: RequestInit) => {
+        const s = String(url);
+        if (s.includes('/api/site/content/')) {
+          return new Response(JSON.stringify({ items: [] }), {
+            status: 200,
+            headers: { 'Content-Type': 'application/json' },
+          });
+        }
+        if (s.includes('/api/media')) {
+          return new Response(JSON.stringify({ assets: [] }), {
+            status: 200,
+            headers: { 'Content-Type': 'application/json' },
+          });
+        }
+        if (s.endsWith('/status') && init?.method === 'POST') {
+          const body = JSON.parse(String(init.body)) as { status: Draft['status'] };
+          statusSpy(body);
+          return new Response(JSON.stringify({ draft: { ...validReviewDraft, status: body.status } }), {
+            status: 200,
+            headers: { 'Content-Type': 'application/json' },
+          });
+        }
+        if (s.includes('/api/drafts/') && init?.method === 'PATCH') {
+          return new Response(JSON.stringify({ draft: validReviewDraft }), {
+            status: 200,
+            headers: { 'Content-Type': 'application/json' },
+          });
+        }
+        if (s.includes('/api/drafts/') && init?.method === 'DELETE') {
+          deleteSpy();
+          return new Response(JSON.stringify({ deleted: true, id: validReviewDraft.id }), {
+            status: 200,
+            headers: { 'Content-Type': 'application/json' },
+          });
+        }
+        return new Response(JSON.stringify({ draft: validReviewDraft }), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        });
+      }),
+    );
+
+    function Harness() {
+      const [current, setCurrent] = useState<Draft>(validReviewDraft);
+      return (
+        <ToastProvider>
+          <TextAnalysisEditor
+            draft={current}
+            currentUser={reviewer}
+            onBack={vi.fn()}
+            onDraftUpdated={setCurrent}
+            onDraftDeleted={deletedCallback}
+          />
+        </ToastProvider>
+      );
+    }
+
+    render(<Harness />);
+
+    // Em in_review para revisor: Salvar, Aprovar, Recusar, Arquivar e Excluir visíveis; Enviar para revisão oculto
+    expect(screen.getByRole('button', { name: 'Salvar' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Aprovar' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Recusar' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Arquivar' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Excluir' })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Enviar para revisão' })).not.toBeInTheDocument();
+
+    // Aprovar -> published (Aprovar e Excluir deixam de ser possíveis)
+    fireEvent.click(screen.getByRole('button', { name: 'Aprovar' }));
+    await waitFor(() => expect(statusSpy).toHaveBeenCalledWith({ status: 'published' }));
+    await waitFor(() => expect(screen.queryByRole('button', { name: 'Aprovar' })).not.toBeInTheDocument());
+    expect(screen.queryByRole('button', { name: 'Excluir' })).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Arquivar' })).toBeInTheDocument();
+
+    // Arquivar -> archived (Salvar e Arquivar somem; Restaurar e Excluir aparecem)
+    fireEvent.click(screen.getByRole('button', { name: 'Arquivar' }));
+    await waitFor(() => expect(statusSpy).toHaveBeenCalledWith({ status: 'archived' }));
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Restaurar' })).toBeInTheDocument());
+    expect(screen.queryByRole('button', { name: 'Salvar' })).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Excluir' })).toBeInTheDocument();
+
+    // Excluir com confirmação inline chama DELETE e onDraftDeleted
+    fireEvent.click(screen.getByRole('button', { name: 'Excluir' }));
+    expect(screen.getByText('Excluir?')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Confirmar' }));
+    await waitFor(() => expect(deleteSpy).toHaveBeenCalledTimes(1));
+    expect(deletedCallback).toHaveBeenCalledWith('d-rev-editor');
+  });
+
+  it('permite ao editor recusar com motivo no editor e exibe banner de orientação ao escritor (#23)', async () => {
+    const reviewer: User = {
+      id: 'u-rev',
+      email: 'revisor@estudemarxismo.com.br',
+      name: 'Rosa Revisora',
+      role: 'revisor',
+      active: true,
+      createdAt: '2026-12-15T00:00:00Z',
+      updatedAt: '2026-12-15T00:00:00Z',
+    };
+
+    const inReviewDraft: Draft = {
+      ...baseDraft,
+      id: 'd-reject-editor',
+      status: 'in_review',
+      payload: {
+        ...baseDraft.payload,
+        revisao_direitos_autorais: true,
+      },
+    };
+
+    const statusSpy = vi.fn();
+    const patchSpy = vi.fn();
+
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (url: string | URL, init?: RequestInit) => {
+        const s = String(url);
+        if (s.includes('/api/site/content/')) {
+          return new Response(JSON.stringify({ items: [] }), {
+            status: 200,
+            headers: { 'Content-Type': 'application/json' },
+          });
+        }
+        if (s.includes('/api/media')) {
+          return new Response(JSON.stringify({ assets: [] }), {
+            status: 200,
+            headers: { 'Content-Type': 'application/json' },
+          });
+        }
+        if (s.endsWith('/status') && init?.method === 'POST') {
+          const body = JSON.parse(String(init.body)) as { status: Draft['status']; comment?: string };
+          statusSpy(body);
+          const comment = body.comment
+            ? {
+                id: 'c-ed-1',
+                draftId: inReviewDraft.id,
+                authorId: reviewer.id,
+                authorName: reviewer.name,
+                body: body.comment,
+                createdAt: '2026-12-15T14:30:00Z',
+              }
+            : null;
+          return new Response(
+            JSON.stringify({
+              draft: {
+                ...inReviewDraft,
+                status: body.status,
+                latestReviewComment: comment,
+              },
+              comment,
+            }),
+            { status: 200, headers: { 'Content-Type': 'application/json' } },
+          );
+        }
+        if (s.includes('/api/drafts/') && init?.method === 'PATCH') {
+          patchSpy();
+          return new Response(JSON.stringify({ draft: inReviewDraft }), {
+            status: 200,
+            headers: { 'Content-Type': 'application/json' },
+          });
+        }
+        if (s.endsWith(`/api/drafts/${inReviewDraft.id}`)) {
+          return new Response(JSON.stringify({ draft: inReviewDraft, comments: [] }), {
+            status: 200,
+            headers: { 'Content-Type': 'application/json' },
+          });
+        }
+        return new Response(JSON.stringify({ draft: inReviewDraft }), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        });
+      }),
+    );
+
+    function Harness() {
+      const [current, setCurrent] = useState<Draft>(inReviewDraft);
+      const [actingUser, setActingUser] = useState<User>(reviewer);
+      return (
+        <ToastProvider>
+          <button type="button" onClick={() => setActingUser(writer)}>
+            Trocar para escritor
+          </button>
+          <TextAnalysisEditor
+            draft={current}
+            currentUser={actingUser}
+            onBack={vi.fn()}
+            onDraftUpdated={setCurrent}
+          />
+        </ToastProvider>
+      );
+    }
+
+    render(<Harness />);
+
+    // Revisor clica em Recusar, informa motivo; Enter simples não envia, Ctrl+Enter confirma recusa sem disparar Salvar (#24)
+    fireEvent.click(screen.getByRole('button', { name: 'Recusar' }));
+    const rejectPanel = screen.getByTestId('editor-reject-panel');
+    const reasonInput = within(rejectPanel).getByLabelText(
+      /Motivo da recusa \/ orientações para o escritor/i,
+    );
+    fireEvent.change(reasonInput, {
+      target: { value: 'Favor citar a fonte da tradução\ne revisar o segundo parágrafo.' },
+    });
+    fireEvent.keyDown(reasonInput, { key: 'Enter' });
+    expect(statusSpy).not.toHaveBeenCalled();
+
+    fireEvent.keyDown(reasonInput, { key: 'Enter', ctrlKey: true });
+
+    await waitFor(() =>
+      expect(statusSpy).toHaveBeenCalledWith({
+        status: 'changes_requested',
+        comment: 'Favor citar a fonte da tradução\ne revisar o segundo parágrafo.',
+      }),
+    );
+    expect(patchSpy).not.toHaveBeenCalled();
+
+    // Banner destacado aparece com o motivo e nome da revisora; botão Recusar desaparece
+    const banner = await screen.findByTestId('review-feedback-banner');
+    expect(banner).toHaveTextContent(/Ajustes solicitados pela revisão/i);
+    expect(banner).toHaveTextContent(/Por Rosa Revisora/i);
+    expect(banner).toHaveTextContent(
+      /Favor citar a fonte da tradução\s+e revisar o segundo parágrafo\./i,
+    );
+    expect(screen.queryByRole('button', { name: 'Recusar' })).not.toBeInTheDocument();
+
+    // Na visão do escritor, o banner segue visível e os botões Salvar / Enviar para revisão ficam liberados
+    fireEvent.click(screen.getByRole('button', { name: 'Trocar para escritor' }));
+    expect(screen.getByTestId('review-feedback-banner')).toHaveTextContent(
+      /Favor citar a fonte da tradução\s+e revisar o segundo parágrafo\./i,
+    );
+    expect(screen.getByRole('button', { name: 'Salvar' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Enviar para revisão' })).toBeInTheDocument();
+  });
+});

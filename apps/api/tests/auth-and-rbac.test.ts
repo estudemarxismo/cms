@@ -150,4 +150,107 @@ describe('Fase 1.1 — Autenticação Cloudflare Access (JWT/JWKS) e RBAC', () =
       close();
     }
   });
+
+  it('fornece logout Cloudflare em produção sem expor login dev e bloqueia cookie dev (#26)', async () => {
+    const { app, close } = await setupSignedTestApp();
+    try {
+      const cfgRes = await app.request('/api/auth/config');
+      expect(cfgRes.status).toBe(200);
+      const cfg = (await cfgRes.json()) as { mode: string; logoutUrl: string; devUsers?: unknown };
+      expect(cfg.mode).toBe('cloudflare');
+      expect(cfg.logoutUrl).toBe('/cdn-cgi/access/logout');
+      expect(cfg.devUsers).toBeUndefined();
+
+      const devLoginRes = await app.request('/api/auth/dev-login', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ email: 'webmaster@estudemarxismo.com.br' }),
+      });
+      expect(devLoginRes.status).toBe(404);
+
+      const forgedCookieRes = await app.request('/api/me', {
+        headers: { Cookie: 'cms_dev_email=webmaster@estudemarxismo.com.br' },
+      });
+      expect(forgedCookieRes.status).toBe(401);
+
+      const logoutRes = await app.request('/api/auth/logout', { method: 'POST' });
+      expect(logoutRes.status).toBe(200);
+      expect(await logoutRes.json()).toEqual({
+        loggedOut: true,
+        mode: 'cloudflare',
+        logoutUrl: '/cdn-cgi/access/logout',
+      });
+    } finally {
+      close();
+    }
+  });
+
+  it('permite sair e trocar de usuário/papel via cookie em NODE_ENV=development (#26)', async () => {
+    const { db, close } = createDatabase(':memory:', {
+      initialWebmasterEmail: 'wm@estudemarxismo.com.br',
+      initialWebmasterName: 'Pedro Webmaster',
+    });
+    try {
+      const app = createApp({
+        db,
+        nodeEnv: 'development',
+        devAuthEmail: 'wm@estudemarxismo.com.br',
+      });
+
+      // Cadastra uma escritora ativa
+      const createWriter = await app.request('/api/users', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          email: 'clara@estudemarxismo.com.br',
+          name: 'Clara Escritora',
+          role: 'escritor',
+        }),
+      });
+      expect(createWriter.status).toBe(201);
+
+      // Logout define cookie __logged_out__ e derruba auto-login em /api/me
+      const logoutRes = await app.request('/api/auth/logout', { method: 'POST' });
+      expect(logoutRes.status).toBe(200);
+      const logoutCookie = logoutRes.headers.get('set-cookie')?.split(';')[0] ?? '';
+      expect(logoutCookie).toContain('cms_dev_email=__logged_out__');
+
+      const afterLogoutMe = await app.request('/api/me', {
+        headers: { Cookie: logoutCookie },
+      });
+      expect(afterLogoutMe.status).toBe(401);
+
+      // Config de dev lista usuários ativos para troca de papel
+      const cfgRes = await app.request('/api/auth/config');
+      const cfg = (await cfgRes.json()) as {
+        mode: string;
+        devUsers: { email: string; role: string }[];
+      };
+      expect(cfg.mode).toBe('development');
+      expect(cfg.devUsers.map((u) => u.email)).toEqual([
+        'wm@estudemarxismo.com.br',
+        'clara@estudemarxismo.com.br',
+      ]);
+
+      // Login como escritora troca a sessão sem reiniciar a API
+      const loginRes = await app.request('/api/auth/dev-login', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ email: 'clara@estudemarxismo.com.br' }),
+      });
+      expect(loginRes.status).toBe(200);
+      const loginCookie = loginRes.headers.get('set-cookie')?.split(';')[0] ?? '';
+
+      const writerMeRes = await app.request('/api/me', {
+        headers: { Cookie: loginCookie },
+      });
+      expect(writerMeRes.status).toBe(200);
+      const writerMe = MeResponseSchema.parse(await writerMeRes.json());
+      expect(writerMe.user.email).toBe('clara@estudemarxismo.com.br');
+      expect(writerMe.user.role).toBe('escritor');
+      expect(writerMe.permissions.canManageUsers).toBe(false);
+    } finally {
+      close();
+    }
+  });
 });

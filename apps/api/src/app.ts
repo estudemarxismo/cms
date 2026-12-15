@@ -1,6 +1,7 @@
 import { existsSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { serveStatic } from '@hono/node-server/serve-static';
+import { asc, eq } from 'drizzle-orm';
 import { Hono } from 'hono';
 import {
   CATEGORY_META,
@@ -9,14 +10,23 @@ import {
   USER_ROLES,
   WEBMASTER_AREAS,
   type ApiHealth,
+  type AuthConfigResponse,
+  type UserRole,
 } from '@estudemarxismo/shared';
 import type { AccessTokenVerifier } from './auth/cloudflare-access.js';
-import { createAuthMiddleware } from './auth/middleware.js';
+import {
+  createAuthMiddleware,
+  DEV_AUTH_COOKIE_NAME,
+  DEV_LOGGED_OUT_SENTINEL,
+  mapUserRow,
+} from './auth/middleware.js';
 import { createDatabase, type CmsDatabase } from './db/client.js';
+import { users } from './db/schema.js';
 import type { GitHubPublisherClient } from './git/github-app.js';
 import type { SiteRepoService } from './git/site-repo.js';
 import { createAuditRouter } from './routes/audit.js';
 import { createDraftsRouter } from './routes/drafts.js';
+import { createMediaRouter } from './routes/media.js';
 import { createPublishRouter } from './routes/publish.js';
 import { createSiteContentRouter } from './routes/site-content.js';
 import { createUsersRouter } from './routes/users.js';
@@ -30,6 +40,7 @@ export interface CreateAppOptions {
   siteRepo?: SiteRepoService;
   githubClient?: GitHubPublisherClient;
   runAstroCheck?: boolean;
+  mediaDir?: string;
 }
 
 export function createApp(options: CreateAppOptions = {}) {
@@ -56,6 +67,102 @@ export function createApp(options: CreateAppOptions = {}) {
     });
   });
 
+  const resolvedNodeEnv = options.nodeEnv ?? process.env.NODE_ENV ?? 'development';
+  const isDevAuthEnabled =
+    resolvedNodeEnv === 'development' && Boolean(options.devAuthEmail?.trim());
+
+  app.get('/api/auth/config', async (c) => {
+    if (!isDevAuthEnabled) {
+      const payload: AuthConfigResponse = {
+        mode: 'cloudflare',
+        logoutUrl: '/cdn-cgi/access/logout',
+      };
+      return c.json(payload);
+    }
+
+    const activeUsers = await db
+      .select()
+      .from(users)
+      .where(eq(users.active, true))
+      .orderBy(asc(users.createdAt))
+      .all();
+
+    const payload: AuthConfigResponse = {
+      mode: 'development',
+      logoutUrl: '/api/auth/logout',
+      devUsers: activeUsers.map((row) => ({
+        id: row.id,
+        email: row.email,
+        name: row.name,
+        role: row.role as UserRole,
+      })),
+    };
+    return c.json(payload);
+  });
+
+  app.post('/api/auth/logout', (c) => {
+    if (!isDevAuthEnabled) {
+      return c.json({
+        loggedOut: true,
+        mode: 'cloudflare' as const,
+        logoutUrl: '/cdn-cgi/access/logout',
+      });
+    }
+
+    c.header(
+      'Set-Cookie',
+      `${DEV_AUTH_COOKIE_NAME}=${DEV_LOGGED_OUT_SENTINEL}; Path=/; HttpOnly; SameSite=Lax`,
+    );
+    return c.json({
+      loggedOut: true,
+      mode: 'development' as const,
+      logoutUrl: '/api/auth/logout',
+    });
+  });
+
+  app.post('/api/auth/dev-login', async (c) => {
+    if (!isDevAuthEnabled) {
+      return c.json(
+        { error: 'NOT_FOUND', message: 'Login local indisponível fora do ambiente de desenvolvimento.' },
+        404,
+      );
+    }
+
+    const raw = (await c.req.json().catch(() => null)) as { email?: unknown } | null;
+    const normalizedEmail = typeof raw?.email === 'string' ? raw.email.trim().toLowerCase() : '';
+    if (!normalizedEmail || !normalizedEmail.includes('@')) {
+      return c.json(
+        { error: 'INVALID_EMAIL', message: 'Informe um e-mail válido cadastrado no CMS.' },
+        400,
+      );
+    }
+
+    const row = await db.select().from(users).where(eq(users.email, normalizedEmail)).get();
+    if (!row) {
+      return c.json(
+        { error: 'USER_NOT_FOUND', message: 'Nenhum colaborador cadastrado com este e-mail.' },
+        404,
+      );
+    }
+
+    const user = mapUserRow(row);
+    if (!user.active) {
+      return c.json(
+        { error: 'USER_INACTIVE', message: 'Este colaborador está desativado no CMS.' },
+        403,
+      );
+    }
+
+    c.header(
+      'Set-Cookie',
+      `${DEV_AUTH_COOKIE_NAME}=${encodeURIComponent(user.email)}; Path=/; HttpOnly; SameSite=Lax`,
+    );
+    return c.json({
+      user,
+      permissions: ROLE_PERMISSIONS[user.role],
+    });
+  });
+
   // Endpoints protegidos por Cloudflare Access JWT + RBAC no SQLite
   const authMiddleware = createAuthMiddleware({
     db,
@@ -73,6 +180,8 @@ export function createApp(options: CreateAppOptions = {}) {
   app.use('/api/audit-logs/*', authMiddleware);
   app.use('/api/site', authMiddleware);
   app.use('/api/site/*', authMiddleware);
+  app.use('/api/media', authMiddleware);
+  app.use('/api/media/*', authMiddleware);
 
   app.get('/api/me', (c) => {
     const user = c.get('user');
@@ -95,6 +204,10 @@ export function createApp(options: CreateAppOptions = {}) {
   app.route('/api/drafts', createDraftsRouter(db));
   app.route('/api/audit-logs', createAuditRouter(db));
   app.route('/api/site', createSiteContentRouter(options.siteRepo));
+  app.route(
+    '/api/media',
+    createMediaRouter(db, options.mediaDir ?? resolve(process.cwd(), 'data/uploads')),
+  );
 
   const webDist = resolve(process.cwd(), 'apps/web/dist');
   if (existsSync(webDist)) {

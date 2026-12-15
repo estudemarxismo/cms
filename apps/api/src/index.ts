@@ -1,3 +1,4 @@
+import { dirname, join } from 'node:path';
 import { serve } from '@hono/node-server';
 import { createApp } from './app.js';
 import { createCloudflareAccessVerifier } from './auth/cloudflare-access.js';
@@ -8,6 +9,7 @@ import { SiteRepoService } from './git/site-repo.js';
 const port = Number(process.env.PORT ?? 3000);
 const nodeEnv = process.env.NODE_ENV ?? 'development';
 const dbPath = process.env.DATABASE_PATH ?? '/data/cms.db';
+const mediaDir = process.env.MEDIA_STORAGE_DIR ?? join(dirname(dbPath), 'uploads');
 const siteRepoPath = process.env.SITE_REPO_PATH ?? '/workspace/site';
 const siteRepoRemote =
   process.env.SITE_REPO_REMOTE ?? 'https://github.com/estudemarxismo/site.git';
@@ -49,6 +51,7 @@ const app = createApp({
   siteRepo,
   githubClient,
   runAstroCheck: process.env.RUN_ASTRO_CHECK === 'true',
+  mediaDir,
 });
 
 serve({ fetch: app.fetch, port }, (info) => {

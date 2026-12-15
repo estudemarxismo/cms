@@ -1,19 +1,675 @@
 // @vitest-environment jsdom
 import '@testing-library/jest-dom/vitest';
-import { render, screen } from '@testing-library/react';
-import { describe, expect, it, vi } from 'vitest';
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
+import { ROLE_PERMISSIONS, type Draft, type User } from '@estudemarxismo/shared';
 import { App } from '../src/App.js';
 
-describe('CMS Web shell Fase 0', () => {
-  it('renderiza as áreas Editorial e Webmaster (incluindo Cabeçalho e Rodapé)', () => {
+beforeAll(() => {
+  const emptyRectList = {
+    length: 0,
+    item: () => null,
+    [Symbol.iterator]: function* () {},
+  } as unknown as DOMRectList;
+  const emptyRect = {
+    x: 0,
+    y: 0,
+    top: 0,
+    left: 0,
+    bottom: 0,
+    right: 0,
+    width: 0,
+    height: 0,
+    toJSON: () => ({}),
+  } as DOMRect;
+  if (!Range.prototype.getClientRects) Range.prototype.getClientRects = () => emptyRectList;
+  if (!Range.prototype.getBoundingClientRect) Range.prototype.getBoundingClientRect = () => emptyRect;
+  if (typeof Text !== 'undefined' && !(Text.prototype as unknown as { getClientRects?: unknown }).getClientRects) {
+    (Text.prototype as unknown as { getClientRects: () => DOMRectList }).getClientRects = () =>
+      emptyRectList;
+  }
+});
+
+afterEach(() => {
+  cleanup();
+  vi.unstubAllGlobals();
+});
+
+function mockJson(data: unknown, status = 200) {
+  return new Response(JSON.stringify(data), {
+    status,
+    headers: { 'Content-Type': 'application/json' },
+  });
+}
+
+describe('Fase 2.1, #19 e #20 (Conceito 3) — Navegação superior, RBAC, filtros e Toasts', () => {
+  it('renderiza fallback institucional (incluindo Cabeçalho e Rodapé) quando sem sessão', async () => {
     vi.stubGlobal(
       'fetch',
-      vi.fn().mockResolvedValue({ ok: true, json: async () => ({ status: 'ok' }) }),
+      vi.fn(async (url: string | URL) => {
+        if (String(url) === '/api/health') return mockJson({ status: 'ok' });
+        return mockJson({ error: 'MISSING_ACCESS_TOKEN', message: 'Autenticação obrigatória.' }, 401);
+      }),
     );
+
     render(<App />);
     expect(screen.getByText(/Estude Marxismo — Painel Editorial/i)).toBeInTheDocument();
     expect(screen.getByText(/Cabeçalho \(SiteHeader\)/i)).toBeInTheDocument();
     expect(screen.getByText(/Rodapé \(SiteFooter\)/i)).toBeInTheDocument();
-    vi.unstubAllGlobals();
+    await waitFor(() => expect(screen.getByText(/Acesso protegido/i)).toBeInTheDocument());
+  });
+
+  it('oculta seções restritas na barra superior para escritor e aplica filtros de busca/tipo', async () => {
+    const escritor: User = {
+      id: 'u-1',
+      email: 'escritor@estudemarxismo.com.br',
+      name: 'Clara Escritora',
+      role: 'escritor',
+      active: true,
+      createdAt: '2026-12-15T00:00:00Z',
+      updatedAt: '2026-12-15T00:00:00Z',
+    };
+
+    const drafts: Draft[] = [
+      {
+        id: 'd-1',
+        targetType: 'textos',
+        slug: 'o-capital-cap-1',
+        title: 'O Capital — Capítulo 1',
+        payload: {
+          categoria_principal: 'economia-politica',
+          autor: 'Karl Marx e Friedrich Engels',
+          autores: [
+            { nome: 'Karl Marx', slug: 'karl-marx' },
+            { nome: 'Friedrich Engels', slug: 'friedrich-engels' },
+          ],
+        },
+        bodyMdx: 'A riqueza das sociedades...',
+        status: 'draft',
+        authorId: 'u-1',
+        authorName: 'Clara Escritora',
+        lastEditorId: 'u-1',
+        lastEditorName: 'Clara Escritora',
+        lastEditedAt: '2026-12-15T10:30:00Z',
+        reviewerId: 'u-rev',
+        reviewerName: 'Rosa Revisora',
+        lastReviewedAt: '2026-12-15T11:00:00Z',
+        prNumber: null,
+        prUrl: null,
+        createdAt: '2026-12-15T00:00:00Z',
+        updatedAt: '2026-12-15T00:00:00Z',
+      },
+      {
+        id: 'd-2',
+        targetType: 'analises',
+        slug: 'dossie-brasil',
+        title: 'Dossiê Brasil',
+        payload: { categoria_principal: 'questao-nacional-colonial' },
+        bodyMdx: 'Dependência e desenvolvimento.',
+        status: 'in_review',
+        authorId: 'u-1',
+        reviewerId: null,
+        prNumber: null,
+        prUrl: null,
+        createdAt: '2026-12-15T00:00:00Z',
+        updatedAt: '2026-12-15T00:00:00Z',
+      },
+    ];
+
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (url: string | URL) => {
+        const s = String(url);
+        if (s === '/api/health') return mockJson({ status: 'ok' });
+        if (s === '/api/me') return mockJson({ user: escritor, permissions: ROLE_PERMISSIONS.escritor });
+        if (s === '/api/drafts/d-1/history') {
+          return mockJson({
+            draft: drafts[0],
+            events: [
+              {
+                id: 'ev-2',
+                kind: 'edited',
+                action: 'draft.updated',
+                label: 'Conteúdo editado',
+                actorId: 'u-1',
+                actorName: 'Clara Escritora',
+                actorEmail: 'escritor@estudemarxismo.com.br',
+                createdAt: '2026-12-15T10:30:00Z',
+              },
+              {
+                id: 'ev-1',
+                kind: 'created',
+                action: 'draft.created',
+                label: 'Rascunho criado',
+                actorId: 'u-1',
+                actorName: 'Clara Escritora',
+                actorEmail: 'escritor@estudemarxismo.com.br',
+                createdAt: '2026-12-15T09:00:00Z',
+              },
+            ],
+          });
+        }
+        if (s.startsWith('/api/drafts')) return mockJson({ drafts });
+        return mockJson({});
+      }),
+    );
+
+    render(<App />);
+
+    await waitFor(() => expect(screen.getByText('O Capital — Capítulo 1')).toBeInTheDocument());
+    expect(screen.getByText('Dossiê Brasil')).toBeInTheDocument();
+
+    // Issue #22 e #27: autores da obra, metadados editoriais e ícones contextuais (incluindo Histórico)
+    const draftRow = screen.getByTestId('draft-row-d-1');
+    expect(draftRow).toHaveTextContent('Karl Marx e Friedrich Engels');
+    const draftMeta = within(draftRow).getByTestId('draft-meta-d-1');
+    expect(draftMeta).toHaveTextContent(/Criado por:\s*Clara Escritora/i);
+    expect(draftMeta).toHaveTextContent(/Última edição:\s*Clara Escritora/i);
+    expect(draftMeta).toHaveTextContent(/Última revisão:\s*Rosa Revisora/i);
+
+    // Ícone de Histórico abre linha do tempo vertical e fecha com Escape (#27)
+    fireEvent.click(within(draftRow).getByRole('button', { name: 'Ver histórico de O Capital — Capítulo 1' }));
+    const historyTimeline = await screen.findByTestId('draft-history-timeline');
+    expect(historyTimeline).toHaveTextContent('Conteúdo editado');
+    expect(historyTimeline).toHaveTextContent('Rascunho criado');
+    fireEvent.keyDown(window, { key: 'Escape' });
+    await waitFor(() => expect(screen.queryByTestId('draft-history-modal')).not.toBeInTheDocument());
+
+    expect(within(draftRow).getByRole('button', { name: 'Editar O Capital — Capítulo 1' })).toBeInTheDocument();
+    expect(
+      within(draftRow).getByRole('button', { name: 'Enviar O Capital — Capítulo 1 para revisão' }),
+    ).toBeInTheDocument();
+    expect(within(draftRow).getByRole('button', { name: 'Arquivar O Capital — Capítulo 1' })).toBeInTheDocument();
+    expect(within(draftRow).getByRole('button', { name: 'Excluir O Capital — Capítulo 1' })).toBeInTheDocument();
+    expect(
+      within(draftRow).queryByRole('button', { name: 'Aprovar O Capital — Capítulo 1' }),
+    ).not.toBeInTheDocument();
+    expect(
+      within(draftRow).queryByRole('button', { name: 'Recusar O Capital — Capítulo 1' }),
+    ).not.toBeInTheDocument();
+
+    // Em revisão: escritor vê apenas Visualizar (somente leitura)
+    const inReviewRow = screen.getByTestId('draft-row-d-2');
+    expect(within(inReviewRow).getByRole('button', { name: 'Visualizar Dossiê Brasil' })).toBeInTheDocument();
+    expect(within(inReviewRow).queryByRole('button', { name: 'Editar Dossiê Brasil' })).not.toBeInTheDocument();
+    expect(within(inReviewRow).queryByRole('button', { name: 'Aprovar Dossiê Brasil' })).not.toBeInTheDocument();
+    expect(within(inReviewRow).queryByRole('button', { name: 'Recusar Dossiê Brasil' })).not.toBeInTheDocument();
+    expect(within(inReviewRow).queryByRole('button', { name: 'Arquivar Dossiê Brasil' })).not.toBeInTheDocument();
+    expect(within(inReviewRow).queryByRole('button', { name: 'Excluir Dossiê Brasil' })).not.toBeInTheDocument();
+
+    // Barra superior horizontal respeita RBAC de escritor (inclui Arquivos!)
+    const nav = screen.getByRole('navigation', { name: 'Navegação do CMS' });
+    expect(within(nav).getByRole('button', { name: 'Rascunhos' })).toHaveAttribute(
+      'aria-current',
+      'page',
+    );
+    expect(within(nav).getByRole('button', { name: 'Acervo' })).toBeInTheDocument();
+    expect(within(nav).getByRole('button', { name: 'Arquivos' })).toBeInTheDocument();
+    expect(within(nav).queryByRole('button', { name: 'Revisão' })).not.toBeInTheDocument();
+    expect(within(nav).queryByRole('button', { name: 'Webmaster' })).not.toBeInTheDocument();
+    expect(within(nav).queryByRole('button', { name: 'Equipe' })).not.toBeInTheDocument();
+
+    // Filtro por tipo oculta textos quando seleciona analises
+    fireEvent.change(screen.getByLabelText('Tipo'), { target: { value: 'analises' } });
+    expect(screen.queryByText('O Capital — Capítulo 1')).not.toBeInTheDocument();
+    expect(screen.getByText('Dossiê Brasil')).toBeInTheDocument();
+
+    // Título do rascunho é clicável para abrir o editor diretamente (#21)
+    fireEvent.click(screen.getByRole('button', { name: 'Dossiê Brasil' }));
+    await waitFor(() => expect(screen.getByRole('tab', { name: /Editor & Preview/i })).toBeInTheDocument());
+  });
+
+  it('exibe confirmação de ações de equipe via Toast e permite clonar acervo para o Estúdio', async () => {
+    const webmaster: User = {
+      id: 'u-wm',
+      email: 'wm@estudemarxismo.com.br',
+      name: 'Pedro Webmaster',
+      role: 'webmaster',
+      active: true,
+      createdAt: '2026-12-15T00:00:00Z',
+      updatedAt: '2026-12-15T00:00:00Z',
+    };
+
+    const clonedDraft: Draft = {
+      id: 'd-clone',
+      targetType: 'textos',
+      slug: 'manifesto',
+      title: 'Manifesto Comunista',
+      payload: {
+        titulo: 'Manifesto Comunista',
+        resumo: 'Texto histórico de 1848.',
+        autor: 'Marx e Engels',
+        autor_slug: 'marx-engels',
+        ano: 1848,
+        categoria_principal: 'materialismo-historico',
+        nivel_leitura: 'iniciante',
+        tempo_leitura_min: 14,
+        licenca: 'Dominio Publico',
+        fonte_nome: 'Redação',
+        revisao_direitos_autorais: true,
+      },
+      bodyMdx: 'Um espectro ronda a Europa.',
+      status: 'draft',
+      authorId: 'u-wm',
+      reviewerId: null,
+      prNumber: null,
+      prUrl: null,
+      createdAt: '2026-12-15T00:00:00Z',
+      updatedAt: '2026-12-15T00:00:00Z',
+    };
+
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (url: string | URL, init?: RequestInit) => {
+        const s = String(url);
+        if (s === '/api/health') return mockJson({ status: 'ok' });
+        if (s === '/api/me') return mockJson({ user: webmaster, permissions: ROLE_PERMISSIONS.webmaster });
+        if (s === '/api/users' && init?.method === 'POST') {
+          return mockJson(
+            {
+              user: {
+                id: 'u-new',
+                email: 'novo@estudemarxismo.com.br',
+                name: 'Novo Editor',
+                role: 'revisor',
+                active: true,
+                createdAt: '2026-12-15T00:00:00Z',
+                updatedAt: '2026-12-15T00:00:00Z',
+              },
+            },
+            201,
+          );
+        }
+        if (s === '/api/users') return mockJson({ users: [webmaster] });
+        if (s === '/api/site/content/textos') {
+          return mockJson({
+            items: [
+              {
+                type: 'textos',
+                slug: 'manifesto',
+                title: 'Manifesto Comunista',
+                relativePath: 'src/content/textos/pt-br/manifesto.mdx',
+                data: { categoria_principal: 'materialismo-historico' },
+              },
+            ],
+          });
+        }
+        if (s === '/api/site/content/textos/manifesto') {
+          return mockJson({
+            entry: {
+              type: 'textos',
+              slug: 'manifesto',
+              title: 'Manifesto Comunista',
+              relativePath: 'src/content/textos/pt-br/manifesto.mdx',
+              data: clonedDraft.payload,
+              bodyMdx: clonedDraft.bodyMdx,
+              raw: '',
+            },
+          });
+        }
+        if (s === '/api/site/content/glossario') return mockJson({ items: [] });
+        if (s.startsWith('/api/media')) {
+          return mockJson({
+            assets: [
+              {
+                id: 'm-1',
+                filename: '2026-12-15-caderno.pdf',
+                originalName: 'caderno-marxismo.pdf',
+                mimeType: 'application/pdf',
+                extension: 'pdf',
+                kind: 'document',
+                sizeBytes: 245760,
+                altText: 'Caderno',
+                url: '/api/media/files/2026-12-15-caderno.pdf',
+                uploadedBy: 'u-wm',
+                createdAt: '2026-12-15T12:00:00Z',
+              },
+            ],
+          });
+        }
+        if (s === '/api/drafts' && init?.method === 'POST') return mockJson({ draft: clonedDraft }, 201);
+        if (s.startsWith('/api/drafts')) return mockJson({ drafts: [] });
+        return mockJson({});
+      }),
+    );
+
+    render(<App />);
+    const nav = await screen.findByRole('navigation', { name: 'Navegação do CMS' });
+    expect(within(nav).getByRole('button', { name: 'Equipe' })).toBeInTheDocument();
+
+    // Testa criação de usuário pelo Webmaster + exibição em Toast flutuante
+    fireEvent.click(within(nav).getByRole('button', { name: 'Equipe' }));
+    await waitFor(() => expect(screen.getByText('Equipe cadastrada')).toBeInTheDocument());
+    fireEvent.change(screen.getByLabelText('E-mail'), {
+      target: { value: 'novo@estudemarxismo.com.br' },
+    });
+    fireEvent.change(screen.getByLabelText('Nome'), { target: { value: 'Novo Editor' } });
+    fireEvent.change(screen.getByLabelText('Papel'), { target: { value: 'revisor' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Adicionar usuário' }));
+    await waitFor(() => expect(screen.getByText('novo@estudemarxismo.com.br')).toBeInTheDocument());
+
+    const toastRegion = screen.getByRole('region', { name: 'Notificações' });
+    expect(
+      within(toastRegion).getByText(
+        /Usuário novo@estudemarxismo.com.br cadastrado como Revisor \/ Editor/i,
+      ),
+    ).toBeInTheDocument();
+
+    // Fecha o toast pelo botão acessível
+    fireEvent.click(within(toastRegion).getByRole('button', { name: 'Fechar notificação' }));
+    expect(within(toastRegion).queryByTestId('cms-toast')).not.toBeInTheDocument();
+
+    // Testa novo menu Arquivos (#11)
+    fireEvent.click(within(nav).getByRole('button', { name: 'Arquivos' }));
+    await waitFor(() => expect(screen.getByText('caderno-marxismo.pdf')).toBeInTheDocument());
+
+    // Testa clique direto no título do Acervo + ícones contextuais (#21 e #22)
+    fireEvent.click(within(nav).getByRole('button', { name: 'Acervo' }));
+    await waitFor(() =>
+      expect(screen.getByRole('button', { name: 'Manifesto Comunista' })).toBeInTheDocument(),
+    );
+    const catalogActions = screen.getByRole('group', { name: 'Ações para Manifesto Comunista' });
+    expect(within(catalogActions).getByRole('button', { name: 'Editar Manifesto Comunista' })).toBeInTheDocument();
+    expect(within(catalogActions).getByRole('button', { name: 'Arquivar Manifesto Comunista' })).toBeInTheDocument();
+    expect(within(catalogActions).getByRole('button', { name: 'Excluir Manifesto Comunista' })).toBeInTheDocument();
+    expect(within(catalogActions).queryByRole('button', { name: 'Aprovar Manifesto Comunista' })).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Manifesto Comunista' }));
+    await waitFor(() => expect(screen.getByRole('tab', { name: /Editor & Preview/i })).toBeInTheDocument());
+  });
+
+  it('executa ações rápidas na lista de rascunhos (aprovar, arquivar e excluir com confirmação inline) (#22)', async () => {
+    const reviewer: User = {
+      id: 'u-rev',
+      email: 'revisor@estudemarxismo.com.br',
+      name: 'Rosa Revisora',
+      role: 'revisor',
+      active: true,
+      createdAt: '2026-12-15T00:00:00Z',
+      updatedAt: '2026-12-15T00:00:00Z',
+    };
+
+    const reviewDraft: Draft = {
+      id: 'd-rev-1',
+      targetType: 'textos',
+      slug: 'teses-sobre-feuerbach',
+      title: 'Teses sobre Feuerbach',
+      payload: {
+        titulo: 'Teses sobre Feuerbach',
+        resumo: 'Onze teses filosóficas redigidas por Karl Marx em 1845 sobre a práxis.',
+        autor: 'Karl Marx',
+        autor_slug: 'karl-marx',
+        ano: 1845,
+        categoria_principal: 'materialismo-historico',
+        nivel_leitura: 'iniciante',
+        tempo_leitura_min: 6,
+        licenca: 'Dominio Publico',
+        fonte_nome: 'Redação Estude Marxismo',
+        revisao_direitos_autorais: true,
+      },
+      bodyMdx: 'Os filósofos apenas interpretaram o mundo.',
+      status: 'in_review',
+      authorId: 'u-writer',
+      reviewerId: null,
+      prNumber: null,
+      prUrl: null,
+      createdAt: '2026-12-15T00:00:00Z',
+      updatedAt: '2026-12-15T00:00:00Z',
+    };
+
+    const deleteSpy = vi.fn();
+    const restoreDeletedSpy = vi.fn();
+    const statusSpy = vi.fn();
+    let isSoftDeleted = false;
+
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (url: string | URL, init?: RequestInit) => {
+        const s = String(url);
+        if (s === '/api/health') return mockJson({ status: 'ok' });
+        if (s === '/api/me') return mockJson({ user: reviewer, permissions: ROLE_PERMISSIONS.revisor });
+        if (s === '/api/drafts/d-rev-1/status' && init?.method === 'POST') {
+          const body = JSON.parse(String(init.body)) as { status: Draft['status'] };
+          statusSpy(body);
+          return mockJson({ draft: { ...reviewDraft, status: body.status } });
+        }
+        if (s === '/api/drafts/d-rev-1/restore' && init?.method === 'POST') {
+          restoreDeletedSpy();
+          isSoftDeleted = false;
+          return mockJson({ draft: { ...reviewDraft, status: 'archived', deletedAt: null } });
+        }
+        if (s === '/api/drafts/d-rev-1' && init?.method === 'DELETE') {
+          deleteSpy();
+          isSoftDeleted = true;
+          return mockJson({
+            deleted: true,
+            softDeleted: true,
+            id: 'd-rev-1',
+            deletedAt: '2026-12-15T15:00:00Z',
+          });
+        }
+        if (s.includes('onlyDeleted=true')) {
+          return mockJson({
+            drafts: isSoftDeleted
+              ? [{ ...reviewDraft, status: 'archived', deletedAt: '2026-12-15T15:00:00Z' }]
+              : [],
+          });
+        }
+        if (s.startsWith('/api/drafts')) return mockJson({ drafts: isSoftDeleted ? [] : [reviewDraft] });
+        return mockJson({});
+      }),
+    );
+
+    render(<App />);
+    const row = await screen.findByTestId('draft-row-d-rev-1');
+
+    // Revisor em rascunho in_review vê Editar, Aprovar, Arquivar, Excluir — mas não Enviar para revisão
+    expect(within(row).getByRole('button', { name: 'Editar Teses sobre Feuerbach' })).toBeInTheDocument();
+    expect(within(row).getByRole('button', { name: 'Aprovar Teses sobre Feuerbach' })).toBeInTheDocument();
+    expect(within(row).getByRole('button', { name: 'Arquivar Teses sobre Feuerbach' })).toBeInTheDocument();
+    expect(within(row).getByRole('button', { name: 'Excluir Teses sobre Feuerbach' })).toBeInTheDocument();
+    expect(
+      within(row).queryByRole('button', { name: 'Enviar Teses sobre Feuerbach para revisão' }),
+    ).not.toBeInTheDocument();
+
+    // Aprovar via ícone na lista
+    fireEvent.click(within(row).getByRole('button', { name: 'Aprovar Teses sobre Feuerbach' }));
+    await waitFor(() => expect(statusSpy).toHaveBeenCalledWith({ status: 'published' }));
+
+    // Após publicado: Aprovar e Excluir desaparecem; Arquivar continua disponível
+    await waitFor(() =>
+      expect(within(row).queryByRole('button', { name: 'Aprovar Teses sobre Feuerbach' })).not.toBeInTheDocument(),
+    );
+    expect(within(row).queryByRole('button', { name: 'Excluir Teses sobre Feuerbach' })).not.toBeInTheDocument();
+    expect(within(row).getByRole('button', { name: 'Arquivar Teses sobre Feuerbach' })).toBeInTheDocument();
+
+    // Arquivar oculta da listagem padrão ("Todos os status"); selecionar filtro Arquivado exibe Restaurar e Excluir
+    fireEvent.click(within(row).getByRole('button', { name: 'Arquivar Teses sobre Feuerbach' }));
+    await waitFor(() => expect(statusSpy).toHaveBeenCalledWith({ status: 'archived' }));
+    await waitFor(() => expect(screen.queryByTestId('draft-row-d-rev-1')).not.toBeInTheDocument());
+
+    fireEvent.change(screen.getByLabelText('Status editorial'), { target: { value: 'archived' } });
+    const archivedRow = await screen.findByTestId('draft-row-d-rev-1');
+    expect(within(archivedRow).getByRole('button', { name: 'Restaurar Teses sobre Feuerbach' })).toBeInTheDocument();
+
+    // Excluir com confirmação inline de dois cliques (Soft Delete -> vai para a Lixeira e pode ser restaurado!)
+    fireEvent.click(within(archivedRow).getByRole('button', { name: 'Excluir Teses sobre Feuerbach' }));
+    expect(within(archivedRow).getByText('Excluir?')).toBeInTheDocument();
+    fireEvent.click(within(archivedRow).getByRole('button', { name: 'Confirmar' }));
+    await waitFor(() => expect(deleteSpy).toHaveBeenCalledTimes(1));
+    expect(screen.queryByTestId('draft-row-d-rev-1')).not.toBeInTheDocument();
+
+    // Selecionar filtro "Excluídos (Lixeira)" exibe o item excluído logicamente e permite restaurar (#25)
+    fireEvent.change(screen.getByLabelText('Status editorial'), { target: { value: 'deleted' } });
+    const trashedRow = await screen.findByTestId('draft-row-d-rev-1');
+    fireEvent.click(
+      within(trashedRow).getByRole('button', { name: 'Restaurar Teses sobre Feuerbach da lixeira' }),
+    );
+    await waitFor(() => expect(restoreDeletedSpy).toHaveBeenCalledTimes(1));
+  });
+
+  it('permite ao editor recusar com motivo na listagem e exibe a orientação no status Ajustes solicitados (#23)', async () => {
+    const reviewer: User = {
+      id: 'u-rev',
+      email: 'revisor@estudemarxismo.com.br',
+      name: 'Rosa Revisora',
+      role: 'revisor',
+      active: true,
+      createdAt: '2026-12-15T00:00:00Z',
+      updatedAt: '2026-12-15T00:00:00Z',
+    };
+
+    const reviewDraft: Draft = {
+      id: 'd-rej-1',
+      targetType: 'textos',
+      slug: 'ideologia-alema',
+      title: 'A Ideologia Alemã',
+      payload: {
+        titulo: 'A Ideologia Alemã',
+        categoria_principal: 'materialismo-historico',
+      },
+      bodyMdx: 'Texto em revisão.',
+      status: 'in_review',
+      authorId: 'u-writer',
+      reviewerId: null,
+      prNumber: null,
+      prUrl: null,
+      createdAt: '2026-12-15T00:00:00Z',
+      updatedAt: '2026-12-15T00:00:00Z',
+    };
+
+    const statusSpy = vi.fn();
+
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (url: string | URL, init?: RequestInit) => {
+        const s = String(url);
+        if (s === '/api/health') return mockJson({ status: 'ok' });
+        if (s === '/api/me') return mockJson({ user: reviewer, permissions: ROLE_PERMISSIONS.revisor });
+        if (s === '/api/drafts/d-rej-1/status' && init?.method === 'POST') {
+          const body = JSON.parse(String(init.body)) as { status: Draft['status']; comment?: string };
+          statusSpy(body);
+          const comment = body.comment
+            ? {
+                id: 'c-1',
+                draftId: 'd-rej-1',
+                authorId: reviewer.id,
+                authorName: reviewer.name,
+                body: body.comment,
+                createdAt: '2026-12-15T14:00:00Z',
+              }
+            : null;
+          return mockJson({
+            draft: {
+              ...reviewDraft,
+              status: body.status,
+              reviewerId: reviewer.id,
+              latestReviewComment: comment,
+            },
+            comment,
+          });
+        }
+        if (s.startsWith('/api/drafts')) return mockJson({ drafts: [reviewDraft] });
+        return mockJson({});
+      }),
+    );
+
+    render(<App />);
+    const row = await screen.findByTestId('draft-row-d-rej-1');
+
+    // Abre painel inline de recusa com motivo (#23 e #24: Enter não envia; Ctrl+Enter confirma recusa)
+    fireEvent.click(within(row).getByRole('button', { name: 'Recusar A Ideologia Alemã' }));
+    const panel = within(row).getByTestId('list-reject-panel-d-rej-1');
+    const reasonTextarea = within(panel).getByLabelText(
+      /Motivo da recusa \/ orientações para o escritor/i,
+    );
+    fireEvent.change(reasonTextarea, {
+      target: { value: 'Incluir nota de rodapé sobre Feuerbach\ne revisar o resumo.' },
+    });
+    fireEvent.keyDown(reasonTextarea, { key: 'Enter' });
+    expect(statusSpy).not.toHaveBeenCalled();
+
+    fireEvent.keyDown(reasonTextarea, { key: 'Enter', ctrlKey: true });
+
+    await waitFor(() =>
+      expect(statusSpy).toHaveBeenCalledWith({
+        status: 'changes_requested',
+        comment: 'Incluir nota de rodapé sobre Feuerbach\ne revisar o resumo.',
+      }),
+    );
+
+    // Status muda para Ajustes solicitados e o motivo fica visível na linha com o nome da revisora
+    const reasonBox = await within(row).findByTestId('draft-review-reason-d-rej-1');
+    expect(reasonBox).toHaveTextContent(/Rosa Revisora/i);
+    expect(reasonBox).toHaveTextContent(
+      /Incluir nota de rodapé sobre Feuerbach\s+e revisar o resumo\./i,
+    );
+    expect(within(row).queryByRole('button', { name: 'Recusar A Ideologia Alemã' })).not.toBeInTheDocument();
+  });
+
+  it('permite sair pelo botão Sair no cabeçalho e entrar como outro papel em modo desenvolvimento (#26)', async () => {
+    const webmaster: User = {
+      id: 'u-wm',
+      email: 'wm@estudemarxismo.com.br',
+      name: 'Pedro Webmaster',
+      role: 'webmaster',
+      active: true,
+      createdAt: '2026-12-15T00:00:00Z',
+      updatedAt: '2026-12-15T00:00:00Z',
+    };
+
+    const escritor: User = {
+      id: 'u-esc',
+      email: 'clara@estudemarxismo.com.br',
+      name: 'Clara Escritora',
+      role: 'escritor',
+      active: true,
+      createdAt: '2026-12-15T00:00:00Z',
+      updatedAt: '2026-12-15T00:00:00Z',
+    };
+
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (url: string | URL, init?: RequestInit) => {
+        const s = String(url);
+        if (s === '/api/health') return mockJson({ status: 'ok' });
+        if (s === '/api/auth/config') {
+          return mockJson({
+            mode: 'development',
+            logoutUrl: '/api/auth/logout',
+            devUsers: [
+              { id: webmaster.id, email: webmaster.email, name: webmaster.name, role: webmaster.role },
+              { id: escritor.id, email: escritor.email, name: escritor.name, role: escritor.role },
+            ],
+          });
+        }
+        if (s === '/api/me') return mockJson({ user: webmaster, permissions: ROLE_PERMISSIONS.webmaster });
+        if (s === '/api/auth/logout' && init?.method === 'POST') {
+          return mockJson({ loggedOut: true, mode: 'development', logoutUrl: '/api/auth/logout' });
+        }
+        if (s === '/api/auth/dev-login' && init?.method === 'POST') {
+          return mockJson({ user: escritor, permissions: ROLE_PERMISSIONS.escritor });
+        }
+        if (s.startsWith('/api/drafts')) return mockJson({ drafts: [] });
+        return mockJson({});
+      }),
+    );
+
+    render(<App />);
+    const nav = await screen.findByRole('navigation', { name: 'Navegação do CMS' });
+    expect(within(nav).getByRole('button', { name: 'Equipe' })).toBeInTheDocument();
+
+    // Clica em Sair no cabeçalho
+    fireEvent.click(screen.getByRole('button', { name: 'Sair do CMS' }));
+
+    // Exibe seletor de usuários em modo dev
+    const switcher = await screen.findByTestId('dev-user-switcher');
+    expect(within(switcher).getByText('Clara Escritora')).toBeInTheDocument();
+
+    // Entra como escritora e confirma atualização do RBAC (Equipe some do menu)
+    fireEvent.click(within(switcher).getByRole('button', { name: 'Entrar como Clara Escritora' }));
+    const nextNav = await screen.findByRole('navigation', { name: 'Navegação do CMS' });
+    expect(within(nextNav).queryByRole('button', { name: 'Equipe' })).not.toBeInTheDocument();
+    expect(within(nextNav).queryByRole('button', { name: 'Webmaster' })).not.toBeInTheDocument();
   });
 });

@@ -10,6 +10,7 @@ export const EDITORIAL_STATUSES = [
   'changes_requested',
   'pr_open',
   'published',
+  'archived',
 ] as const;
 export type EditorialStatus = (typeof EDITORIAL_STATUSES)[number];
 export const EditorialStatusSchema = z.enum(EDITORIAL_STATUSES);
@@ -43,6 +44,7 @@ export function isWebmasterTarget(targetType: DraftTargetType): targetType is We
 }
 
 export * from './site-schemas.js';
+export * from './media.js';
 
 export const CATEGORIES = [
   'materialismo-historico',
@@ -141,6 +143,16 @@ const SlugSchema = z
   .max(120)
   .regex(/^[a-z0-9]+(?:-[a-z0-9]+)*$/, 'Use apenas letras minúsculas, números e hífens no slug.');
 
+export const ReviewCommentSchema = z.object({
+  id: z.string(),
+  draftId: z.string(),
+  authorId: z.string(),
+  authorName: z.string().optional(),
+  body: z.string().min(1),
+  createdAt: z.string(),
+});
+export type ReviewComment = z.infer<typeof ReviewCommentSchema>;
+
 export const DraftSchema = z.object({
   id: z.string(),
   targetType: DraftTargetTypeSchema,
@@ -150,13 +162,52 @@ export const DraftSchema = z.object({
   bodyMdx: z.string(),
   status: EditorialStatusSchema,
   authorId: z.string(),
+  authorName: z.string().nullable().optional(),
+  lastEditorId: z.string().nullable().optional(),
+  lastEditorName: z.string().nullable().optional(),
+  lastEditedAt: z.string().nullable().optional(),
   reviewerId: z.string().nullable(),
+  reviewerName: z.string().nullable().optional(),
+  lastReviewedAt: z.string().nullable().optional(),
   prNumber: z.number().int().positive().nullable(),
   prUrl: z.string().url().nullable(),
+  latestReviewComment: ReviewCommentSchema.nullable().optional(),
+  deletedAt: z.string().nullable().optional(),
+  deletedBy: z.string().nullable().optional(),
   createdAt: z.string(),
   updatedAt: z.string(),
 });
 export type Draft = z.infer<typeof DraftSchema>;
+
+export type DraftHistoryEventKind =
+  | 'created'
+  | 'edited'
+  | 'submitted'
+  | 'approved'
+  | 'rejected'
+  | 'archived'
+  | 'restored'
+  | 'deleted'
+  | 'restored_deleted'
+  | 'pr_opened'
+  | 'pr_merged'
+  | 'comment'
+  | 'other';
+
+export interface DraftHistoryEvent {
+  id: string;
+  kind: DraftHistoryEventKind;
+  action: string;
+  label: string;
+  actorId: string | null;
+  actorName: string;
+  actorEmail: string;
+  comment?: string | null;
+  fromStatus?: EditorialStatus | null;
+  toStatus?: EditorialStatus | null;
+  metadata?: Record<string, unknown>;
+  createdAt: string;
+}
 
 export const CreateDraftInputSchema = z.object({
   targetType: DraftTargetTypeSchema,
@@ -187,15 +238,6 @@ export const TransitionDraftStatusInputSchema = z.object({
 });
 export type TransitionDraftStatusInput = z.infer<typeof TransitionDraftStatusInputSchema>;
 
-export const ReviewCommentSchema = z.object({
-  id: z.string(),
-  draftId: z.string(),
-  authorId: z.string(),
-  body: z.string().min(1),
-  createdAt: z.string(),
-});
-export type ReviewComment = z.infer<typeof ReviewCommentSchema>;
-
 export const CreateReviewCommentInputSchema = z.object({
   body: z.string().trim().min(1, 'O comentário não pode ser vazio.').max(4000),
 });
@@ -224,3 +266,92 @@ export const MeResponseSchema = z.object({
   }),
 });
 export type MeResponse = z.infer<typeof MeResponseSchema>;
+
+export const AuthModeSchema = z.enum(['cloudflare', 'development']);
+export type AuthMode = z.infer<typeof AuthModeSchema>;
+
+export interface DevAuthUserOption {
+  id: string;
+  email: string;
+  name: string;
+  role: UserRole;
+}
+
+export interface AuthConfigResponse {
+  mode: AuthMode;
+  logoutUrl: string;
+  devUsers?: DevAuthUserOption[];
+}
+
+export interface AvailableDraftActions {
+  canEdit: boolean;
+  canSubmitForReview: boolean;
+  canApprove: boolean;
+  canRequestChanges: boolean;
+  canArchive: boolean;
+  canRestore: boolean;
+  canDelete: boolean;
+  canRestoreDeleted: boolean;
+}
+
+export function getAvailableDraftActions(
+  user: Pick<User, 'id' | 'role'>,
+  draft: Pick<Draft, 'targetType' | 'status' | 'authorId' | 'deletedAt'>,
+): AvailableDraftActions {
+  if (isWebmasterTarget(draft.targetType) && user.role !== 'webmaster') {
+    return {
+      canEdit: false,
+      canSubmitForReview: false,
+      canApprove: false,
+      canRequestChanges: false,
+      canArchive: false,
+      canRestore: false,
+      canDelete: false,
+      canRestoreDeleted: false,
+    };
+  }
+
+  const isOwner = draft.authorId === user.id;
+
+  if (draft.deletedAt) {
+    return {
+      canEdit: false,
+      canSubmitForReview: false,
+      canApprove: false,
+      canRequestChanges: false,
+      canArchive: false,
+      canRestore: false,
+      canDelete: false,
+      canRestoreDeleted: user.role === 'escritor' ? isOwner : true,
+    };
+  }
+
+  if (user.role === 'escritor') {
+    const editableStatus = draft.status === 'draft' || draft.status === 'changes_requested';
+    return {
+      canEdit: isOwner && editableStatus,
+      canSubmitForReview: isOwner && editableStatus,
+      canApprove: false,
+      canRequestChanges: false,
+      canArchive: isOwner && editableStatus,
+      canRestore: isOwner && draft.status === 'archived',
+      canDelete: isOwner && (editableStatus || draft.status === 'archived'),
+      canRestoreDeleted: false,
+    };
+  }
+
+  return {
+    canEdit: draft.status !== 'archived',
+    canSubmitForReview: draft.status === 'draft' || draft.status === 'changes_requested',
+    canApprove: draft.status === 'in_review' || draft.status === 'pr_open',
+    canRequestChanges: draft.status === 'in_review' || draft.status === 'pr_open',
+    canArchive: draft.status !== 'archived',
+    canRestore: draft.status === 'archived',
+    canDelete:
+      draft.status === 'draft' ||
+      draft.status === 'changes_requested' ||
+      draft.status === 'in_review' ||
+      draft.status === 'archived',
+    canRestoreDeleted: false,
+  };
+}

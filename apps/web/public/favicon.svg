@@ -1,0 +1,15 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" role="img" aria-label="Estude Marxismo">
+  <style>
+    .bg { fill: #100f0a; }
+    .e { fill: #faf6ef; }
+    .m { fill: #c41e3a; }
+    @media (prefers-color-scheme: dark) {
+      .m { fill: #e85d75; }
+    }
+  </style>
+  <rect class="bg" width="64" height="64" rx="12" />
+  <!-- E (marfim) à esquerda/base -->
+  <path class="e" d="M10 12h18v7H17v9.5h11v7H17V45h19v7H10V12z" />
+  <!-- M (carmesim — o mesmo E rotacionado 90°) encaixado à direita/topo -->
+  <path class="m" d="M22 12h32v40h-7V19h-8.5v22h-7V19H22v-7z" />
+</svg>

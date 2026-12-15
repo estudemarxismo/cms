@@ -18,6 +18,26 @@ export function mapUserRow(row: UserRow): User {
   };
 }
 
+export const DEV_AUTH_COOKIE_NAME = 'cms_dev_email';
+export const DEV_LOGGED_OUT_SENTINEL = '__logged_out__';
+
+export function parseCookieValue(cookieHeader: string | undefined, name: string): string | null {
+  if (!cookieHeader) return null;
+  for (const part of cookieHeader.split(';')) {
+    const idx = part.indexOf('=');
+    if (idx === -1) continue;
+    const key = part.slice(0, idx).trim();
+    if (key === name) {
+      try {
+        return decodeURIComponent(part.slice(idx + 1).trim());
+      } catch {
+        return part.slice(idx + 1).trim();
+      }
+    }
+  }
+  return null;
+}
+
 export interface AuthMiddlewareOptions {
   db: CmsDatabase;
   verifier?: AccessTokenVerifier;
@@ -57,7 +77,17 @@ export function createAuthMiddleware(options: AuthMiddlewareOptions): Middleware
         );
       }
     } else if (nodeEnv === 'development' && normalizedDevEmail) {
-      email = normalizedDevEmail;
+      const cookieEmail = parseCookieValue(c.req.header('cookie'), DEV_AUTH_COOKIE_NAME);
+      if (cookieEmail === DEV_LOGGED_OUT_SENTINEL) {
+        return c.json(
+          {
+            error: 'LOGGED_OUT',
+            message: 'Você saiu da sessão local. Escolha um usuário para entrar novamente.',
+          },
+          401,
+        );
+      }
+      email = cookieEmail?.trim().toLowerCase() || normalizedDevEmail;
     } else {
       return c.json(
         {
