@@ -1,4 +1,4 @@
-import { eq } from 'drizzle-orm';
+import { and, eq, isNull } from 'drizzle-orm';
 import type { MiddlewareHandler } from 'hono';
 import type { User, UserRole } from '@estudemarxismo/shared';
 import type { CmsDatabase } from '../db/client.js';
@@ -11,8 +11,8 @@ export function mapUserRow(row: UserRow): User {
     id: row.id,
     email: row.email,
     name: row.name,
-    role: row.role as UserRole,
-    active: Boolean(row.active),
+    role: row.roleCode as UserRole,
+    active: Boolean(row.isActive),
     createdAt: row.createdAt,
     updatedAt: row.updatedAt,
   };
@@ -98,7 +98,11 @@ export function createAuthMiddleware(options: AuthMiddlewareOptions): Middleware
       );
     }
 
-    const row = await options.db.select().from(users).where(eq(users.email, email)).get();
+    const row = await options.db
+      .select()
+      .from(users)
+      .where(and(eq(users.email, email), isNull(users.deletedAt)))
+      .get();
     if (!row) {
       return c.json(
         {

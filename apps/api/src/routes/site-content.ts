@@ -1,13 +1,12 @@
 import { Hono } from 'hono';
-import {
-  ContentTypeSchema,
-  validateSiteContentPayload,
-} from '@estudemarxismo/shared';
+import { ContentTypeSchema, validateSiteContentPayload } from '@estudemarxismo/shared';
 import { requireRole } from '../auth/middleware.js';
+import type { CmsDatabase } from '../db/client.js';
 import type { SiteRepoService } from '../git/site-repo.js';
+import { syncSiteCatalogToDatabase } from '../services/catalog-sync.js';
 import type { AppEnv } from '../types.js';
 
-export function createSiteContentRouter(siteRepo?: SiteRepoService) {
+export function createSiteContentRouter(siteRepo?: SiteRepoService, db?: CmsDatabase) {
   const router = new Hono<AppEnv>();
 
   router.post('/validate/:type', async (c) => {
@@ -41,7 +40,9 @@ export function createSiteContentRouter(siteRepo?: SiteRepoService) {
     }
 
     const result = await siteRepo.sync();
-    return c.json({ synced: true, headSha: result.headSha });
+    const actor = c.get('user');
+    const catalog = db ? await syncSiteCatalogToDatabase(db, siteRepo, actor.id) : undefined;
+    return c.json({ synced: true, headSha: result.headSha, ...(catalog ? { catalog } : {}) });
   });
 
   router.get('/content/:type', (c) => {

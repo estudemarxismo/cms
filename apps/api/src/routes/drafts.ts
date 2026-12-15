@@ -1,5 +1,4 @@
-import { randomUUID } from 'node:crypto';
-import { and, asc, desc, eq, inArray, isNotNull, isNull, type SQL } from 'drizzle-orm';
+import { and, asc, desc, eq, inArray, isNull, ne } from 'drizzle-orm';
 import { Hono } from 'hono';
 import {
   CreateDraftInputSchema,
@@ -10,163 +9,53 @@ import {
   UpdateDraftInputSchema,
   getAvailableDraftActions,
   isWebmasterTarget,
+  type ContentType,
   type Draft,
   type DraftHistoryEvent,
-  type DraftHistoryEventKind,
-  type DraftTargetType,
   type EditorialStatus,
   type ReviewComment,
   type User,
 } from '@estudemarxismo/shared';
 import { recordAuditLog, type CmsDatabase } from '../db/client.js';
 import {
-  auditLogs,
-  drafts,
+  contentItems,
+  contentRevisions,
+  editorialReviews,
+  pageRevisions,
+  pages,
+  pageTemplates,
+  publishRequests,
   reviewComments,
+  revisionEvents,
   users,
-  type AuditLogRow,
-  type DraftRow,
   type ReviewCommentRow,
 } from '../db/schema.js';
+import { generateUuidV7 } from '../db/uuid.js';
+import {
+  findDraftRecordById,
+  hydrateContentRevisionsAsDrafts,
+  hydrateWebmasterPageRevisionsAsDrafts,
+  isContentType,
+  listDraftsFiltered,
+  mapRevisionEventToHistory,
+  recordRevisionEvent,
+  resolveCategoryIdBySlug,
+  resolveContentTemplateId,
+  resolveOrCreateSourceId,
+  syncContentRevisionChildren,
+} from '../services/content-repository.js';
 import type { AppEnv } from '../types.js';
 
-function mapDraftRow(
-  row: DraftRow,
-  latestReviewComment: ReviewComment | null = null,
-  userNames: Map<string, string> = new Map(),
-): Draft {
-  let payload: Record<string, unknown> = {};
-  try {
-    payload = JSON.parse(row.payloadJson) as Record<string, unknown>;
-  } catch {
-    payload = {};
-  }
+const OPEN_WORKFLOW_STATUSES = ['draft', 'in_review', 'changes_requested', 'pr_open'] as const;
 
+function mapCommentRow(
+  row: ReviewCommentRow,
+  draftId: string,
+  authorName?: string | null,
+): ReviewComment {
   return {
     id: row.id,
-    targetType: row.targetType as DraftTargetType,
-    slug: row.slug,
-    title: row.title,
-    payload,
-    bodyMdx: row.bodyMdx,
-    status: row.status as EditorialStatus,
-    authorId: row.authorId,
-    authorName: userNames.get(row.authorId) ?? null,
-    lastEditorId: row.lastEditedBy ?? null,
-    lastEditorName: row.lastEditedBy ? (userNames.get(row.lastEditedBy) ?? null) : null,
-    lastEditedAt: row.lastEditedAt ?? null,
-    reviewerId: row.reviewerId,
-    reviewerName: row.reviewerId ? (userNames.get(row.reviewerId) ?? null) : null,
-    lastReviewedAt: row.lastReviewedAt ?? null,
-    prNumber: row.prNumber,
-    prUrl: row.prUrl,
-    latestReviewComment,
-    deletedAt: row.deletedAt ?? null,
-    deletedBy: row.deletedBy ?? null,
-    createdAt: row.createdAt,
-    updatedAt: row.updatedAt,
-  };
-}
-
-async function fetchUserNamesMap(db: CmsDatabase, rows: DraftRow[]): Promise<Map<string, string>> {
-  const ids = new Set<string>();
-  for (const row of rows) {
-    if (row.authorId) ids.add(row.authorId);
-    if (row.lastEditedBy) ids.add(row.lastEditedBy);
-    if (row.reviewerId) ids.add(row.reviewerId);
-  }
-  const result = new Map<string, string>();
-  if (ids.size === 0) return result;
-
-  const userRows = await db
-    .select({ id: users.id, name: users.name })
-    .from(users)
-    .where(inArray(users.id, [...ids]))
-    .all();
-
-  for (const u of userRows) {
-    result.set(u.id, u.name);
-  }
-  return result;
-}
-
-function classifyHistoryEvent(
-  row: AuditLogRow,
-  metadata: Record<string, unknown>,
-  actorName: string | null,
-): DraftHistoryEvent {
-  const fromStatus = (typeof metadata.from === 'string' ? metadata.from : null) as EditorialStatus | null;
-  const toStatus = (typeof metadata.to === 'string' ? metadata.to : null) as EditorialStatus | null;
-  const comment = typeof metadata.comment === 'string' && metadata.comment.trim() ? metadata.comment : null;
-
-  let kind: DraftHistoryEventKind = 'other';
-  let label = row.action;
-
-  if (row.action === 'draft.created') {
-    kind = 'created';
-    label = 'Rascunho criado';
-  } else if (row.action === 'draft.updated') {
-    kind = 'edited';
-    label = 'Conteúdo editado';
-  } else if (row.action === 'draft.status_changed') {
-    if (toStatus === 'in_review') {
-      kind = 'submitted';
-      label = 'Enviado para revisão';
-    } else if (toStatus === 'changes_requested') {
-      kind = 'rejected';
-      label = 'Ajustes solicitados pela revisão';
-    } else if (toStatus === 'published') {
-      kind = 'approved';
-      label = 'Aprovado para publicação';
-    } else if (toStatus === 'archived') {
-      kind = 'archived';
-      label = 'Arquivado';
-    } else if (toStatus === 'draft' && fromStatus === 'archived') {
-      kind = 'restored';
-      label = 'Restaurado para rascunho';
-    } else if (toStatus === 'pr_open') {
-      kind = 'pr_opened';
-      label = 'Pull Request aberto no GitHub';
-    } else {
-      label = `Status alterado para ${toStatus ?? 'novo status'}`;
-    }
-  } else if (row.action === 'draft.deleted') {
-    kind = 'deleted';
-    label = 'Movido para a lixeira (Soft Delete)';
-  } else if (row.action === 'draft.restored') {
-    kind = 'restored_deleted';
-    label = 'Restaurado da lixeira';
-  } else if (row.action === 'draft.pr_opened') {
-    kind = 'pr_opened';
-    label = 'Pull Request aberto no GitHub';
-  } else if (row.action === 'draft.pr_merged') {
-    kind = 'pr_merged';
-    label = 'Publicado no site via Pull Request';
-  } else if (row.action === 'review_comment.created') {
-    kind = 'comment';
-    label = 'Comentário de revisão registrado';
-  }
-
-  return {
-    id: row.id,
-    kind,
-    action: row.action,
-    label,
-    actorId: row.actorId,
-    actorName: actorName ?? row.actorEmail,
-    actorEmail: row.actorEmail,
-    comment,
-    fromStatus,
-    toStatus,
-    metadata,
-    createdAt: row.createdAt,
-  };
-}
-
-function mapCommentRow(row: ReviewCommentRow, authorName?: string | null): ReviewComment {
-  return {
-    id: row.id,
-    draftId: row.draftId,
+    draftId,
     authorId: row.authorId,
     ...(authorName ? { authorName } : {}),
     body: row.body,
@@ -174,7 +63,11 @@ function mapCommentRow(row: ReviewCommentRow, authorName?: string | null): Revie
   };
 }
 
-async function fetchDraftComments(db: CmsDatabase, draftId: string): Promise<ReviewComment[]> {
+async function fetchRevisionComments(
+  db: CmsDatabase,
+  kind: 'content' | 'page',
+  revisionId: string,
+): Promise<ReviewComment[]> {
   const rows = await db
     .select({
       comment: reviewComments,
@@ -182,37 +75,18 @@ async function fetchDraftComments(db: CmsDatabase, draftId: string): Promise<Rev
     })
     .from(reviewComments)
     .leftJoin(users, eq(reviewComments.authorId, users.id))
-    .where(eq(reviewComments.draftId, draftId))
+    .where(
+      and(
+        kind === 'content'
+          ? eq(reviewComments.contentRevisionId, revisionId)
+          : eq(reviewComments.pageRevisionId, revisionId),
+        isNull(reviewComments.deletedAt),
+      ),
+    )
     .orderBy(asc(reviewComments.createdAt))
     .all();
 
-  return rows.map((entry) => mapCommentRow(entry.comment, entry.authorName));
-}
-
-async function fetchLatestCommentsMap(
-  db: CmsDatabase,
-  draftIds: string[],
-): Promise<Map<string, ReviewComment>> {
-  const result = new Map<string, ReviewComment>();
-  if (draftIds.length === 0) return result;
-
-  const rows = await db
-    .select({
-      comment: reviewComments,
-      authorName: users.name,
-    })
-    .from(reviewComments)
-    .leftJoin(users, eq(reviewComments.authorId, users.id))
-    .where(inArray(reviewComments.draftId, draftIds))
-    .orderBy(desc(reviewComments.createdAt))
-    .all();
-
-  for (const entry of rows) {
-    if (!result.has(entry.comment.draftId)) {
-      result.set(entry.comment.draftId, mapCommentRow(entry.comment, entry.authorName));
-    }
-  }
-  return result;
+  return rows.map((entry) => mapCommentRow(entry.comment, revisionId, entry.authorName));
 }
 
 function canTransitionStatus(
@@ -242,13 +116,13 @@ function canTransitionStatus(
     if (!writerCanSubmit && !writerCanRestore) {
       return {
         allowed: false,
-        reason: 'Escritores só podem enviar para revisão, arquivar ou restaurar os próprios rascunhos.',
+        reason:
+          'Escritores só podem enviar para revisão, arquivar ou restaurar os próprios rascunhos.',
       };
     }
     return { allowed: true };
   }
 
-  // revisor e webmaster
   const allowedByCurrent: Record<EditorialStatus, EditorialStatus[]> = {
     draft: ['in_review', 'archived'],
     changes_requested: ['in_review', 'archived'],
@@ -279,54 +153,33 @@ export function createDraftsRouter(db: CmsDatabase) {
     const includeDeletedParam = c.req.query('includeDeleted');
     const onlyDeletedParam = c.req.query('onlyDeleted');
 
-    const conditions: SQL[] = [];
-
-    if (onlyDeletedParam === 'true') {
-      conditions.push(isNotNull(drafts.deletedAt));
-    } else if (includeDeletedParam !== 'true') {
-      conditions.push(isNull(drafts.deletedAt));
-    }
-
-    if (user.role === 'escritor' || mineParam === 'true') {
-      conditions.push(eq(drafts.authorId, user.id));
-    }
-
+    let status: EditorialStatus | undefined;
     if (statusParam) {
       const parsedStatus = EditorialStatusSchema.safeParse(statusParam);
       if (!parsedStatus.success) {
         return c.json({ error: 'INVALID_FILTER', message: 'Status inválido.' }, 400);
       }
-      conditions.push(eq(drafts.status, parsedStatus.data));
+      status = parsedStatus.data;
     }
 
+    let targetType: ReturnType<typeof DraftTargetTypeSchema.parse> | undefined;
     if (targetTypeParam) {
       const parsedType = DraftTargetTypeSchema.safeParse(targetTypeParam);
       if (!parsedType.success) {
         return c.json({ error: 'INVALID_FILTER', message: 'Tipo de conteúdo inválido.' }, 400);
       }
-      conditions.push(eq(drafts.targetType, parsedType.data));
+      targetType = parsedType.data;
     }
 
-    const query = db.select().from(drafts);
-    const rows =
-      conditions.length > 0
-        ? await query
-            .where(and(...conditions))
-            .orderBy(desc(drafts.updatedAt))
-            .all()
-        : await query.orderBy(desc(drafts.updatedAt)).all();
-
-    const [latestComments, userNames] = await Promise.all([
-      fetchLatestCommentsMap(
-        db,
-        rows.map((r) => r.id),
-      ),
-      fetchUserNamesMap(db, rows),
-    ]);
-
-    return c.json({
-      drafts: rows.map((row) => mapDraftRow(row, latestComments.get(row.id) ?? null, userNames)),
+    const drafts = await listDraftsFiltered(db, {
+      authorId: user.role === 'escritor' || mineParam === 'true' ? user.id : undefined,
+      status,
+      targetType,
+      onlyDeleted: onlyDeletedParam === 'true',
+      includeDeleted: includeDeletedParam === 'true',
     });
+
+    return c.json({ drafts });
   });
 
   router.post('/', async (c) => {
@@ -350,69 +203,315 @@ export function createDraftsRouter(db: CmsDatabase) {
       );
     }
 
-    const id = randomUUID();
     const now = new Date().toISOString();
+    const payload = parsed.data.payload;
 
-    await db
-      .insert(drafts)
-      .values({
-        id,
-        targetType: parsed.data.targetType,
-        slug: parsed.data.slug,
-        title: parsed.data.title,
-        payloadJson: JSON.stringify(parsed.data.payload),
+    if (isContentType(parsed.data.targetType)) {
+      const contentType: ContentType = parsed.data.targetType;
+      const languageCode =
+        payload.idioma === 'es' || payload.idioma === 'en' ? (payload.idioma as string) : 'pt-br';
+
+      const requestedTemplateCode =
+        parsed.data.templateCode ??
+        (typeof payload.template === 'string' && payload.template.trim()
+          ? payload.template.trim()
+          : undefined);
+      let contentTemplateId: string | null = null;
+      if (requestedTemplateCode) {
+        contentTemplateId = await resolveContentTemplateId(db, contentType, requestedTemplateCode);
+        if (!contentTemplateId) {
+          return c.json(
+            {
+              error: 'INVALID_TEMPLATE',
+              message: `Template "${requestedTemplateCode}" não existe ou não é compatível com "${contentType}".`,
+            },
+            400,
+          );
+        }
+      }
+
+      // Busca ou cria a identidade canônica em content_items
+      let item = await db
+        .select()
+        .from(contentItems)
+        .where(
+          and(
+            eq(contentItems.contentType, contentType),
+            eq(contentItems.languageCode, languageCode),
+            eq(contentItems.slug, parsed.data.slug),
+            isNull(contentItems.deletedAt),
+          ),
+        )
+        .get();
+
+      const requestedLifecycle =
+        payload.status === 'rascunho' ||
+        payload.status === 'publicado' ||
+        payload.status === 'arquivado' ||
+        payload.status === 'excluido'
+          ? (payload.status as string)
+          : 'rascunho';
+
+      if (!item) {
+        const itemId = generateUuidV7();
+        await db
+          .insert(contentItems)
+          .values({
+            id: itemId,
+            contentType,
+            languageCode,
+            slug: parsed.data.slug,
+            lifecycleStatus: requestedLifecycle,
+            createdBy: user.id,
+            createdAt: now,
+            updatedAt: now,
+          })
+          .run();
+        item = (await db.select().from(contentItems).where(eq(contentItems.id, itemId)).get())!;
+      } else {
+        // Garante Decisão #1: no máximo 1 revisão ativa aberta por conteúdo
+        const openRev = await db
+          .select({ id: contentRevisions.id, workflowStatus: contentRevisions.workflowStatus })
+          .from(contentRevisions)
+          .where(
+            and(
+              eq(contentRevisions.contentItemId, item.id),
+              inArray(contentRevisions.workflowStatus, [...OPEN_WORKFLOW_STATUSES]),
+              isNull(contentRevisions.deletedAt),
+            ),
+          )
+          .get();
+
+        if (openRev) {
+          return c.json(
+            {
+              error: 'REVISION_ALREADY_OPEN',
+              message:
+                'Já existe um rascunho/revisão em andamento para este conteúdo. Continue editando a revisão aberta.',
+              existingRevisionId: openRev.id,
+            },
+            409,
+          );
+        }
+      }
+
+      const existingRevs = await db
+        .select({ revisionNumber: contentRevisions.revisionNumber })
+        .from(contentRevisions)
+        .where(eq(contentRevisions.contentItemId, item.id))
+        .all();
+      const nextRevNumber = existingRevs.reduce((max, r) => Math.max(max, r.revisionNumber), 0) + 1;
+
+      const categoryId = await resolveCategoryIdBySlug(
+        db,
+        payload.categoria_principal ?? payload.categoria,
+      );
+      const licenseCode =
+        payload.licenca === 'Dominio Publico' || payload.licenca === 'CC BY-SA 4.0'
+          ? (payload.licenca as string)
+          : 'CC BY-SA 4.0';
+      const sourceId = await resolveOrCreateSourceId(db, payload.fonte_nome, now);
+      const summary =
+        typeof payload.resumo === 'string'
+          ? payload.resumo
+          : typeof payload.definicao_curta === 'string'
+            ? payload.definicao_curta
+            : '';
+
+      const revisionId = generateUuidV7();
+      await db
+        .insert(contentRevisions)
+        .values({
+          id: revisionId,
+          contentItemId: item.id,
+          revisionNumber: nextRevNumber,
+          baseRevisionId: item.publishedRevisionId ?? null,
+          contentTemplateId,
+          workflowStatus: 'draft',
+          version: 1,
+          title: parsed.data.title,
+          summary,
+          bodyMdx: parsed.data.bodyMdx,
+          categoryId,
+          licenseCode,
+          sourceId,
+          sourceUrl: typeof payload.fonte_url === 'string' ? payload.fonte_url : null,
+          copyrightReviewed: payload.revisao_direitos_autorais === true,
+          createdBy: user.id,
+          createdAt: now,
+          updatedAt: now,
+        })
+        .run();
+
+      await syncContentRevisionChildren(db, {
+        revisionId,
+        contentType,
+        languageCode,
+        payload,
         bodyMdx: parsed.data.bodyMdx,
-        status: 'draft',
-        authorId: user.id,
-        lastEditedBy: null,
-        lastEditedAt: null,
-        reviewerId: null,
-        lastReviewedAt: null,
-        prNumber: null,
-        prUrl: null,
-        deletedAt: null,
-        deletedBy: null,
+        actorId: user.id,
+        now,
+      });
+
+      await recordRevisionEvent(db, {
+        contentItemId: item.id,
+        contentRevisionId: revisionId,
+        actorId: user.id,
+        eventType: 'created',
+        toStatus: 'draft',
+        createdAt: now,
+      });
+
+      await recordAuditLog(db, {
+        actorId: user.id,
+        actorEmail: user.email,
+        action: 'draft.created',
+        entityType: 'draft',
+        entityId: revisionId,
+        metadata: {
+          targetType: contentType,
+          slug: parsed.data.slug,
+          contentItemId: item.id,
+          revisionNumber: nextRevNumber,
+        },
+      });
+
+      const hydrated = await hydrateContentRevisionsAsDrafts(db, [revisionId]);
+      return c.json({ draft: hydrated.get(revisionId)! }, 201);
+    }
+
+    // Alvo Webmaster (header, footer, navigation, categories, faq) -> pages + page_revisions (webmaster-config)
+    const wmTpl = await db
+      .select({ id: pageTemplates.id })
+      .from(pageTemplates)
+      .where(and(eq(pageTemplates.code, 'webmaster-config'), isNull(pageTemplates.deletedAt)))
+      .get();
+    if (!wmTpl) {
+      return c.json(
+        { error: 'TEMPLATE_MISSING', message: 'Template webmaster-config não encontrado.' },
+        500,
+      );
+    }
+
+    const routePath = `/_webmaster/${parsed.data.targetType}/${parsed.data.slug}`;
+    let page = await db
+      .select()
+      .from(pages)
+      .where(and(eq(pages.languageCode, 'pt-br'), eq(pages.routePath, routePath), isNull(pages.deletedAt)))
+      .get();
+
+    if (!page) {
+      const pageId = generateUuidV7();
+      await db
+        .insert(pages)
+        .values({
+          id: pageId,
+          languageCode: 'pt-br',
+          slug: parsed.data.slug,
+          routePath,
+          isSystemPage: true,
+          lifecycleStatus: 'rascunho',
+          createdBy: user.id,
+          createdAt: now,
+          updatedAt: now,
+        })
+        .run();
+      page = (await db.select().from(pages).where(eq(pages.id, pageId)).get())!;
+    } else {
+      const openRev = await db
+        .select({ id: pageRevisions.id })
+        .from(pageRevisions)
+        .where(
+          and(
+            eq(pageRevisions.pageId, page.id),
+            inArray(pageRevisions.workflowStatus, [...OPEN_WORKFLOW_STATUSES]),
+            isNull(pageRevisions.deletedAt),
+          ),
+        )
+        .get();
+      if (openRev) {
+        return c.json(
+          {
+            error: 'REVISION_ALREADY_OPEN',
+            message: 'Já existe uma revisão estrutural aberta para este alvo.',
+            existingRevisionId: openRev.id,
+          },
+          409,
+        );
+      }
+    }
+
+    const existingRevs = await db
+      .select({ revisionNumber: pageRevisions.revisionNumber })
+      .from(pageRevisions)
+      .where(eq(pageRevisions.pageId, page.id))
+      .all();
+    const nextRevNumber = existingRevs.reduce((max, r) => Math.max(max, r.revisionNumber), 0) + 1;
+
+    const revisionId = generateUuidV7();
+    await db
+      .insert(pageRevisions)
+      .values({
+        id: revisionId,
+        pageId: page.id,
+        revisionNumber: nextRevNumber,
+        baseRevisionId: page.publishedRevisionId ?? null,
+        pageTemplateId: wmTpl.id,
+        templateOptionsJson: JSON.stringify({
+          webmasterArea: parsed.data.targetType,
+          payload,
+        }),
+        workflowStatus: 'draft',
+        version: 1,
+        title: parsed.data.title,
+        bodyMdx: parsed.data.bodyMdx,
+        createdBy: user.id,
         createdAt: now,
         updatedAt: now,
       })
       .run();
+
+    await recordRevisionEvent(db, {
+      pageId: page.id,
+      pageRevisionId: revisionId,
+      actorId: user.id,
+      eventType: 'created',
+      toStatus: 'draft',
+      createdAt: now,
+    });
 
     await recordAuditLog(db, {
       actorId: user.id,
       actorEmail: user.email,
       action: 'draft.created',
       entityType: 'draft',
-      entityId: id,
-      metadata: { targetType: parsed.data.targetType, slug: parsed.data.slug },
+      entityId: revisionId,
+      metadata: { targetType: parsed.data.targetType, slug: parsed.data.slug, pageId: page.id },
     });
 
-    const created = (await db.select().from(drafts).where(eq(drafts.id, id)).get())!;
-    const userNames = new Map<string, string>([[user.id, user.name]]);
-    return c.json({ draft: mapDraftRow(created, null, userNames) }, 201);
+    const hydrated = await hydrateWebmasterPageRevisionsAsDrafts(db, [revisionId]);
+    return c.json({ draft: hydrated.get(revisionId)! }, 201);
   });
 
   router.get('/:id', async (c) => {
     const user = c.get('user');
     const id = c.req.param('id');
     const includeDeleted = c.req.query('includeDeleted') === 'true';
-    const row = await db.select().from(drafts).where(eq(drafts.id, id)).get();
+    const record = await findDraftRecordById(db, id);
 
-    if (!row || (row.deletedAt && !includeDeleted)) {
+    if (!record || (record.draft.deletedAt && !includeDeleted)) {
       return c.json({ error: 'DRAFT_NOT_FOUND', message: 'Rascunho não encontrado.' }, 404);
     }
 
-    if (user.role === 'escritor' && row.authorId !== user.id) {
+    if (user.role === 'escritor' && record.draft.authorId !== user.id) {
       return c.json({ error: 'FORBIDDEN_DRAFT', message: 'Acesso negado a este rascunho.' }, 403);
     }
 
-    const [comments, userNames] = await Promise.all([
-      fetchDraftComments(db, id),
-      fetchUserNamesMap(db, [row]),
-    ]);
+    const comments = await fetchRevisionComments(db, record.kind, id);
     const latestComment = comments.length > 0 ? comments[comments.length - 1] : null;
 
     return c.json({
-      draft: mapDraftRow(row, latestComment, userNames),
+      draft: { ...record.draft, latestReviewComment: latestComment },
       comments,
     });
   });
@@ -420,56 +519,41 @@ export function createDraftsRouter(db: CmsDatabase) {
   router.get('/:id/history', async (c) => {
     const user = c.get('user');
     const id = c.req.param('id');
-    const row = await db.select().from(drafts).where(eq(drafts.id, id)).get();
+    const record = await findDraftRecordById(db, id);
 
-    if (!row) {
+    if (!record) {
       return c.json({ error: 'DRAFT_NOT_FOUND', message: 'Rascunho não encontrado.' }, 404);
     }
 
-    if (user.role === 'escritor' && row.authorId !== user.id) {
+    if (user.role === 'escritor' && record.draft.authorId !== user.id) {
       return c.json({ error: 'FORBIDDEN_DRAFT', message: 'Acesso negado a este rascunho.' }, 403);
     }
 
-    const [auditRows, comments, userNames] = await Promise.all([
-      db
-        .select({
-          log: auditLogs,
-          actorName: users.name,
-        })
-        .from(auditLogs)
-        .leftJoin(users, eq(auditLogs.actorId, users.id))
-        .where(and(eq(auditLogs.entityType, 'draft'), eq(auditLogs.entityId, id)))
-        .orderBy(desc(auditLogs.createdAt))
-        .all(),
-      fetchDraftComments(db, id),
-      fetchUserNamesMap(db, [row]),
-    ]);
+    const eventRows = await db
+      .select({
+        event: revisionEvents,
+        actorName: users.name,
+        actorEmail: users.email,
+      })
+      .from(revisionEvents)
+      .leftJoin(users, eq(revisionEvents.actorId, users.id))
+      .where(
+        record.kind === 'content'
+          ? eq(revisionEvents.contentRevisionId, id)
+          : eq(revisionEvents.pageRevisionId, id),
+      )
+      .orderBy(desc(revisionEvents.createdAt))
+      .all();
 
-    const commentsById = new Map(comments.map((comment) => [comment.id, comment]));
-    const commentsByTimestamp = new Map(comments.map((comment) => [comment.createdAt, comment]));
+    const events: DraftHistoryEvent[] = eventRows.map(({ event, actorName, actorEmail }) =>
+      mapRevisionEventToHistory(
+        event,
+        actorName || actorEmail ? { name: actorName ?? actorEmail ?? '', email: actorEmail ?? '' } : null,
+      ),
+    );
 
-    const events: DraftHistoryEvent[] = auditRows.map(({ log, actorName }) => {
-      let metadata: Record<string, unknown> = {};
-      try {
-        metadata = JSON.parse(log.metadataJson) as Record<string, unknown>;
-      } catch {
-        metadata = {};
-      }
-
-      const event = classifyHistoryEvent(log, metadata, actorName);
-      if (!event.comment) {
-        if (typeof metadata.commentId === 'string') {
-          event.comment = commentsById.get(metadata.commentId)?.body ?? null;
-        } else if (event.kind === 'rejected') {
-          event.comment = commentsByTimestamp.get(log.createdAt)?.body ?? null;
-        }
-      }
-      return event;
-    });
-
-    const latestComment = comments.length > 0 ? comments[comments.length - 1] : null;
     return c.json({
-      draft: mapDraftRow(row, latestComment, userNames),
+      draft: record.draft,
       events,
     });
   });
@@ -477,13 +561,13 @@ export function createDraftsRouter(db: CmsDatabase) {
   router.patch('/:id', async (c) => {
     const user = c.get('user');
     const id = c.req.param('id');
-    const row = await db.select().from(drafts).where(eq(drafts.id, id)).get();
+    const record = await findDraftRecordById(db, id);
 
-    if (!row || row.deletedAt) {
+    if (!record || record.draft.deletedAt) {
       return c.json({ error: 'DRAFT_NOT_FOUND', message: 'Rascunho não encontrado.' }, 404);
     }
 
-    const current = mapDraftRow(row);
+    const current = record.draft;
 
     if (isWebmasterTarget(current.targetType) && user.role !== 'webmaster') {
       return c.json(
@@ -506,7 +590,8 @@ export function createDraftsRouter(db: CmsDatabase) {
         return c.json(
           {
             error: 'DRAFT_LOCKED',
-            message: 'Este rascunho está em revisão ou já foi publicado e não pode ser editado pelo autor.',
+            message:
+              'Este rascunho está em revisão ou já foi publicado e não pode ser editado pelo autor.',
           },
           409,
         );
@@ -522,21 +607,207 @@ export function createDraftsRouter(db: CmsDatabase) {
       );
     }
 
+    // Optimistic locking
+    if (
+      parsed.data.expectedVersion !== undefined &&
+      parsed.data.expectedVersion !== record.revision.version
+    ) {
+      return c.json(
+        {
+          error: 'VERSION_CONFLICT',
+          message:
+            'Este rascunho foi modificado em outra aba ou por outro colaborador. Recarregue antes de salvar.',
+          currentVersion: record.revision.version,
+        },
+        409,
+      );
+    }
+
     const now = new Date().toISOString();
+
+    if (record.kind === 'content') {
+      const contentType = record.item.contentType as ContentType;
+      const mergedPayload = parsed.data.payload ?? current.payload;
+      const nextBodyMdx = parsed.data.bodyMdx ?? record.revision.bodyMdx;
+      const nextTitle = parsed.data.title ?? record.revision.title;
+
+      if (parsed.data.slug && parsed.data.slug !== record.item.slug) {
+        const conflict = await db
+          .select({ id: contentItems.id })
+          .from(contentItems)
+          .where(
+            and(
+              eq(contentItems.contentType, contentType),
+              eq(contentItems.languageCode, record.item.languageCode),
+              eq(contentItems.slug, parsed.data.slug),
+              ne(contentItems.id, record.item.id),
+              isNull(contentItems.deletedAt),
+            ),
+          )
+          .get();
+        if (conflict) {
+          return c.json(
+            { error: 'SLUG_ALREADY_EXISTS', message: 'Já existe outro conteúdo ativo com este slug.' },
+            409,
+          );
+        }
+        await db
+          .update(contentItems)
+          .set({ slug: parsed.data.slug, updatedAt: now })
+          .where(eq(contentItems.id, record.item.id))
+          .run();
+      }
+
+      if (
+        parsed.data.payload &&
+        (mergedPayload.status === 'rascunho' ||
+          mergedPayload.status === 'publicado' ||
+          mergedPayload.status === 'arquivado' ||
+          mergedPayload.status === 'excluido')
+      ) {
+        await db
+          .update(contentItems)
+          .set({ lifecycleStatus: mergedPayload.status, updatedAt: now })
+          .where(eq(contentItems.id, record.item.id))
+          .run();
+      }
+
+      let nextTemplateId = record.revision.contentTemplateId;
+      if (parsed.data.templateCode !== undefined) {
+        if (parsed.data.templateCode === null) {
+          nextTemplateId = null;
+        } else {
+          const resolved = await resolveContentTemplateId(db, contentType, parsed.data.templateCode);
+          if (!resolved) {
+            return c.json(
+              {
+                error: 'INVALID_TEMPLATE',
+                message: `Template "${parsed.data.templateCode}" incompatível com "${contentType}".`,
+              },
+              400,
+            );
+          }
+          nextTemplateId = resolved;
+        }
+      }
+
+      const categoryId = parsed.data.payload
+        ? await resolveCategoryIdBySlug(
+            db,
+            mergedPayload.categoria_principal ?? mergedPayload.categoria,
+          )
+        : record.revision.categoryId;
+      const licenseCode = parsed.data.payload
+        ? mergedPayload.licenca === 'Dominio Publico' || mergedPayload.licenca === 'CC BY-SA 4.0'
+          ? (mergedPayload.licenca as string)
+          : record.revision.licenseCode
+        : record.revision.licenseCode;
+      const sourceId = parsed.data.payload
+        ? await resolveOrCreateSourceId(db, mergedPayload.fonte_nome, now)
+        : record.revision.sourceId;
+      const summary = parsed.data.payload
+        ? typeof mergedPayload.resumo === 'string'
+          ? mergedPayload.resumo
+          : typeof mergedPayload.definicao_curta === 'string'
+            ? mergedPayload.definicao_curta
+            : record.revision.summary
+        : record.revision.summary;
+
+      await db
+        .update(contentRevisions)
+        .set({
+          title: nextTitle,
+          summary,
+          bodyMdx: nextBodyMdx,
+          categoryId,
+          licenseCode,
+          sourceId,
+          sourceUrl: parsed.data.payload
+            ? typeof mergedPayload.fonte_url === 'string'
+              ? mergedPayload.fonte_url
+              : null
+            : record.revision.sourceUrl,
+          copyrightReviewed: parsed.data.payload
+            ? mergedPayload.revisao_direitos_autorais === true
+            : record.revision.copyrightReviewed,
+          contentTemplateId: nextTemplateId,
+          version: record.revision.version + 1,
+          lastEditedBy: user.id,
+          lastEditedAt: now,
+          updatedAt: now,
+        })
+        .where(eq(contentRevisions.id, id))
+        .run();
+
+      if (parsed.data.payload !== undefined || parsed.data.bodyMdx !== undefined) {
+        await syncContentRevisionChildren(db, {
+          revisionId: id,
+          contentType,
+          languageCode: record.item.languageCode,
+          payload: mergedPayload,
+          bodyMdx: nextBodyMdx,
+          actorId: user.id,
+          now,
+        });
+      }
+
+      await recordRevisionEvent(db, {
+        contentItemId: record.item.id,
+        contentRevisionId: id,
+        actorId: user.id,
+        eventType: 'edited',
+        createdAt: now,
+      });
+
+      await recordAuditLog(db, {
+        actorId: user.id,
+        actorEmail: user.email,
+        action: 'draft.updated',
+        entityType: 'draft',
+        entityId: id,
+        metadata: { fields: Object.keys(parsed.data), version: record.revision.version + 1 },
+      });
+
+      const hydrated = await hydrateContentRevisionsAsDrafts(db, [id]);
+      return c.json({ draft: hydrated.get(id)! });
+    }
+
+    // Page revision (webmaster)
+    if (parsed.data.slug && parsed.data.slug !== record.page.slug) {
+      const nextRoute = `/_webmaster/${current.targetType}/${parsed.data.slug}`;
+      await db
+        .update(pages)
+        .set({ slug: parsed.data.slug, routePath: nextRoute, updatedAt: now })
+        .where(eq(pages.id, record.page.id))
+        .run();
+    }
+
+    const nextOptions =
+      parsed.data.payload !== undefined
+        ? JSON.stringify({ webmasterArea: current.targetType, payload: parsed.data.payload })
+        : record.revision.templateOptionsJson;
+
     await db
-      .update(drafts)
+      .update(pageRevisions)
       .set({
-        slug: parsed.data.slug ?? row.slug,
-        title: parsed.data.title ?? row.title,
-        payloadJson:
-          parsed.data.payload !== undefined ? JSON.stringify(parsed.data.payload) : row.payloadJson,
-        bodyMdx: parsed.data.bodyMdx ?? row.bodyMdx,
+        title: parsed.data.title ?? record.revision.title,
+        bodyMdx: parsed.data.bodyMdx ?? record.revision.bodyMdx,
+        templateOptionsJson: nextOptions,
+        version: record.revision.version + 1,
         lastEditedBy: user.id,
         lastEditedAt: now,
         updatedAt: now,
       })
-      .where(eq(drafts.id, id))
+      .where(eq(pageRevisions.id, id))
       .run();
+
+    await recordRevisionEvent(db, {
+      pageId: record.page.id,
+      pageRevisionId: id,
+      actorId: user.id,
+      eventType: 'edited',
+      createdAt: now,
+    });
 
     await recordAuditLog(db, {
       actorId: user.id,
@@ -544,23 +815,19 @@ export function createDraftsRouter(db: CmsDatabase) {
       action: 'draft.updated',
       entityType: 'draft',
       entityId: id,
-      metadata: { fields: Object.keys(parsed.data) },
+      metadata: { fields: Object.keys(parsed.data), version: record.revision.version + 1 },
     });
 
-    const updated = (await db.select().from(drafts).where(eq(drafts.id, id)).get())!;
-    const [latestMap, userNames] = await Promise.all([
-      fetchLatestCommentsMap(db, [id]),
-      fetchUserNamesMap(db, [updated]),
-    ]);
-    return c.json({ draft: mapDraftRow(updated, latestMap.get(id) ?? null, userNames) });
+    const hydrated = await hydrateWebmasterPageRevisionsAsDrafts(db, [id]);
+    return c.json({ draft: hydrated.get(id)! });
   });
 
   router.post('/:id/status', async (c) => {
     const user = c.get('user');
     const id = c.req.param('id');
-    const row = await db.select().from(drafts).where(eq(drafts.id, id)).get();
+    const record = await findDraftRecordById(db, id);
 
-    if (!row || row.deletedAt) {
+    if (!record || record.draft.deletedAt) {
       return c.json({ error: 'DRAFT_NOT_FOUND', message: 'Rascunho não encontrado.' }, 404);
     }
 
@@ -573,44 +840,157 @@ export function createDraftsRouter(db: CmsDatabase) {
       );
     }
 
-    const current = mapDraftRow(row);
+    const current = record.draft;
     const check = canTransitionStatus(user, current, parsed.data.status);
     if (!check.allowed) {
       return c.json({ error: 'FORBIDDEN_TRANSITION', message: check.reason }, 403);
     }
 
     const now = new Date().toISOString();
+    const nextStatus = parsed.data.status;
     const isReviewDecision =
-      parsed.data.status === 'changes_requested' ||
-      parsed.data.status === 'pr_open' ||
-      parsed.data.status === 'published';
+      nextStatus === 'changes_requested' || nextStatus === 'pr_open' || nextStatus === 'published';
 
-    await db
-      .update(drafts)
-      .set({
-        status: parsed.data.status,
-        reviewerId: isReviewDecision ? user.id : row.reviewerId,
-        lastReviewedAt: isReviewDecision ? now : row.lastReviewedAt,
-        prNumber: parsed.data.prNumber ?? row.prNumber,
-        prUrl: parsed.data.prUrl ?? row.prUrl,
-        updatedAt: now,
-      })
-      .where(eq(drafts.id, id))
-      .run();
+    // Se restaurando de 'archived' -> 'draft', garante 1 revisão aberta por item
+    if (current.status === 'archived' && nextStatus === 'draft') {
+      const otherOpen =
+        record.kind === 'content'
+          ? await db
+              .select({ id: contentRevisions.id })
+              .from(contentRevisions)
+              .where(
+                and(
+                  eq(contentRevisions.contentItemId, record.item.id),
+                  ne(contentRevisions.id, id),
+                  inArray(contentRevisions.workflowStatus, [...OPEN_WORKFLOW_STATUSES]),
+                  isNull(contentRevisions.deletedAt),
+                ),
+              )
+              .get()
+          : await db
+              .select({ id: pageRevisions.id })
+              .from(pageRevisions)
+              .where(
+                and(
+                  eq(pageRevisions.pageId, record.page.id),
+                  ne(pageRevisions.id, id),
+                  inArray(pageRevisions.workflowStatus, [...OPEN_WORKFLOW_STATUSES]),
+                  isNull(pageRevisions.deletedAt),
+                ),
+              )
+              .get();
+
+      if (otherOpen) {
+        return c.json(
+          {
+            error: 'REVISION_ALREADY_OPEN',
+            message: 'Já existe outra revisão aberta para este conteúdo.',
+            existingRevisionId: otherOpen.id,
+          },
+          409,
+        );
+      }
+    }
+
+    if (record.kind === 'content') {
+      await db
+        .update(contentRevisions)
+        .set({ workflowStatus: nextStatus, updatedAt: now })
+        .where(eq(contentRevisions.id, id))
+        .run();
+
+      if (nextStatus === 'published') {
+        await db
+          .update(contentItems)
+          .set({ publishedRevisionId: id, lifecycleStatus: 'publicado', updatedAt: now })
+          .where(eq(contentItems.id, record.item.id))
+          .run();
+      } else if (nextStatus === 'archived') {
+        await db
+          .update(contentItems)
+          .set({ lifecycleStatus: 'arquivado', updatedAt: now })
+          .where(eq(contentItems.id, record.item.id))
+          .run();
+      }
+    } else {
+      await db
+        .update(pageRevisions)
+        .set({ workflowStatus: nextStatus, updatedAt: now })
+        .where(eq(pageRevisions.id, id))
+        .run();
+
+      if (nextStatus === 'published') {
+        await db
+          .update(pages)
+          .set({ publishedRevisionId: id, lifecycleStatus: 'publicado', updatedAt: now })
+          .where(eq(pages.id, record.page.id))
+          .run();
+      } else if (nextStatus === 'archived') {
+        await db
+          .update(pages)
+          .set({ lifecycleStatus: 'arquivado', updatedAt: now })
+          .where(eq(pages.id, record.page.id))
+          .run();
+      }
+    }
+
+    // Registra decisão formal em editorial_reviews (Arc FK exclusivo)
+    let reviewId: string | null = null;
+    if (isReviewDecision) {
+      reviewId = generateUuidV7();
+      await db
+        .insert(editorialReviews)
+        .values({
+          id: reviewId,
+          contentRevisionId: record.kind === 'content' ? id : null,
+          pageRevisionId: record.kind === 'page' ? id : null,
+          reviewerId: user.id,
+          decision: nextStatus === 'changes_requested' ? 'changes_requested' : 'approved',
+          summaryNote: parsed.data.comment ?? '',
+          createdAt: now,
+        })
+        .run();
+    }
+
+    // Registra PR em publish_requests quando informado na transição
+    if (parsed.data.prNumber || parsed.data.prUrl) {
+      await db
+        .insert(publishRequests)
+        .values({
+          id: generateUuidV7(),
+          scope: record.kind === 'content' ? 'content' : 'page',
+          contentRevisionId: record.kind === 'content' ? id : null,
+          pageRevisionId: record.kind === 'page' ? id : null,
+          requestedBy: user.id,
+          branchName: `editorial/${current.targetType}-${current.slug}`,
+          prNumber: parsed.data.prNumber ?? null,
+          prUrl: parsed.data.prUrl ?? null,
+          prStatus: nextStatus === 'published' ? 'merged' : 'open',
+          ciStatus: 'unknown',
+          mergedAt: nextStatus === 'published' ? now : null,
+          createdAt: now,
+          updatedAt: now,
+        })
+        .run();
+    }
 
     let createdComment: ReviewComment | null = null;
     if (parsed.data.comment) {
-      const commentId = randomUUID();
+      const commentId = generateUuidV7();
       await db
         .insert(reviewComments)
         .values({
           id: commentId,
-          draftId: id,
+          contentRevisionId: record.kind === 'content' ? id : null,
+          pageRevisionId: record.kind === 'page' ? id : null,
+          reviewId,
           authorId: user.id,
           body: parsed.data.comment,
           createdAt: now,
+          updatedAt: now,
         })
         .run();
+
       createdComment = {
         id: commentId,
         draftId: id,
@@ -621,6 +1001,32 @@ export function createDraftsRouter(db: CmsDatabase) {
       };
     }
 
+    const eventType =
+      nextStatus === 'in_review'
+        ? 'submitted'
+        : nextStatus === 'changes_requested'
+          ? 'changes_requested'
+          : nextStatus === 'published'
+            ? 'approved'
+            : nextStatus === 'pr_open'
+              ? 'pr_opened'
+              : nextStatus === 'archived'
+                ? 'archived'
+                : 'restored';
+
+    await recordRevisionEvent(db, {
+      contentItemId: record.kind === 'content' ? record.item.id : null,
+      pageId: record.kind === 'page' ? record.page.id : null,
+      contentRevisionId: record.kind === 'content' ? id : null,
+      pageRevisionId: record.kind === 'page' ? id : null,
+      actorId: user.id,
+      eventType,
+      fromStatus: current.status,
+      toStatus: nextStatus,
+      note: parsed.data.comment ?? null,
+      createdAt: now,
+    });
+
     await recordAuditLog(db, {
       actorId: user.id,
       actorEmail: user.email,
@@ -629,7 +1035,7 @@ export function createDraftsRouter(db: CmsDatabase) {
       entityId: id,
       metadata: {
         from: current.status,
-        to: parsed.data.status,
+        to: nextStatus,
         hasComment: Boolean(parsed.data.comment),
         ...(parsed.data.comment ? { comment: parsed.data.comment } : {}),
         ...(parsed.data.prNumber ? { prNumber: parsed.data.prNumber } : {}),
@@ -637,15 +1043,9 @@ export function createDraftsRouter(db: CmsDatabase) {
       },
     });
 
-    const updated = (await db.select().from(drafts).where(eq(drafts.id, id)).get())!;
-    const [latestCommentMap, userNames] = await Promise.all([
-      createdComment ? Promise.resolve(new Map<string, ReviewComment>()) : fetchLatestCommentsMap(db, [id]),
-      fetchUserNamesMap(db, [updated]),
-    ]);
-    const latestComment = createdComment ?? latestCommentMap.get(id) ?? null;
-
+    const refreshed = (await findDraftRecordById(db, id))!.draft;
     return c.json({
-      draft: mapDraftRow(updated, latestComment, userNames),
+      draft: refreshed,
       ...(createdComment ? { comment: createdComment } : {}),
     });
   });
@@ -653,13 +1053,13 @@ export function createDraftsRouter(db: CmsDatabase) {
   router.delete('/:id', async (c) => {
     const user = c.get('user');
     const id = c.req.param('id');
-    const row = await db.select().from(drafts).where(eq(drafts.id, id)).get();
+    const record = await findDraftRecordById(db, id);
 
-    if (!row || row.deletedAt) {
+    if (!record || record.draft.deletedAt) {
       return c.json({ error: 'DRAFT_NOT_FOUND', message: 'Rascunho não encontrado.' }, 404);
     }
 
-    const current = mapDraftRow(row);
+    const current = record.draft;
     const actions = getAvailableDraftActions(user, current);
     if (!actions.canDelete) {
       return c.json(
@@ -672,17 +1072,32 @@ export function createDraftsRouter(db: CmsDatabase) {
       );
     }
 
-    // Soft Delete obrigatório: registro nunca é removido fisicamente do banco
+    // Soft Delete obrigatório: registro nunca é removido fisicamente
     const now = new Date().toISOString();
-    await db
-      .update(drafts)
-      .set({
-        deletedAt: now,
-        deletedBy: user.id,
-        updatedAt: now,
-      })
-      .where(eq(drafts.id, id))
-      .run();
+    if (record.kind === 'content') {
+      await db
+        .update(contentRevisions)
+        .set({ deletedAt: now, deletedBy: user.id, updatedAt: now })
+        .where(eq(contentRevisions.id, id))
+        .run();
+    } else {
+      await db
+        .update(pageRevisions)
+        .set({ deletedAt: now, deletedBy: user.id, updatedAt: now })
+        .where(eq(pageRevisions.id, id))
+        .run();
+    }
+
+    await recordRevisionEvent(db, {
+      contentItemId: record.kind === 'content' ? record.item.id : null,
+      pageId: record.kind === 'page' ? record.page.id : null,
+      contentRevisionId: record.kind === 'content' ? id : null,
+      pageRevisionId: record.kind === 'page' ? id : null,
+      actorId: user.id,
+      eventType: 'soft_deleted',
+      fromStatus: current.status,
+      createdAt: now,
+    });
 
     await recordAuditLog(db, {
       actorId: user.id,
@@ -705,20 +1120,20 @@ export function createDraftsRouter(db: CmsDatabase) {
   router.post('/:id/restore', async (c) => {
     const user = c.get('user');
     const id = c.req.param('id');
-    const row = await db.select().from(drafts).where(eq(drafts.id, id)).get();
+    const record = await findDraftRecordById(db, id);
 
-    if (!row) {
+    if (!record) {
       return c.json({ error: 'DRAFT_NOT_FOUND', message: 'Rascunho não encontrado.' }, 404);
     }
 
-    if (!row.deletedAt) {
+    if (!record.draft.deletedAt) {
       return c.json(
         { error: 'DRAFT_NOT_DELETED', message: 'Este rascunho não está na lixeira.' },
         400,
       );
     }
 
-    const current = mapDraftRow(row);
+    const current = record.draft;
     const actions = getAvailableDraftActions(user, current);
     if (!actions.canRestoreDeleted) {
       return c.json(
@@ -728,15 +1143,30 @@ export function createDraftsRouter(db: CmsDatabase) {
     }
 
     const now = new Date().toISOString();
-    await db
-      .update(drafts)
-      .set({
-        deletedAt: null,
-        deletedBy: null,
-        updatedAt: now,
-      })
-      .where(eq(drafts.id, id))
-      .run();
+    if (record.kind === 'content') {
+      await db
+        .update(contentRevisions)
+        .set({ deletedAt: null, deletedBy: null, updatedAt: now })
+        .where(eq(contentRevisions.id, id))
+        .run();
+    } else {
+      await db
+        .update(pageRevisions)
+        .set({ deletedAt: null, deletedBy: null, updatedAt: now })
+        .where(eq(pageRevisions.id, id))
+        .run();
+    }
+
+    await recordRevisionEvent(db, {
+      contentItemId: record.kind === 'content' ? record.item.id : null,
+      pageId: record.kind === 'page' ? record.page.id : null,
+      contentRevisionId: record.kind === 'content' ? id : null,
+      pageRevisionId: record.kind === 'page' ? id : null,
+      actorId: user.id,
+      eventType: 'restored',
+      toStatus: current.status,
+      createdAt: now,
+    });
 
     await recordAuditLog(db, {
       actorId: user.id,
@@ -751,24 +1181,20 @@ export function createDraftsRouter(db: CmsDatabase) {
       },
     });
 
-    const restored = (await db.select().from(drafts).where(eq(drafts.id, id)).get())!;
-    const [latestMap, userNames] = await Promise.all([
-      fetchLatestCommentsMap(db, [id]),
-      fetchUserNamesMap(db, [restored]),
-    ]);
-    return c.json({ draft: mapDraftRow(restored, latestMap.get(id) ?? null, userNames) });
+    const restored = (await findDraftRecordById(db, id))!.draft;
+    return c.json({ draft: restored });
   });
 
   router.post('/:id/comments', async (c) => {
     const user = c.get('user');
     const id = c.req.param('id');
-    const row = await db.select().from(drafts).where(eq(drafts.id, id)).get();
+    const record = await findDraftRecordById(db, id);
 
-    if (!row || row.deletedAt) {
+    if (!record || record.draft.deletedAt) {
       return c.json({ error: 'DRAFT_NOT_FOUND', message: 'Rascunho não encontrado.' }, 404);
     }
 
-    if (user.role === 'escritor' && row.authorId !== user.id) {
+    if (user.role === 'escritor' && record.draft.authorId !== user.id) {
       return c.json({ error: 'FORBIDDEN_DRAFT', message: 'Acesso negado a este rascunho.' }, 403);
     }
 
@@ -781,19 +1207,32 @@ export function createDraftsRouter(db: CmsDatabase) {
       );
     }
 
-    const commentId = randomUUID();
+    const commentId = generateUuidV7();
     const now = new Date().toISOString();
 
     await db
       .insert(reviewComments)
       .values({
         id: commentId,
-        draftId: id,
+        contentRevisionId: record.kind === 'content' ? id : null,
+        pageRevisionId: record.kind === 'page' ? id : null,
         authorId: user.id,
         body: parsed.data.body,
         createdAt: now,
+        updatedAt: now,
       })
       .run();
+
+    await recordRevisionEvent(db, {
+      contentItemId: record.kind === 'content' ? record.item.id : null,
+      pageId: record.kind === 'page' ? record.page.id : null,
+      contentRevisionId: record.kind === 'content' ? id : null,
+      pageRevisionId: record.kind === 'page' ? id : null,
+      actorId: user.id,
+      eventType: 'commented',
+      note: parsed.data.body,
+      createdAt: now,
+    });
 
     await recordAuditLog(db, {
       actorId: user.id,
@@ -804,8 +1243,12 @@ export function createDraftsRouter(db: CmsDatabase) {
       metadata: { commentId },
     });
 
-    const created = (await db.select().from(reviewComments).where(eq(reviewComments.id, commentId)).get())!;
-    return c.json({ comment: mapCommentRow(created, user.name) }, 201);
+    const created = (await db
+      .select()
+      .from(reviewComments)
+      .where(eq(reviewComments.id, commentId))
+      .get())!;
+    return c.json({ comment: mapCommentRow(created, id, user.name) }, 201);
   });
 
   return router;

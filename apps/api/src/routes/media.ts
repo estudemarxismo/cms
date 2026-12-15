@@ -1,8 +1,8 @@
-import { randomBytes, randomUUID } from 'node:crypto';
+import { createHash, randomBytes } from 'node:crypto';
 import { existsSync, mkdirSync } from 'node:fs';
 import { readFile, writeFile } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
-import { desc, eq, isNotNull, isNull } from 'drizzle-orm';
+import { desc, eq, inArray, isNotNull, isNull } from 'drizzle-orm';
 import { Hono } from 'hono';
 import {
   detectMediaDescriptor,
@@ -10,9 +10,18 @@ import {
   MediaKindSchema,
   type MediaAsset,
   type MediaKind,
+  type MediaStorageProvider,
 } from '@estudemarxismo/shared';
 import { recordAuditLog, type CmsDatabase } from '../db/client.js';
-import { mediaAssets, type MediaAssetRow } from '../db/schema.js';
+import {
+  mediaAssets,
+  mediaMimeTypes,
+  pageRevisionMedia,
+  revisionMedia,
+  type MediaAssetRow,
+  type MediaMimeTypeRow,
+} from '../db/schema.js';
+import { generateUuidV7 } from '../db/uuid.js';
 import type { AppEnv } from '../types.js';
 
 const SAFE_FILENAME_RE = /^[a-z0-9][a-z0-9._-]{0,180}$/i;
@@ -29,22 +38,59 @@ function slugifyFilenameBase(rawName: string): string {
   return slug || 'arquivo';
 }
 
-function serializeAsset(row: MediaAssetRow): MediaAsset {
+function extractExtension(filename: string, fallback: string): string {
+  const idx = filename.lastIndexOf('.');
+  return idx > 0 ? filename.slice(idx + 1).toLowerCase() : fallback;
+}
+
+function serializeAsset(
+  row: MediaAssetRow,
+  mime: MediaMimeTypeRow,
+  usageCount = 0,
+): MediaAsset {
   return {
     id: row.id,
+    sha256: row.sha256,
     filename: row.filename,
     originalName: row.originalName,
     mimeType: row.mimeType,
-    extension: row.extension,
-    kind: row.kind as MediaKind,
+    extension: extractExtension(row.filename, mime.defaultExtension),
+    kind: mime.kind as MediaKind,
     sizeBytes: row.sizeBytes,
-    altText: row.altText,
-    url: `/api/media/files/${encodeURIComponent(row.filename)}`,
+    altText: row.defaultAltText,
+    url: row.publicUrl ?? `/api/media/files/${encodeURIComponent(row.filename)}`,
+    storageProvider: row.storageProvider as MediaStorageProvider,
+    publicUrl: row.publicUrl,
+    usageCount,
     uploadedBy: row.uploadedBy,
     deletedAt: row.deletedAt ?? null,
     deletedBy: row.deletedBy ?? null,
     createdAt: row.createdAt,
+    updatedAt: row.updatedAt,
   };
+}
+
+async function computeUsageCounts(db: CmsDatabase, assetIds: string[]): Promise<Map<string, number>> {
+  const counts = new Map<string, number>();
+  if (assetIds.length === 0) return counts;
+
+  const [revRefs, pageRefs] = await Promise.all([
+    db
+      .select({ mediaAssetId: revisionMedia.mediaAssetId })
+      .from(revisionMedia)
+      .where(inArray(revisionMedia.mediaAssetId, assetIds))
+      .all(),
+    db
+      .select({ mediaAssetId: pageRevisionMedia.mediaAssetId })
+      .from(pageRevisionMedia)
+      .where(inArray(pageRevisionMedia.mediaAssetId, assetIds))
+      .all(),
+  ]);
+
+  for (const r of [...revRefs, ...pageRefs]) {
+    counts.set(r.mediaAssetId, (counts.get(r.mediaAssetId) ?? 0) + 1);
+  }
+  return counts;
 }
 
 export function createMediaRouter(db: CmsDatabase, mediaDir: string) {
@@ -57,7 +103,11 @@ export function createMediaRouter(db: CmsDatabase, mediaDir: string) {
     const onlyDeleted = c.req.query('onlyDeleted') === 'true';
     const includeDeleted = c.req.query('includeDeleted') === 'true';
 
-    const baseQuery = db.select().from(mediaAssets);
+    const baseQuery = db
+      .select({ asset: mediaAssets, mime: mediaMimeTypes })
+      .from(mediaAssets)
+      .innerJoin(mediaMimeTypes, eq(mediaAssets.mimeType, mediaMimeTypes.mimeType));
+
     const rows = onlyDeleted
       ? await baseQuery
           .where(isNotNull(mediaAssets.deletedAt))
@@ -70,7 +120,14 @@ export function createMediaRouter(db: CmsDatabase, mediaDir: string) {
             .orderBy(desc(mediaAssets.createdAt))
             .all();
 
-    let assets = rows.map(serializeAsset);
+    const usageMap = await computeUsageCounts(
+      db,
+      rows.map((r) => r.asset.id),
+    );
+
+    let assets = rows.map((entry) =>
+      serializeAsset(entry.asset, entry.mime, usageMap.get(entry.asset.id) ?? 0),
+    );
 
     if (kindParam && kindParam !== 'all') {
       const parsedKind = MediaKindSchema.safeParse(kindParam);
@@ -147,9 +204,11 @@ export function createMediaRouter(db: CmsDatabase, mediaDir: string) {
     const altText = typeof altRaw === 'string' ? altRaw.trim().slice(0, 300) : '';
 
     const now = new Date();
-    const datePrefix = now.toISOString().slice(0, 10);
+    const nowIso = now.toISOString();
+    const datePrefix = nowIso.slice(0, 10);
     const shortHash = randomBytes(4).toString('hex');
     const storedFilename = `${datePrefix}-${slugifyFilenameBase(originalName)}-${shortHash}.${descriptor.extension}`;
+    const sha256 = createHash('sha256').update(buffer).digest('hex');
 
     mkdirSync(resolvedDir, { recursive: true });
     const fullPath = resolve(join(resolvedDir, storedFilename));
@@ -159,20 +218,49 @@ export function createMediaRouter(db: CmsDatabase, mediaDir: string) {
 
     await writeFile(fullPath, buffer);
 
+    // Garante existência do MIME no catálogo 3FN
+    let mimeRow = await db
+      .select()
+      .from(mediaMimeTypes)
+      .where(eq(mediaMimeTypes.mimeType, descriptor.mimeType))
+      .get();
+    if (!mimeRow) {
+      await db
+        .insert(mediaMimeTypes)
+        .values({
+          mimeType: descriptor.mimeType,
+          kind: descriptor.kind,
+          defaultExtension: descriptor.extension,
+          maxSizeBytes: descriptor.maxBytes,
+          isActive: true,
+        })
+        .run();
+      mimeRow = (await db
+        .select()
+        .from(mediaMimeTypes)
+        .where(eq(mediaMimeTypes.mimeType, descriptor.mimeType))
+        .get())!;
+    }
+
     const row: MediaAssetRow = {
-      id: randomUUID(),
+      id: generateUuidV7(),
+      sha256,
       filename: storedFilename,
       originalName,
       mimeType: descriptor.mimeType,
-      extension: descriptor.extension,
-      kind: descriptor.kind,
       sizeBytes: buffer.byteLength,
-      altText,
-      storagePath: fullPath,
+      widthPx: null,
+      heightPx: null,
+      durationSec: null,
+      defaultAltText: altText,
+      storageProvider: 'local',
+      storageKey: fullPath,
+      publicUrl: null,
       uploadedBy: user.id,
       deletedAt: null,
       deletedBy: null,
-      createdAt: now.toISOString(),
+      createdAt: nowIso,
+      updatedAt: nowIso,
     };
 
     await db.insert(mediaAssets).values(row).run();
@@ -184,12 +272,13 @@ export function createMediaRouter(db: CmsDatabase, mediaDir: string) {
       entityId: row.id,
       metadata: {
         filename: row.filename,
-        kind: row.kind,
+        kind: mimeRow.kind,
         sizeBytes: row.sizeBytes,
+        sha256,
       },
     });
 
-    return c.json({ asset: serializeAsset(row) }, 201);
+    return c.json({ asset: serializeAsset(row, mimeRow, 0) }, 201);
   });
 
   router.get('/files/:filename', async (c) => {
@@ -198,29 +287,30 @@ export function createMediaRouter(db: CmsDatabase, mediaDir: string) {
       return c.json({ error: 'INVALID_FILENAME', message: 'Nome de arquivo inválido.' }, 400);
     }
 
-    const row = await db
-      .select()
+    const entry = await db
+      .select({ asset: mediaAssets, mime: mediaMimeTypes })
       .from(mediaAssets)
+      .innerJoin(mediaMimeTypes, eq(mediaAssets.mimeType, mediaMimeTypes.mimeType))
       .where(eq(mediaAssets.filename, filename))
       .get();
 
-    if (!row || row.deletedAt) {
+    if (!entry || entry.asset.deletedAt) {
       return c.json({ error: 'NOT_FOUND', message: 'Arquivo não encontrado.' }, 404);
     }
 
-    const targetPath = resolve(row.storagePath);
+    const targetPath = resolve(entry.asset.storageKey);
     if (!targetPath.startsWith(resolvedDir) || !existsSync(targetPath)) {
       return c.json({ error: 'FILE_MISSING', message: 'Arquivo indisponível no armazenamento.' }, 404);
     }
 
     const content = await readFile(targetPath);
-    const forceDownload = c.req.query('download') === '1' || row.kind === 'document';
-    const safeDownloadName = row.originalName.replace(/["\\\r\n]/g, '_');
+    const forceDownload = c.req.query('download') === '1' || entry.mime.kind === 'document';
+    const safeDownloadName = entry.asset.originalName.replace(/["\\\r\n]/g, '_');
 
     return new Response(content, {
       status: 200,
       headers: {
-        'Content-Type': row.mimeType,
+        'Content-Type': entry.asset.mimeType,
         'Content-Length': String(content.byteLength),
         'X-Content-Type-Options': 'nosniff',
         'Cache-Control': 'private, max-age=3600',
@@ -254,6 +344,7 @@ export function createMediaRouter(db: CmsDatabase, mediaDir: string) {
       .set({
         deletedAt: now,
         deletedBy: user.id,
+        updatedAt: now,
       })
       .where(eq(mediaAssets.id, id))
       .run();
@@ -274,12 +365,18 @@ export function createMediaRouter(db: CmsDatabase, mediaDir: string) {
     const user = c.get('user');
     const id = c.req.param('id');
 
-    const existing = await db.select().from(mediaAssets).where(eq(mediaAssets.id, id)).get();
-    if (!existing) {
+    const entry = await db
+      .select({ asset: mediaAssets, mime: mediaMimeTypes })
+      .from(mediaAssets)
+      .innerJoin(mediaMimeTypes, eq(mediaAssets.mimeType, mediaMimeTypes.mimeType))
+      .where(eq(mediaAssets.id, id))
+      .get();
+
+    if (!entry) {
       return c.json({ error: 'NOT_FOUND', message: 'Arquivo não encontrado.' }, 404);
     }
 
-    if (!existing.deletedAt) {
+    if (!entry.asset.deletedAt) {
       return c.json(
         { error: 'MEDIA_NOT_DELETED', message: 'Este arquivo não está na lixeira.' },
         400,
@@ -287,7 +384,7 @@ export function createMediaRouter(db: CmsDatabase, mediaDir: string) {
     }
 
     const canRestore =
-      existing.uploadedBy === user.id || user.role === 'revisor' || user.role === 'webmaster';
+      entry.asset.uploadedBy === user.id || user.role === 'revisor' || user.role === 'webmaster';
     if (!canRestore) {
       return c.json(
         { error: 'FORBIDDEN', message: 'Sem permissão para restaurar este arquivo.' },
@@ -295,11 +392,13 @@ export function createMediaRouter(db: CmsDatabase, mediaDir: string) {
       );
     }
 
+    const now = new Date().toISOString();
     await db
       .update(mediaAssets)
       .set({
         deletedAt: null,
         deletedBy: null,
+        updatedAt: now,
       })
       .where(eq(mediaAssets.id, id))
       .run();
@@ -310,11 +409,12 @@ export function createMediaRouter(db: CmsDatabase, mediaDir: string) {
       action: 'media.restore',
       entityType: 'media_asset',
       entityId: id,
-      metadata: { filename: existing.filename },
+      metadata: { filename: entry.asset.filename },
     });
 
     const restored = (await db.select().from(mediaAssets).where(eq(mediaAssets.id, id)).get())!;
-    return c.json({ asset: serializeAsset(restored) });
+    const usage = await computeUsageCounts(db, [id]);
+    return c.json({ asset: serializeAsset(restored, entry.mime, usage.get(id) ?? 0) });
   });
 
   return router;

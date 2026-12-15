@@ -1,10 +1,10 @@
-import { randomUUID } from 'node:crypto';
-import { asc, eq } from 'drizzle-orm';
+import { asc, eq, isNull } from 'drizzle-orm';
 import { Hono } from 'hono';
 import { CreateUserInputSchema, UpdateUserInputSchema } from '@estudemarxismo/shared';
 import { mapUserRow, requireRole } from '../auth/middleware.js';
 import { recordAuditLog, type CmsDatabase } from '../db/client.js';
 import { users } from '../db/schema.js';
+import { generateUuidV7 } from '../db/uuid.js';
 import type { AppEnv } from '../types.js';
 
 export function createUsersRouter(db: CmsDatabase) {
@@ -13,7 +13,11 @@ export function createUsersRouter(db: CmsDatabase) {
   router.use('*', requireRole('webmaster'));
 
   router.get('/', async (c) => {
-    const rows = await db.select().from(users).orderBy(asc(users.createdAt)).all();
+    const includeDeleted = c.req.query('includeDeleted') === 'true';
+    const base = db.select().from(users);
+    const rows = includeDeleted
+      ? await base.orderBy(asc(users.createdAt)).all()
+      : await base.where(isNull(users.deletedAt)).orderBy(asc(users.createdAt)).all();
     return c.json({ users: rows.map(mapUserRow) });
   });
 
@@ -37,7 +41,7 @@ export function createUsersRouter(db: CmsDatabase) {
 
     const actor = c.get('user');
     const now = new Date().toISOString();
-    const id = randomUUID();
+    const id = generateUuidV7();
 
     await db
       .insert(users)
@@ -45,8 +49,8 @@ export function createUsersRouter(db: CmsDatabase) {
         id,
         email: parsed.data.email,
         name: parsed.data.name,
-        role: parsed.data.role,
-        active: parsed.data.active,
+        roleCode: parsed.data.role,
+        isActive: parsed.data.active,
         createdAt: now,
         updatedAt: now,
       })
@@ -68,7 +72,7 @@ export function createUsersRouter(db: CmsDatabase) {
   router.patch('/:id', async (c) => {
     const targetId = c.req.param('id');
     const existing = await db.select().from(users).where(eq(users.id, targetId)).get();
-    if (!existing) {
+    if (!existing || existing.deletedAt) {
       return c.json({ error: 'USER_NOT_FOUND', message: 'Usuário não encontrado.' }, 404);
     }
 
@@ -82,7 +86,10 @@ export function createUsersRouter(db: CmsDatabase) {
     }
 
     const actor = c.get('user');
-    if (actor.id === targetId && (parsed.data.active === false || (parsed.data.role && parsed.data.role !== 'webmaster'))) {
+    if (
+      actor.id === targetId &&
+      (parsed.data.active === false || (parsed.data.role && parsed.data.role !== 'webmaster'))
+    ) {
       return c.json(
         {
           error: 'CANNOT_DEMOTE_SELF',
@@ -97,8 +104,8 @@ export function createUsersRouter(db: CmsDatabase) {
       .update(users)
       .set({
         name: parsed.data.name ?? existing.name,
-        role: parsed.data.role ?? existing.role,
-        active: parsed.data.active ?? existing.active,
+        roleCode: parsed.data.role ?? existing.roleCode,
+        isActive: parsed.data.active ?? existing.isActive,
         updatedAt: now,
       })
       .where(eq(users.id, targetId))

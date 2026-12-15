@@ -1,0 +1,131 @@
+import type { DatabaseSync } from 'node:sqlite';
+import { migration0001NormalizedSchema } from './0001_normalized_schema.js';
+import { migration0002SeedCatalogsAndTemplates } from './0002_seed_catalogs_and_templates.js';
+import { migration0003LegacyBackfill } from './0003_legacy_backfill.js';
+import { computeMigrationChecksum, type MigrationDefinition } from './types.js';
+
+export const ALL_MIGRATIONS: readonly MigrationDefinition[] = [
+  migration0001NormalizedSchema,
+  migration0002SeedCatalogsAndTemplates,
+  migration0003LegacyBackfill,
+];
+
+function hasTable(sqlite: DatabaseSync, tableName: string): boolean {
+  const row = sqlite
+    .prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name = ?")
+    .get(tableName) as { name: string } | undefined;
+  return Boolean(row);
+}
+
+function tableHasColumn(sqlite: DatabaseSync, tableName: string, columnName: string): boolean {
+  if (!hasTable(sqlite, tableName)) return false;
+  const cols = sqlite.prepare(`PRAGMA table_info(${tableName})`).all() as { name: string }[];
+  return cols.some((col) => col.name === columnName);
+}
+
+function detectAndStageLegacySchema(sqlite: DatabaseSync): boolean {
+  // Se schema_migrations já existe, o banco já está sob controle versionado
+  if (hasTable(sqlite, 'schema_migrations')) {
+    return false;
+  }
+
+  const isLegacy =
+    hasTable(sqlite, 'drafts') ||
+    (hasTable(sqlite, 'users') && !tableHasColumn(sqlite, 'users', 'role_code'));
+
+  if (!isLegacy) {
+    return false;
+  }
+
+  // Remove índices antigos que poderiam colidir de nome e renomeia tabelas legadas para staging
+  const oldIndexes = sqlite
+    .prepare("SELECT name FROM sqlite_master WHERE type = 'index' AND name NOT LIKE 'sqlite_%'")
+    .all() as { name: string }[];
+  for (const idx of oldIndexes) {
+    sqlite.exec(`DROP INDEX IF EXISTS "${idx.name}";`);
+  }
+
+  const legacyTables = ['review_comments', 'audit_logs', 'media_assets', 'drafts', 'users'];
+  for (const table of legacyTables) {
+    if (hasTable(sqlite, table)) {
+      sqlite.exec(`ALTER TABLE "${table}" RENAME TO "_legacy_${table}";`);
+    }
+  }
+
+  return true;
+}
+
+export interface MigrationRunResult {
+  appliedVersions: string[];
+  migratedFromLegacy: boolean;
+}
+
+export function runMigrations(sqlite: DatabaseSync): MigrationRunResult {
+  const appliedVersions: string[] = [];
+
+  sqlite.exec('PRAGMA foreign_keys = OFF;');
+  let migratedFromLegacy = false;
+
+  try {
+    sqlite.exec('BEGIN IMMEDIATE;');
+
+    migratedFromLegacy = detectAndStageLegacySchema(sqlite);
+
+    sqlite.exec(`
+      CREATE TABLE IF NOT EXISTS schema_migrations (
+        version TEXT PRIMARY KEY,
+        name TEXT NOT NULL,
+        checksum TEXT NOT NULL CHECK (length(checksum) = 64),
+        applied_at TEXT NOT NULL
+      ) STRICT;
+    `);
+
+    const appliedRows = sqlite
+      .prepare('SELECT version, checksum FROM schema_migrations ORDER BY version ASC')
+      .all() as { version: string; checksum: string }[];
+    const appliedMap = new Map(appliedRows.map((row) => [row.version, row.checksum]));
+
+    for (const migration of ALL_MIGRATIONS) {
+      const checksum = computeMigrationChecksum(migration.source);
+      const existingChecksum = appliedMap.get(migration.version);
+
+      if (existingChecksum) {
+        if (existingChecksum !== checksum) {
+          throw new Error(
+            `Checksum mismatch na migração ${migration.version} (${migration.name}). Não altere migrações já aplicadas; crie uma nova versão.`,
+          );
+        }
+        continue;
+      }
+
+      migration.up(sqlite);
+      sqlite
+        .prepare(
+          'INSERT INTO schema_migrations (version, name, checksum, applied_at) VALUES (?, ?, ?, ?)',
+        )
+        .run(migration.version, migration.name, checksum, new Date().toISOString());
+      appliedVersions.push(migration.version);
+    }
+
+    sqlite.exec('COMMIT;');
+  } catch (err) {
+    try {
+      sqlite.exec('ROLLBACK;');
+    } catch {
+      // ignora se não houver transação ativa
+    }
+    throw err;
+  } finally {
+    sqlite.exec('PRAGMA foreign_keys = ON;');
+  }
+
+  // Valida integridade referencial de todas as FKs após migração
+  const fkViolations = sqlite.prepare('PRAGMA foreign_key_check;').all();
+  if (fkViolations.length > 0) {
+    throw new Error(
+      `Violação de integridade referencial após migrações: ${JSON.stringify(fkViolations.slice(0, 5))}`,
+    );
+  }
+
+  return { appliedVersions, migratedFromLegacy };
+}

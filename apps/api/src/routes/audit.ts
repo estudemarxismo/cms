@@ -17,7 +17,7 @@ function mapAuditRow(row: AuditLogRow): AuditLog {
   return {
     id: row.id,
     actorId: row.actorId,
-    actorEmail: row.actorEmail,
+    actorEmail: row.actorEmailSnapshot,
     action: row.action,
     entityType: row.entityType,
     entityId: row.entityId,

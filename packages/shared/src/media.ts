@@ -120,8 +120,13 @@ export function formatFileSize(bytes: number): string {
   return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
 }
 
+export const MEDIA_STORAGE_PROVIDERS = ['local', 'cloudflare_r2', 'git_public'] as const;
+export type MediaStorageProvider = (typeof MEDIA_STORAGE_PROVIDERS)[number];
+export const MediaStorageProviderSchema = z.enum(MEDIA_STORAGE_PROVIDERS);
+
 export const MediaAssetSchema = z.object({
   id: z.string(),
+  sha256: z.string().length(64).optional(),
   filename: z.string(),
   originalName: z.string(),
   mimeType: z.string(),
@@ -130,10 +135,14 @@ export const MediaAssetSchema = z.object({
   sizeBytes: z.number().int().nonnegative(),
   altText: z.string(),
   url: z.string(),
+  storageProvider: MediaStorageProviderSchema.optional(),
+  publicUrl: z.string().nullable().optional(),
+  usageCount: z.number().int().nonnegative().optional(),
   uploadedBy: z.string(),
   deletedAt: z.string().nullable().optional(),
   deletedBy: z.string().nullable().optional(),
   createdAt: z.string(),
+  updatedAt: z.string().optional(),
 });
 export type MediaAsset = z.infer<typeof MediaAssetSchema>;
 

@@ -155,6 +155,14 @@ export type ReviewComment = z.infer<typeof ReviewCommentSchema>;
 
 export const DraftSchema = z.object({
   id: z.string(),
+  contentItemId: z.string().nullable().optional(),
+  pageId: z.string().nullable().optional(),
+  revisionNumber: z.number().int().positive().optional(),
+  version: z.number().int().positive().optional(),
+  contentTemplateId: z.string().nullable().optional(),
+  contentTemplateCode: z.string().nullable().optional(),
+  pageTemplateId: z.string().nullable().optional(),
+  pageTemplateCode: z.string().nullable().optional(),
   targetType: DraftTargetTypeSchema,
   slug: SlugSchema,
   title: z.string().min(1),
@@ -215,6 +223,7 @@ export const CreateDraftInputSchema = z.object({
   title: z.string().trim().min(2, 'O título deve ter pelo menos 2 caracteres.').max(200),
   payload: z.record(z.unknown()).default({}),
   bodyMdx: z.string().default(''),
+  templateCode: z.string().trim().min(1).max(80).optional(),
 });
 export type CreateDraftInput = z.infer<typeof CreateDraftInputSchema>;
 
@@ -224,10 +233,16 @@ export const UpdateDraftInputSchema = z
     title: z.string().trim().min(2).max(200).optional(),
     payload: z.record(z.unknown()).optional(),
     bodyMdx: z.string().optional(),
+    templateCode: z.string().trim().min(1).max(80).nullable().optional(),
+    expectedVersion: z.number().int().positive().optional(),
   })
-  .refine((data) => Object.keys(data).length > 0, {
-    message: 'Informe ao menos um campo para atualizar.',
-  });
+  .refine(
+    (data) =>
+      Object.keys(data).some((k) => k !== 'expectedVersion'),
+    {
+      message: 'Informe ao menos um campo para atualizar.',
+    },
+  );
 export type UpdateDraftInput = z.infer<typeof UpdateDraftInputSchema>;
 
 export const TransitionDraftStatusInputSchema = z.object({
@@ -355,3 +370,189 @@ export function getAvailableDraftActions(
     canRestoreDeleted: false,
   };
 }
+
+/* -------------------------------------------------------------------------- */
+/* Catálogos Canônicos, Templates & Páginas (Fase 2.5 — Modelo 4FN)           */
+/* -------------------------------------------------------------------------- */
+
+export const CatalogCategorySchema = z.object({
+  id: z.string(),
+  slug: SlugSchema,
+  code: z.string().min(1).max(16),
+  title: z.string().min(2).max(120),
+  shortTitle: z.string().min(2).max(60),
+  cssToken: z.string().min(2).max(40),
+  colorHex: z.string().regex(/^#[0-9a-fA-F]{6}$/),
+  description: z.string().min(4).max(500),
+  position: z.number().int().nonnegative(),
+  deletedAt: z.string().nullable().optional(),
+  createdAt: z.string(),
+  updatedAt: z.string(),
+});
+export type CatalogCategory = z.infer<typeof CatalogCategorySchema>;
+
+export const CreateCategoryInputSchema = z.object({
+  slug: SlugSchema,
+  code: z.string().trim().min(1).max(16),
+  title: z.string().trim().min(2).max(120),
+  shortTitle: z.string().trim().min(2).max(60),
+  cssToken: SlugSchema,
+  colorHex: z.string().regex(/^#[0-9a-fA-F]{6}$/, 'Use cor hexadecimal (#RRGGBB).'),
+  description: z.string().trim().min(4).max(500),
+  position: z.number().int().nonnegative().default(0),
+});
+export type CreateCategoryInput = z.infer<typeof CreateCategoryInputSchema>;
+
+export const UpdateCategoryInputSchema = CreateCategoryInputSchema.partial().refine(
+  (data) => Object.keys(data).length > 0,
+  { message: 'Informe ao menos um campo para atualizar.' },
+);
+
+export const CatalogAuthorSchema = z.object({
+  id: z.string(),
+  slug: SlugSchema,
+  name: z.string().min(2).max(160),
+  bioSummary: z.string().nullable().optional(),
+  birthYear: z.number().int().min(1500).max(2100).nullable().optional(),
+  deathYear: z.number().int().min(1500).max(2100).nullable().optional(),
+  profileContentItemId: z.string().nullable().optional(),
+  deletedAt: z.string().nullable().optional(),
+  createdAt: z.string(),
+  updatedAt: z.string(),
+});
+export type CatalogAuthor = z.infer<typeof CatalogAuthorSchema>;
+
+export const CreateAuthorInputSchema = z.object({
+  slug: SlugSchema,
+  name: z.string().trim().min(2).max(160),
+  bioSummary: z.string().trim().max(1000).nullable().optional(),
+  birthYear: z.number().int().min(1500).max(2100).nullable().optional(),
+  deathYear: z.number().int().min(1500).max(2100).nullable().optional(),
+  profileContentItemId: z.string().nullable().optional(),
+});
+export type CreateAuthorInput = z.infer<typeof CreateAuthorInputSchema>;
+
+export const UpdateAuthorInputSchema = CreateAuthorInputSchema.partial().refine(
+  (data) => Object.keys(data).length > 0,
+  { message: 'Informe ao menos um campo para atualizar.' },
+);
+
+export const PAGE_BLOCK_KINDS = [
+  'rich_text',
+  'cta',
+  'card_grid',
+  'media',
+  'embed',
+  'faq_embed',
+] as const;
+export type PageBlockKind = (typeof PAGE_BLOCK_KINDS)[number];
+export const PageBlockKindSchema = z.enum(PAGE_BLOCK_KINDS);
+
+export const ContentTemplateSchema = z.object({
+  id: z.string(),
+  code: SlugSchema,
+  contentType: ContentTypeSchema,
+  name: z.string().min(2).max(120),
+  description: z.string(),
+  astroComponentKey: z.string().min(2).max(120),
+  previewThumbnailMediaId: z.string().nullable().optional(),
+  optionsSchema: z.record(z.unknown()).nullable().optional(),
+  isDefault: z.boolean(),
+  isActive: z.boolean(),
+  createdAt: z.string(),
+  updatedAt: z.string(),
+});
+export type ContentTemplate = z.infer<typeof ContentTemplateSchema>;
+
+export const PageTemplateSlotSchema = z.object({
+  id: z.string(),
+  pageTemplateId: z.string(),
+  slotKey: z.string().min(1).max(60),
+  label: z.string().min(1).max(120),
+  allowedBlockKind: PageBlockKindSchema,
+  isRequired: z.boolean(),
+  maxBlocks: z.number().int().positive().nullable(),
+  position: z.number().int().nonnegative(),
+});
+export type PageTemplateSlot = z.infer<typeof PageTemplateSlotSchema>;
+
+export const PageTemplateSchema = z.object({
+  id: z.string(),
+  code: SlugSchema,
+  name: z.string().min(2).max(120),
+  description: z.string(),
+  astroComponentKey: z.string().min(2).max(120),
+  previewThumbnailMediaId: z.string().nullable().optional(),
+  optionsSchema: z.record(z.unknown()).nullable().optional(),
+  isDefault: z.boolean(),
+  isActive: z.boolean(),
+  slots: z.array(PageTemplateSlotSchema),
+  createdAt: z.string(),
+  updatedAt: z.string(),
+});
+export type PageTemplate = z.infer<typeof PageTemplateSchema>;
+
+export const PageRevisionBlockInputSchema = z.object({
+  templateSlotId: z.string().nullable().optional(),
+  slotKey: z.string().trim().min(1).max(60).optional(),
+  blockKind: PageBlockKindSchema,
+  title: z.string().trim().max(200).nullable().optional(),
+  bodyMdx: z.string().default(''),
+  mediaAssetId: z.string().nullable().optional(),
+  ctaLabel: z.string().trim().max(120).nullable().optional(),
+  ctaHref: z.string().trim().max(500).nullable().optional(),
+  config: z.record(z.unknown()).nullable().optional(),
+  position: z.number().int().nonnegative().default(0),
+  isVisible: z.boolean().default(true),
+});
+export type PageRevisionBlockInput = z.infer<typeof PageRevisionBlockInputSchema>;
+
+const RoutePathSchema = z
+  .string()
+  .trim()
+  .min(1)
+  .max(200)
+  .regex(/^\/[a-z0-9/_-]*\/?$/, 'A rota deve começar com "/" e usar apenas letras minúsculas, números, "/", "-" ou "_".');
+
+export const CreatePageInputSchema = z.object({
+  slug: SlugSchema,
+  routePath: RoutePathSchema,
+  languageCode: z.enum(['pt-br', 'es', 'en']).default('pt-br'),
+  parentPageId: z.string().nullable().optional(),
+  isSystemPage: z.boolean().default(false),
+  pageTemplateCode: SlugSchema.optional(),
+  pageTemplateId: z.string().optional(),
+  title: z.string().trim().min(2).max(200),
+  subtitle: z.string().trim().max(400).nullable().optional(),
+  bodyMdx: z.string().default(''),
+  metaTitle: z.string().trim().max(160).nullable().optional(),
+  metaDescription: z.string().trim().max(320).nullable().optional(),
+  ogImageMediaId: z.string().nullable().optional(),
+  noindex: z.boolean().default(false),
+  templateOptions: z.record(z.unknown()).nullable().optional(),
+  blocks: z.array(PageRevisionBlockInputSchema).default([]),
+});
+export type CreatePageInput = z.infer<typeof CreatePageInputSchema>;
+
+export const UpdatePageInputSchema = z
+  .object({
+    slug: SlugSchema.optional(),
+    routePath: RoutePathSchema.optional(),
+    parentPageId: z.string().nullable().optional(),
+    pageTemplateCode: SlugSchema.optional(),
+    pageTemplateId: z.string().optional(),
+    title: z.string().trim().min(2).max(200).optional(),
+    subtitle: z.string().trim().max(400).nullable().optional(),
+    bodyMdx: z.string().optional(),
+    metaTitle: z.string().trim().max(160).nullable().optional(),
+    metaDescription: z.string().trim().max(320).nullable().optional(),
+    ogImageMediaId: z.string().nullable().optional(),
+    noindex: z.boolean().optional(),
+    templateOptions: z.record(z.unknown()).nullable().optional(),
+    blocks: z.array(PageRevisionBlockInputSchema).optional(),
+    expectedVersion: z.number().int().positive().optional(),
+  })
+  .refine((data) => Object.keys(data).some((k) => k !== 'expectedVersion'), {
+    message: 'Informe ao menos um campo para atualizar.',
+  });
+export type UpdatePageInput = z.infer<typeof UpdatePageInputSchema>;

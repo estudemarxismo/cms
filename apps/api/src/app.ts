@@ -1,7 +1,7 @@
 import { existsSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { serveStatic } from '@hono/node-server/serve-static';
-import { asc, eq } from 'drizzle-orm';
+import { and, asc, eq, isNull } from 'drizzle-orm';
 import { Hono } from 'hono';
 import {
   CATEGORY_META,
@@ -21,12 +21,14 @@ import {
   mapUserRow,
 } from './auth/middleware.js';
 import { createDatabase, type CmsDatabase } from './db/client.js';
-import { users } from './db/schema.js';
+import { categories, users } from './db/schema.js';
 import type { GitHubPublisherClient } from './git/github-app.js';
 import type { SiteRepoService } from './git/site-repo.js';
 import { createAuditRouter } from './routes/audit.js';
+import { createCatalogRouter } from './routes/catalog.js';
 import { createDraftsRouter } from './routes/drafts.js';
 import { createMediaRouter } from './routes/media.js';
+import { createPagesRouter } from './routes/pages.js';
 import { createPublishRouter } from './routes/publish.js';
 import { createSiteContentRouter } from './routes/site-content.js';
 import { createUsersRouter } from './routes/users.js';
@@ -47,23 +49,37 @@ export function createApp(options: CreateAppOptions = {}) {
   const app = new Hono<AppEnv>();
   const db = options.db ?? createDatabase(':memory:').db;
 
-  // Endpoints públicos (healthcheck Coolify/Docker e metadados estáticos)
+  // Endpoints públicos (healthcheck Coolify/Docker e metadados)
   app.get('/api/health', (c) => {
     const body: ApiHealth = {
       status: 'ok',
       service: 'estudemarxismo-cms',
-      version: '0.1.0',
+      version: '0.2.0',
       timestamp: new Date().toISOString(),
     };
     return c.json(body);
   });
 
-  app.get('/api/meta', (c) => {
+  app.get('/api/meta', async (c) => {
+    const dbCategories = await db
+      .select()
+      .from(categories)
+      .where(isNull(categories.deletedAt))
+      .orderBy(asc(categories.position))
+      .all();
+
+    const categoryMap =
+      dbCategories.length > 0
+        ? Object.fromEntries(
+            dbCategories.map((cat) => [cat.slug, { label: cat.title, color: cat.colorHex }]),
+          )
+        : CATEGORY_META;
+
     return c.json({
       roles: USER_ROLES,
       contentTypes: CONTENT_TYPES,
       webmasterAreas: WEBMASTER_AREAS,
-      categories: CATEGORY_META,
+      categories: categoryMap,
     });
   });
 
@@ -83,7 +99,7 @@ export function createApp(options: CreateAppOptions = {}) {
     const activeUsers = await db
       .select()
       .from(users)
-      .where(eq(users.active, true))
+      .where(and(eq(users.isActive, true), isNull(users.deletedAt)))
       .orderBy(asc(users.createdAt))
       .all();
 
@@ -94,7 +110,7 @@ export function createApp(options: CreateAppOptions = {}) {
         id: row.id,
         email: row.email,
         name: row.name,
-        role: row.role as UserRole,
+        role: row.roleCode as UserRole,
       })),
     };
     return c.json(payload);
@@ -123,7 +139,10 @@ export function createApp(options: CreateAppOptions = {}) {
   app.post('/api/auth/dev-login', async (c) => {
     if (!isDevAuthEnabled) {
       return c.json(
-        { error: 'NOT_FOUND', message: 'Login local indisponível fora do ambiente de desenvolvimento.' },
+        {
+          error: 'NOT_FOUND',
+          message: 'Login local indisponível fora do ambiente de desenvolvimento.',
+        },
         404,
       );
     }
@@ -137,7 +156,11 @@ export function createApp(options: CreateAppOptions = {}) {
       );
     }
 
-    const row = await db.select().from(users).where(eq(users.email, normalizedEmail)).get();
+    const row = await db
+      .select()
+      .from(users)
+      .where(and(eq(users.email, normalizedEmail), isNull(users.deletedAt)))
+      .get();
     if (!row) {
       return c.json(
         { error: 'USER_NOT_FOUND', message: 'Nenhum colaborador cadastrado com este e-mail.' },
@@ -182,6 +205,10 @@ export function createApp(options: CreateAppOptions = {}) {
   app.use('/api/site/*', authMiddleware);
   app.use('/api/media', authMiddleware);
   app.use('/api/media/*', authMiddleware);
+  app.use('/api/catalog', authMiddleware);
+  app.use('/api/catalog/*', authMiddleware);
+  app.use('/api/pages', authMiddleware);
+  app.use('/api/pages/*', authMiddleware);
 
   app.get('/api/me', (c) => {
     const user = c.get('user');
@@ -203,11 +230,13 @@ export function createApp(options: CreateAppOptions = {}) {
   );
   app.route('/api/drafts', createDraftsRouter(db));
   app.route('/api/audit-logs', createAuditRouter(db));
-  app.route('/api/site', createSiteContentRouter(options.siteRepo));
+  app.route('/api/site', createSiteContentRouter(options.siteRepo, db));
   app.route(
     '/api/media',
     createMediaRouter(db, options.mediaDir ?? resolve(process.cwd(), 'data/uploads')),
   );
+  app.route('/api/catalog', createCatalogRouter(db));
+  app.route('/api/pages', createPagesRouter(db));
 
   const webDist = resolve(process.cwd(), 'apps/web/dist');
   if (existsSync(webDist)) {

@@ -1,4 +1,4 @@
-import { eq } from 'drizzle-orm';
+import { desc, eq } from 'drizzle-orm';
 import { Hono } from 'hono';
 import {
   ContentTypeSchema,
@@ -7,10 +7,17 @@ import {
 } from '@estudemarxismo/shared';
 import { requireRole } from '../auth/middleware.js';
 import { recordAuditLog, type CmsDatabase } from '../db/client.js';
-import { drafts } from '../db/schema.js';
+import {
+  contentItems,
+  contentRevisions,
+  editorialReviews,
+  publishRequests,
+} from '../db/schema.js';
+import { generateUuidV7 } from '../db/uuid.js';
 import type { GitHubPublisherClient } from '../git/github-app.js';
 import { ContentValidationError, serializeContentEntry } from '../git/serializer.js';
 import type { SiteRepoService } from '../git/site-repo.js';
+import { findDraftRecordById, recordRevisionEvent } from '../services/content-repository.js';
 import type { AppEnv } from '../types.js';
 
 export interface PublishRouterOptions {
@@ -35,13 +42,13 @@ export function createPublishRouter(options: PublishRouterOptions) {
     }
 
     const id = c.req.param('id');
-    const row = await options.db.select().from(drafts).where(eq(drafts.id, id)).get();
-    if (!row || row.deletedAt) {
+    const record = await findDraftRecordById(options.db, id);
+    if (!record || record.draft.deletedAt) {
       return c.json({ error: 'DRAFT_NOT_FOUND', message: 'Rascunho não encontrado.' }, 404);
     }
 
-    const parsedType = ContentTypeSchema.safeParse(row.targetType);
-    if (!parsedType.success) {
+    const parsedType = ContentTypeSchema.safeParse(record.draft.targetType);
+    if (!parsedType.success || record.kind !== 'content') {
       return c.json(
         {
           error: 'UNSUPPORTED_PUBLISH_TARGET',
@@ -52,16 +59,9 @@ export function createPublishRouter(options: PublishRouterOptions) {
       );
     }
 
-    let payload: Record<string, unknown>;
-    try {
-      payload = JSON.parse(row.payloadJson) as Record<string, unknown>;
-    } catch {
-      return c.json({ error: 'INVALID_DRAFT_PAYLOAD', message: 'Payload JSON corrompido.' }, 400);
-    }
-
     let serialized: ReturnType<typeof serializeContentEntry>;
     try {
-      serialized = serializeContentEntry(parsedType.data, payload, row.bodyMdx);
+      serialized = serializeContentEntry(parsedType.data, record.draft.payload, record.draft.bodyMdx);
     } catch (err) {
       if (err instanceof ContentValidationError) {
         return c.json(
@@ -77,29 +77,29 @@ export function createPublishRouter(options: PublishRouterOptions) {
     }
 
     const idioma = (serialized.validated.idioma as IdiomaConteudo | undefined) ?? 'pt-br';
-    const relativePath = resolveContentRelativePath(parsedType.data, row.slug, idioma);
-    const branchName = `editorial/${parsedType.data}-${row.slug}`;
+    const relativePath = resolveContentRelativePath(parsedType.data, record.draft.slug, idioma);
+    const branchName = `editorial/${parsedType.data}-${record.draft.slug}`;
     const actor = c.get('user');
 
     const { commitSha } = await options.siteRepo.commitAndPushBranch({
       branchName,
       relativePath,
       fileContent: serialized.content,
-      commitMessage: `content(${parsedType.data}): publica ${row.slug}`,
+      commitMessage: `content(${parsedType.data}): publica ${record.draft.slug}`,
       authorName: actor.name,
       authorEmail: actor.email,
       runAstroCheck: options.runAstroCheck ?? false,
     });
 
     const pr = await options.githubClient.createPullRequest({
-      title: `[CMS] ${parsedType.data}: ${row.title}`,
+      title: `[CMS] ${parsedType.data}: ${record.draft.title}`,
       head: branchName,
       base: options.siteRepo.baseBranch,
       body: [
         `Publicação gerada pelo **Estude Marxismo CMS**.`,
         ``,
         `- **Coleção:** \`${parsedType.data}\``,
-        `- **Slug:** \`${row.slug}\``,
+        `- **Slug:** \`${record.draft.slug}\``,
         `- **Arquivo:** \`${relativePath}\``,
         `- **Commit:** \`${commitSha.slice(0, 7)}\``,
         `- **Aprovado por:** ${actor.name} (\`${actor.email}\`)`,
@@ -108,17 +108,59 @@ export function createPublishRouter(options: PublishRouterOptions) {
 
     const now = new Date().toISOString();
     await options.db
-      .update(drafts)
-      .set({
-        status: 'pr_open',
+      .update(contentRevisions)
+      .set({ workflowStatus: 'pr_open', updatedAt: now })
+      .where(eq(contentRevisions.id, id))
+      .run();
+
+    await options.db
+      .update(contentItems)
+      .set({ gitRelativePath: relativePath, updatedAt: now })
+      .where(eq(contentItems.id, record.item.id))
+      .run();
+
+    await options.db
+      .insert(editorialReviews)
+      .values({
+        id: generateUuidV7(),
+        contentRevisionId: id,
+        pageRevisionId: null,
         reviewerId: actor.id,
-        lastReviewedAt: now,
+        decision: 'approved',
+        summaryNote: `PR #${pr.number} aberto no GitHub.`,
+        createdAt: now,
+      })
+      .run();
+
+    await options.db
+      .insert(publishRequests)
+      .values({
+        id: generateUuidV7(),
+        scope: 'content',
+        contentRevisionId: id,
+        pageRevisionId: null,
+        requestedBy: actor.id,
+        branchName,
+        commitSha,
         prNumber: pr.number,
         prUrl: pr.url,
+        prStatus: 'open',
+        ciStatus: 'queued',
+        createdAt: now,
         updatedAt: now,
       })
-      .where(eq(drafts.id, id))
       .run();
+
+    await recordRevisionEvent(options.db, {
+      contentItemId: record.item.id,
+      contentRevisionId: id,
+      actorId: actor.id,
+      eventType: 'pr_opened',
+      fromStatus: record.draft.status,
+      toStatus: 'pr_open',
+      note: `PR #${pr.number}`,
+      createdAt: now,
+    });
 
     await recordAuditLog(options.db, {
       actorId: actor.id,
@@ -153,22 +195,61 @@ export function createPublishRouter(options: PublishRouterOptions) {
     }
 
     const id = c.req.param('id');
-    const row = await options.db.select().from(drafts).where(eq(drafts.id, id)).get();
-    if (!row || row.deletedAt || !row.prNumber) {
+    const record = await findDraftRecordById(options.db, id);
+    if (!record || record.draft.deletedAt || record.kind !== 'content') {
       return c.json(
         { error: 'PR_NOT_FOUND', message: 'Rascunho sem Pull Request associado.' },
         404,
       );
     }
 
-    const pr = await options.githubClient.getPullRequest(row.prNumber);
-    if (pr.merged && row.status !== 'published') {
+    const latestPr = await options.db
+      .select()
+      .from(publishRequests)
+      .where(eq(publishRequests.contentRevisionId, id))
+      .orderBy(desc(publishRequests.createdAt))
+      .get();
+
+    if (!latestPr || !latestPr.prNumber) {
+      return c.json(
+        { error: 'PR_NOT_FOUND', message: 'Rascunho sem Pull Request associado.' },
+        404,
+      );
+    }
+
+    const pr = await options.githubClient.getPullRequest(latestPr.prNumber);
+    const now = new Date().toISOString();
+
+    if (pr.merged && record.draft.status !== 'published') {
       const actor = c.get('user');
       await options.db
-        .update(drafts)
-        .set({ status: 'published', updatedAt: new Date().toISOString() })
-        .where(eq(drafts.id, id))
+        .update(contentRevisions)
+        .set({ workflowStatus: 'published', updatedAt: now })
+        .where(eq(contentRevisions.id, id))
         .run();
+
+      await options.db
+        .update(contentItems)
+        .set({ publishedRevisionId: id, lifecycleStatus: 'publicado', updatedAt: now })
+        .where(eq(contentItems.id, record.item.id))
+        .run();
+
+      await options.db
+        .update(publishRequests)
+        .set({ prStatus: 'merged', ciStatus: 'success', mergedAt: now, updatedAt: now })
+        .where(eq(publishRequests.id, latestPr.id))
+        .run();
+
+      await recordRevisionEvent(options.db, {
+        contentItemId: record.item.id,
+        contentRevisionId: id,
+        actorId: actor.id,
+        eventType: 'published',
+        fromStatus: record.draft.status,
+        toStatus: 'published',
+        note: `PR #${pr.number} mesclado`,
+        createdAt: now,
+      });
 
       await recordAuditLog(options.db, {
         actorId: actor.id,
@@ -180,7 +261,7 @@ export function createPublishRouter(options: PublishRouterOptions) {
       });
     }
 
-    return c.json({ pr, status: pr.merged ? 'published' : row.status });
+    return c.json({ pr, status: pr.merged ? 'published' : record.draft.status });
   });
 
   return router;
