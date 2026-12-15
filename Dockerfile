@@ -2,18 +2,18 @@ FROM node:24-alpine AS base
 WORKDIR /app
 
 FROM base AS deps
-COPY package.json ./
+COPY package.json package-lock.json ./
 COPY packages/shared/package.json ./packages/shared/
 COPY apps/api/package.json ./apps/api/
 COPY apps/web/package.json ./apps/web/
-RUN npm install
+RUN npm ci --include=dev
 
 FROM deps AS build
 COPY tsconfig.base.json ./
 COPY packages/shared ./packages/shared
 COPY apps/api ./apps/api
 COPY apps/web ./apps/web
-RUN npm run build
+RUN npm run build && npm prune --omit=dev
 
 FROM base AS runner
 ENV NODE_ENV=production
@@ -21,7 +21,7 @@ ENV PORT=3000
 WORKDIR /app
 
 RUN apk add --no-cache git
-COPY --from=deps /app/node_modules ./node_modules
+COPY --from=build /app/node_modules ./node_modules
 COPY --from=build /app/package.json ./
 COPY --from=build /app/packages/shared/package.json ./packages/shared/
 COPY --from=build /app/packages/shared/dist ./packages/shared/dist
