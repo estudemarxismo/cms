@@ -1,0 +1,10 @@
+@import "tailwindcss";
+
+:root {
+  --bg-paper: #F8F5EE;
+  --surface-card: #FFFFFF;
+  --ink: #1A1714;
+  --ink-muted: #5C554C;
+  --accent: #8E1B2B;
+  --border-hairline: #DED6C6;
+}

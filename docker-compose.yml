@@ -1,0 +1,26 @@
+services:
+  cms:
+    build: .
+    container_name: estudemarxismo-cms
+    restart: unless-stopped
+    env_file:
+      - .env
+    volumes:
+      - cms_data:/data
+      - site_repo:/workspace/site
+    expose:
+      - "3000"
+
+  cloudflared:
+    image: cloudflare/cloudflared:latest
+    container_name: estudemarxismo-cms-tunnel
+    restart: unless-stopped
+    command: tunnel --no-autoupdate run
+    environment:
+      - TUNNEL_TOKEN=${CLOUDFLARE_TUNNEL_TOKEN}
+    depends_on:
+      - cms
+
+volumes:
+  cms_data:
+  site_repo:

@@ -1,0 +1,38 @@
+# Estude Marxismo — CMS (Atlas Dialético)
+
+Painel editorial e administrativo sob medida para o portal [`estudemarxismo/site`](https://github.com/estudemarxismo/site).
+
+## Arquitetura
+
+- **Frontend (`apps/web`):** React 19 + Vite + Tailwind CSS v4 (identidade visual *Atlas Dialético*).
+- **Backend (`apps/api`):** Node.js 24 + Hono + SQLite (rascunhos, fila de revisão, RBAC e logs) + motor Git/Zod.
+- **Contratos (`packages/shared`):** schemas Zod, papéis (`escritor`, `revisor`, `webmaster`), tipos de conteúdo e áreas do Webmaster (`header`, `footer`, `navigation`, `categories`, `faq`).
+- **Infraestrutura (`docker-compose.yml`):** container `cms` + `cloudflared` (Cloudflare Tunnel sem portas abertas na VPS Oracle), protegido por **Cloudflare Access (Zero Trust)**.
+
+## Desenvolvimento local
+
+```bash
+npm install
+npm run build
+npm run dev:api   # http://localhost:3000
+npm run dev:web   # http://localhost:5173 (proxy /api -> :3000)
+```
+
+## Qualidade e Testes
+
+```bash
+npm run lint
+npm run typecheck
+npm test
+npm run build
+```
+
+## Produção (VPS Oracle + Cloudflare Tunnel)
+
+1. Copie `.env.example` para `.env` e preencha `CLOUDFLARE_TUNNEL_TOKEN`, `CF_ACCESS_TEAM_DOMAIN`, `CF_ACCESS_AUD` e as credenciais do GitHub App.
+2. No túnel da Cloudflare, aponte `admin.estudemarxismo.com.br` para `http://cms:3000`.
+3. Execute:
+
+```bash
+docker compose up -d --build
+```
