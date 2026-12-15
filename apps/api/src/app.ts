@@ -5,14 +5,31 @@ import { Hono } from 'hono';
 import {
   CATEGORY_META,
   CONTENT_TYPES,
+  ROLE_PERMISSIONS,
   USER_ROLES,
   WEBMASTER_AREAS,
   type ApiHealth,
 } from '@estudemarxismo/shared';
+import type { AccessTokenVerifier } from './auth/cloudflare-access.js';
+import { createAuthMiddleware } from './auth/middleware.js';
+import { createDatabase, type CmsDatabase } from './db/client.js';
+import { createAuditRouter } from './routes/audit.js';
+import { createDraftsRouter } from './routes/drafts.js';
+import { createUsersRouter } from './routes/users.js';
+import type { AppEnv } from './types.js';
 
-export function createApp() {
-  const app = new Hono();
+export interface CreateAppOptions {
+  db?: CmsDatabase;
+  verifier?: AccessTokenVerifier;
+  nodeEnv?: string;
+  devAuthEmail?: string;
+}
 
+export function createApp(options: CreateAppOptions = {}) {
+  const app = new Hono<AppEnv>();
+  const db = options.db ?? createDatabase(':memory:').db;
+
+  // Endpoints públicos (healthcheck Coolify/Docker e metadados estáticos)
   app.get('/api/health', (c) => {
     const body: ApiHealth = {
       status: 'ok',
@@ -31,6 +48,34 @@ export function createApp() {
       categories: CATEGORY_META,
     });
   });
+
+  // Endpoints protegidos por Cloudflare Access JWT + RBAC no SQLite
+  const authMiddleware = createAuthMiddleware({
+    db,
+    verifier: options.verifier,
+    nodeEnv: options.nodeEnv,
+    devAuthEmail: options.devAuthEmail,
+  });
+
+  app.use('/api/me', authMiddleware);
+  app.use('/api/users', authMiddleware);
+  app.use('/api/users/*', authMiddleware);
+  app.use('/api/drafts', authMiddleware);
+  app.use('/api/drafts/*', authMiddleware);
+  app.use('/api/audit-logs', authMiddleware);
+  app.use('/api/audit-logs/*', authMiddleware);
+
+  app.get('/api/me', (c) => {
+    const user = c.get('user');
+    return c.json({
+      user,
+      permissions: ROLE_PERMISSIONS[user.role],
+    });
+  });
+
+  app.route('/api/users', createUsersRouter(db));
+  app.route('/api/drafts', createDraftsRouter(db));
+  app.route('/api/audit-logs', createAuditRouter(db));
 
   const webDist = resolve(process.cwd(), 'apps/web/dist');
   if (existsSync(webDist)) {

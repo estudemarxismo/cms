@@ -11,7 +11,9 @@
   "dependencies": {
     "@estudemarxismo/shared": "*",
     "@hono/node-server": "^1.19.6",
-    "hono": "^4.10.7"
+    "drizzle-orm": "^0.45.4",
+    "hono": "^4.10.7",
+    "jose": "^6.3.1"
   },
   "devDependencies": {
     "tsx": "^4.21.0"
