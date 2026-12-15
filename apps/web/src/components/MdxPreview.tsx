@@ -451,7 +451,10 @@ export function MdxPreview({
   useEffect(() => {
     if (!activeTermPopover) return;
     const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') setActiveTermPopover(null);
+      if (event.key === 'Escape') {
+        event.preventDefault();
+        setActiveTermPopover(null);
+      }
     };
     const onPointerDown = (event: MouseEvent) => {
       const target = event.target as HTMLElement | null;

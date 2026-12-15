@@ -1,5 +1,6 @@
 import {
   useEffect,
+  useId,
   useMemo,
   useRef,
   useState,
@@ -20,6 +21,7 @@ import {
 import Placeholder from '@tiptap/extension-placeholder';
 import StarterKit from '@tiptap/starter-kit';
 import {
+  AlertCircle,
   Bold,
   Download,
   ExternalLink,
@@ -229,6 +231,7 @@ function TextoParaleloNodeView({
   deleteNode,
   editor,
 }: ReactNodeViewProps) {
+  const uid = useId();
   const [editingMeta, setEditingMeta] = useState(false);
   const idiomaOriginal = String(node.attrs.idiomaOriginal ?? 'Alemão');
   const langOriginal = String(node.attrs.langOriginal ?? 'de');
@@ -281,42 +284,77 @@ function TextoParaleloNodeView({
       {editingMeta && isEditable ? (
         <div
           contentEditable={false}
-          className="mb-3 space-y-2 rounded-lg border border-[var(--border-hairline)] bg-[var(--surface-pure)] p-3 font-sans text-xs"
+          className="mb-3 space-y-2.5 rounded-lg border border-[var(--border-hairline)] bg-[var(--surface-pure)] p-3 font-sans text-xs"
         >
-          <div className="grid gap-2 sm:grid-cols-3">
-            <input
-              type="text"
-              aria-label="Idioma do trecho original"
-              value={idiomaOriginal}
-              onChange={(e) => updateAttributes({ idiomaOriginal: e.target.value })}
-              placeholder="Idioma (ex.: Alemão)"
-              className="cms-input"
-            />
-            <input
-              type="text"
-              aria-label="Código ISO do trecho original"
-              value={langOriginal}
-              onChange={(e) => updateAttributes({ langOriginal: e.target.value })}
-              placeholder="Código (de, fr, en)"
-              className="cms-input font-mono"
-            />
-            <input
-              type="text"
-              aria-label="Referência do trecho original"
-              value={referencia}
-              onChange={(e) => updateAttributes({ referencia: e.target.value })}
-              placeholder="Referência (MEW 4, S. 462)"
+          <div className="grid gap-2.5 sm:grid-cols-3">
+            <div>
+              <label
+                htmlFor={`${uid}-idioma`}
+                className="mb-1 block font-medium text-[var(--ink-secondary)]"
+              >
+                Idioma original
+              </label>
+              <input
+                id={`${uid}-idioma`}
+                type="text"
+                value={idiomaOriginal}
+                onChange={(e) => updateAttributes({ idiomaOriginal: e.target.value })}
+                placeholder="Ex.: Alemão"
+                className="cms-input"
+              />
+            </div>
+            <div>
+              <label
+                htmlFor={`${uid}-iso`}
+                className="mb-1 block font-medium text-[var(--ink-secondary)]"
+              >
+                Código ISO
+              </label>
+              <input
+                id={`${uid}-iso`}
+                type="text"
+                value={langOriginal}
+                onChange={(e) => updateAttributes({ langOriginal: e.target.value })}
+                autoCorrect="off"
+                autoCapitalize="none"
+                spellCheck={false}
+                placeholder="de, fr, en"
+                className="cms-input font-mono"
+              />
+            </div>
+            <div>
+              <label
+                htmlFor={`${uid}-ref`}
+                className="mb-1 block font-medium text-[var(--ink-secondary)]"
+              >
+                Referência da edição
+              </label>
+              <input
+                id={`${uid}-ref`}
+                type="text"
+                value={referencia}
+                onChange={(e) => updateAttributes({ referencia: e.target.value })}
+                placeholder="MEW 4, S. 462"
+                className="cms-input"
+              />
+            </div>
+          </div>
+          <div>
+            <label
+              htmlFor={`${uid}-original`}
+              className="mb-1 block font-medium text-[var(--ink-secondary)]"
+            >
+              Texto no idioma original
+            </label>
+            <textarea
+              id={`${uid}-original`}
+              rows={2}
+              value={original}
+              onChange={(e) => updateAttributes({ original: e.target.value })}
+              placeholder="Trecho no idioma original..."
               className="cms-input"
             />
           </div>
-          <textarea
-            rows={2}
-            aria-label="Texto no idioma original do bloco"
-            value={original}
-            onChange={(e) => updateAttributes({ original: e.target.value })}
-            placeholder="Trecho no idioma original..."
-            className="cms-input"
-          />
         </div>
       ) : (
         <div
@@ -738,6 +776,7 @@ const EmbedMidiaNode = Node.create({
 export interface RichMdxEditorProps {
   title: string;
   onTitleChange: (nextTitle: string) => void;
+  onTitleBlur?: () => void;
   titleError?: string;
   value: string;
   onChange: (nextMdx: string) => void;
@@ -754,13 +793,14 @@ type ActiveHelper = 'none' | 'link' | 'termo' | 'nota' | 'parallel' | 'media' | 
 export function RichMdxEditor({
   title,
   onTitleChange,
+  onTitleBlur,
   titleError,
   value,
   onChange,
   disabled = false,
   glossaryItems,
   preservedImportCount = 0,
-  saveMessage = 'Salvo automaticamente',
+  saveMessage = 'Todas as alterações salvas',
   saveError = false,
   onPrimaryShortcut,
 }: RichMdxEditorProps) {
@@ -769,15 +809,17 @@ export function RichMdxEditor({
 
   // Assistente de Link
   const [linkUrl, setLinkUrl] = useState('');
+  const [linkError, setLinkError] = useState<string | null>(null);
 
   // Assistente de <Termo> (criação ou edição de termo já inserido)
   const [editingTermPos, setEditingTermPos] = useState<number | null>(null);
   const [termQuery, setTermQuery] = useState('');
   const [termSlug, setTermSlug] = useState('');
   const [termLabel, setTermLabel] = useState('');
+  const [termError, setTermError] = useState<string | null>(null);
 
   // Assistente de Nota de Rodapé (<NotaRef> + <NotaItem>)
-  const [footnoteNumber, setFootnoteNumber] = useState(1);
+  const [footnoteNumberInput, setFootnoteNumberInput] = useState('1');
   const [footnoteText, setFootnoteText] = useState('');
 
   // Assistente de <TextoParalelo> (+ Original)
@@ -786,6 +828,10 @@ export function RichMdxEditor({
   const [parallelRef, setParallelRef] = useState('');
   const [parallelOriginal, setParallelOriginal] = useState('');
   const [parallelTranslation, setParallelTranslation] = useState('');
+  const [parallelErrors, setParallelErrors] = useState<{
+    original?: string;
+    translation?: string;
+  }>({});
 
   // Assistente de Upload / Biblioteca de Arquivos (+ Arquivo)
   const [mediaTab, setMediaTab] = useState<'upload' | 'library'>('upload');
@@ -798,6 +844,12 @@ export function RichMdxEditor({
   // Assistente de Embed Externo (+ Embutir)
   const [embedUrl, setEmbedUrl] = useState('');
   const [embedTitle, setEmbedTitle] = useState('');
+  const [embedTouched, setEmbedTouched] = useState(false);
+  const [embedError, setEmbedError] = useState<string | null>(null);
+
+  const parsedFootnoteNumber = /^\d+$/.test(footnoteNumberInput.trim())
+    ? Math.max(1, Number(footnoteNumberInput.trim()))
+    : 1;
 
   const lastEmittedRef = useRef<string>(value);
   const titleTextareaRef = useRef<HTMLTextAreaElement | null>(null);
@@ -805,6 +857,7 @@ export function RichMdxEditor({
   onPrimaryShortcutRef.current = onPrimaryShortcut;
   const openEditTermRef = useRef<(req: TermoEditRequest) => void>(() => {});
   openEditTermRef.current = (req: TermoEditRequest) => {
+    clearHelperFields();
     setEditingTermPos(req.pos);
     setTermSlug(req.id);
     setTermLabel(req.label);
@@ -898,15 +951,61 @@ export function RichMdxEditor({
     }
   }
 
+  function clearHelperFields() {
+    setLinkUrl('');
+    setLinkError(null);
+
+    setEditingTermPos(null);
+    setTermQuery('');
+    setTermSlug('');
+    setTermLabel('');
+    setTermError(null);
+
+    setFootnoteNumberInput('1');
+    setFootnoteText('');
+
+    setParallelLangName('Alemão');
+    setParallelLangCode('de');
+    setParallelRef('');
+    setParallelOriginal('');
+    setParallelTranslation('');
+    setParallelErrors({});
+
+    setMediaTab('upload');
+    setMediaCaption('');
+    setMediaError(null);
+
+    setEmbedUrl('');
+    setEmbedTitle('');
+    setEmbedTouched(false);
+    setEmbedError(null);
+  }
+
+  function closeHelper() {
+    clearHelperFields();
+    setActiveHelper('none');
+  }
+
+  useEffect(() => {
+    if (activeHelper === 'none') return;
+    const handleGlobalEscape = (e: KeyboardEvent) => {
+      if (e.isComposing || e.key !== 'Escape') return;
+      e.preventDefault();
+      closeHelper();
+    };
+    document.addEventListener('keydown', handleGlobalEscape);
+    return () => document.removeEventListener('keydown', handleGlobalEscape);
+  }, [activeHelper]);
+
   function toggleHelper(target: ActiveHelper) {
     if (activeHelper === target && !(target === 'termo' && editingTermPos !== null)) {
-      setEditingTermPos(null);
-      setActiveHelper('none');
+      closeHelper();
       return;
     }
 
+    clearHelperFields();
+
     if (target === 'termo') {
-      setEditingTermPos(null);
       if (editor) {
         const { from, to } = editor.state.selection;
         const selected = editor.state.doc.textBetween(from, to, ' ').trim();
@@ -914,13 +1013,11 @@ export function RichMdxEditor({
         setTermQuery(selected);
         setTermSlug(selected ? slugifyTerm(selected) : '');
       }
-    } else {
-      setEditingTermPos(null);
     }
 
     if (target === 'nota') {
       const nextN = editor ? getNextFootnoteNumber(editor.getJSON()) : 1;
-      setFootnoteNumber(nextN);
+      setFootnoteNumberInput(String(nextN));
     }
 
     if (target === 'link' && editor) {
@@ -929,7 +1026,6 @@ export function RichMdxEditor({
     }
 
     if (target === 'media') {
-      setMediaError(null);
       void loadLibrary();
     }
 
@@ -972,8 +1068,7 @@ export function RichMdxEditor({
         extension: asset.extension.toUpperCase(),
       },
     });
-    setMediaCaption('');
-    setActiveHelper('none');
+    closeHelper();
   }
 
   async function handleFileSelected(file: File | undefined) {
@@ -998,7 +1093,20 @@ export function RichMdxEditor({
   }
 
   function handleInsertEmbed() {
-    if (!parsedEmbedPreview || !editor) return;
+    if (!editor) return;
+    setEmbedTouched(true);
+    if (!embedUrl.trim()) {
+      setEmbedError('Informe o link da mídia externa antes de inserir.');
+      document.getElementById('helper-embed-url')?.focus();
+      return;
+    }
+    if (!parsedEmbedPreview) {
+      setEmbedError(
+        'Informe uma URL válida do YouTube, Vimeo, SoundCloud, Spotify ou Deezer.',
+      );
+      document.getElementById('helper-embed-url')?.focus();
+      return;
+    }
     insertTopLevelBlock({
       type: 'embedMidia',
       attrs: {
@@ -1007,9 +1115,7 @@ export function RichMdxEditor({
         title: embedTitle.trim(),
       },
     });
-    setEmbedUrl('');
-    setEmbedTitle('');
-    setActiveHelper('none');
+    closeHelper();
   }
 
   function handleApplyLink() {
@@ -1017,25 +1123,39 @@ export function RichMdxEditor({
     if (!editor) return;
     if (!cleaned) {
       editor.chain().focus().extendMarkRange('link').unsetLink().run();
-    } else if (/^(https?:\/\/|\/|#)/i.test(cleaned)) {
-      editor.chain().focus().extendMarkRange('link').setLink({ href: cleaned }).run();
+      closeHelper();
+      return;
     }
-    setLinkUrl('');
-    setActiveHelper('none');
+    if (!/^(https?:\/\/|\/|#)/i.test(cleaned)) {
+      setLinkError(
+        'URL inválida. Use um endereço começando com https://, http://, / ou # (ou deixe vazio para remover o link).',
+      );
+      document.getElementById('ed-helper-link')?.focus();
+      return;
+    }
+    editor.chain().focus().extendMarkRange('link').setLink({ href: cleaned }).run();
+    closeHelper();
   }
 
   function resetTermHelper() {
-    setEditingTermPos(null);
-    setTermQuery('');
-    setTermSlug('');
-    setTermLabel('');
-    setActiveHelper('none');
+    closeHelper();
   }
 
   function handleSaveTermo() {
     const finalLabel = termLabel.trim();
     const finalSlug = termSlug.trim() || slugifyTerm(finalLabel);
-    if (!finalLabel || !finalSlug || !editor) return;
+    if (!editor) return;
+    if (!finalLabel) {
+      setTermError('Informe o texto exibido no parágrafo para vincular o termo do glossário.');
+      document.getElementById('helper-term-label')?.focus();
+      return;
+    }
+    if (!finalSlug) {
+      setTermError('Informe o slug do verbete (ex.: comuna-de-paris).');
+      document.getElementById('helper-term-slug')?.focus();
+      return;
+    }
+    setTermError(null);
 
     if (editingTermPos !== null) {
       const pos = editingTermPos;
@@ -1105,7 +1225,7 @@ export function RichMdxEditor({
 
   function handleInsertFootnote() {
     if (!editor) return;
-    const n = Number.isFinite(footnoteNumber) && footnoteNumber > 0 ? Math.floor(footnoteNumber) : 1;
+    const n = parsedFootnoteNumber;
     const noteBody = footnoteText.trim() || 'Escreva o texto explicativo desta nota de rodapé.';
 
     editor
@@ -1127,12 +1247,28 @@ export function RichMdxEditor({
       })
       .run();
 
-    setFootnoteText('');
-    setActiveHelper('none');
+    closeHelper();
   }
 
   function handleInsertParallelBlock() {
-    if (!parallelOriginal.trim() || !parallelTranslation.trim() || !editor) return;
+    if (!editor) return;
+    const nextErrors: { original?: string; translation?: string } = {};
+    if (!parallelOriginal.trim()) {
+      nextErrors.original = 'Informe o trecho no idioma original.';
+    }
+    if (!parallelTranslation.trim()) {
+      nextErrors.translation = 'Informe a tradução em português.';
+    }
+    if (nextErrors.original || nextErrors.translation) {
+      setParallelErrors(nextErrors);
+      if (nextErrors.original) {
+        document.getElementById('helper-parallel-original')?.focus();
+      } else {
+        document.getElementById('helper-parallel-translation')?.focus();
+      }
+      return;
+    }
+    setParallelErrors({});
     const idiomaOriginal = parallelLangName.trim() || 'Alemão';
     const langOriginal = parallelLangCode.trim() || 'de';
     const original = parallelOriginal.trim();
@@ -1157,10 +1293,7 @@ export function RichMdxEditor({
       })),
     });
 
-    setParallelOriginal('');
-    setParallelTranslation('');
-    setParallelRef('');
-    setActiveHelper('none');
+    closeHelper();
   }
 
   const filteredGlossary = glossaryItems
@@ -1350,41 +1483,76 @@ export function RichMdxEditor({
       {/* Assistente de Link */}
       {activeHelper === 'link' && (
         <div
+          data-testid="editor-link-helper"
           onKeyDown={(e) => {
+            if (e.nativeEvent.isComposing) return;
+            if (e.key === 'Escape') {
+              e.preventDefault();
+              closeHelper();
+              return;
+            }
             if (isPrimaryActionShortcut(e)) {
               e.preventDefault();
               e.stopPropagation();
               handleApplyLink();
             }
           }}
-          className="flex flex-wrap items-center gap-2 border-b border-[var(--border-hairline)] bg-[var(--surface-card)] px-5 py-3 text-xs"
+          className="space-y-2 border-b border-[var(--border-hairline)] bg-[var(--surface-card)] px-5 py-3 text-xs"
         >
-          <label htmlFor="ed-helper-link" className="font-medium text-[var(--ink-secondary)]">
-            URL do link
-          </label>
-          <input
-            id="ed-helper-link"
-            type="url"
-            value={linkUrl}
-            onChange={(e) => setLinkUrl(e.target.value)}
-            placeholder="https://... ou /textos/..."
-            className="cms-input max-w-sm"
-          />
-          <button
-            type="button"
-            title="Aplicar link (Ctrl+Enter)"
-            onClick={handleApplyLink}
-            className="rounded-lg bg-[var(--accent)] px-3 py-1.5 font-semibold text-white hover:bg-[var(--accent-hover)]"
-          >
-            Aplicar
-          </button>
-          <button
-            type="button"
-            onClick={() => setActiveHelper('none')}
-            className="rounded-lg border border-[var(--border-hairline)] bg-[var(--surface-pure)] px-3 py-1.5"
-          >
-            Cancelar
-          </button>
+          <div className="flex flex-wrap items-end gap-2">
+            <div className="min-w-[240px] flex-1 max-w-md">
+              <label htmlFor="ed-helper-link" className="mb-0.5 block font-medium text-[var(--ink-secondary)]">
+                URL do link
+              </label>
+              <p id="ed-helper-link-hint" className="mb-1 text-[11px] text-[var(--ink-muted)]">
+                Aceita endereços https://, http://, / ou #. Deixe em branco e aplique para remover o link.
+              </p>
+              <input
+                id="ed-helper-link"
+                type="url"
+                value={linkUrl}
+                onChange={(e) => {
+                  setLinkUrl(e.target.value);
+                  if (linkError) setLinkError(null);
+                }}
+                autoCorrect="off"
+                autoCapitalize="none"
+                spellCheck={false}
+                autoComplete="url"
+                aria-invalid={linkError ? 'true' : 'false'}
+                aria-describedby={
+                  linkError ? 'ed-helper-link-hint ed-helper-link-error' : 'ed-helper-link-hint'
+                }
+                placeholder="https://... ou /textos/..."
+                className="cms-input"
+              />
+            </div>
+            <button
+              type="button"
+              title="Aplicar link (Ctrl+Enter)"
+              onClick={handleApplyLink}
+              className="rounded-lg bg-[var(--accent)] px-3 py-2 font-semibold text-white hover:bg-[var(--accent-hover)]"
+            >
+              Aplicar
+            </button>
+            <button
+              type="button"
+              onClick={closeHelper}
+              className="rounded-lg border border-[var(--border-control)] bg-[var(--surface-pure)] px-3 py-2"
+            >
+              Cancelar
+            </button>
+          </div>
+          {linkError && (
+            <p
+              id="ed-helper-link-error"
+              role="alert"
+              className="inline-flex items-start gap-1 text-xs font-medium text-red-700"
+            >
+              <AlertCircle className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+              <span>{linkError}</span>
+            </p>
+          )}
         </div>
       )}
 
@@ -1393,6 +1561,12 @@ export function RichMdxEditor({
         <div
           data-testid="editor-termo-helper"
           onKeyDown={(e) => {
+            if (e.nativeEvent.isComposing) return;
+            if (e.key === 'Escape') {
+              e.preventDefault();
+              resetTermHelper();
+              return;
+            }
             if (isPrimaryActionShortcut(e)) {
               e.preventDefault();
               e.stopPropagation();
@@ -1408,7 +1582,7 @@ export function RichMdxEditor({
           </p>
           <div className="grid gap-2.5 sm:grid-cols-3">
             <div>
-              <label htmlFor="helper-term-search" className="mb-1 block font-medium text-[var(--ink-muted)]">
+              <label htmlFor="helper-term-search" className="mb-1 block font-medium text-[var(--ink-secondary)]">
                 Buscar no glossário
               </label>
               <input
@@ -1421,32 +1595,59 @@ export function RichMdxEditor({
               />
             </div>
             <div>
-              <label htmlFor="helper-term-slug" className="mb-1 block font-medium text-[var(--ink-muted)]">
+              <label htmlFor="helper-term-slug" className="mb-1 block font-medium text-[var(--ink-secondary)]">
                 Slug do verbete
               </label>
               <input
                 id="helper-term-slug"
                 type="text"
                 value={termSlug}
-                onChange={(e) => setTermSlug(e.target.value)}
+                onChange={(e) => {
+                  setTermSlug(e.target.value);
+                  if (termError) setTermError(null);
+                }}
+                autoCorrect="off"
+                autoCapitalize="none"
+                spellCheck={false}
+                aria-invalid={termError && !termSlug.trim() ? 'true' : 'false'}
                 placeholder="comuna-de-paris"
                 className="cms-input font-mono"
               />
             </div>
             <div>
-              <label htmlFor="helper-term-label" className="mb-1 block font-medium text-[var(--ink-muted)]">
-                Texto exibido no parágrafo
-              </label>
+              <div className="mb-1 inline-flex items-baseline gap-0.5">
+                <label htmlFor="helper-term-label" className="block font-medium text-[var(--ink-secondary)]">
+                  Texto exibido no parágrafo
+                </label>
+                <span aria-hidden="true" className="font-semibold text-[var(--accent)]">*</span>
+              </div>
               <input
                 id="helper-term-label"
                 type="text"
                 value={termLabel}
-                onChange={(e) => setTermLabel(e.target.value)}
+                onChange={(e) => {
+                  setTermLabel(e.target.value);
+                  if (termError) setTermError(null);
+                }}
+                aria-required="true"
+                aria-invalid={termError && !termLabel.trim() ? 'true' : 'false'}
+                aria-describedby={termError ? 'helper-term-error' : undefined}
                 placeholder="Comuna de Paris"
                 className="cms-input"
               />
             </div>
           </div>
+
+          {termError && (
+            <p
+              id="helper-term-error"
+              role="alert"
+              className="inline-flex items-start gap-1 text-xs font-medium text-red-700"
+            >
+              <AlertCircle className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+              <span>{termError}</span>
+            </p>
+          )}
 
           {filteredGlossary.length > 0 && (
             <div className="flex flex-wrap gap-1.5">
@@ -1510,7 +1711,14 @@ export function RichMdxEditor({
       {/* Assistente guiado de Nota de Rodapé */}
       {activeHelper === 'nota' && (
         <div
+          data-testid="editor-nota-helper"
           onKeyDown={(e) => {
+            if (e.nativeEvent.isComposing) return;
+            if (e.key === 'Escape') {
+              e.preventDefault();
+              closeHelper();
+              return;
+            }
             if (isPrimaryActionShortcut(e)) {
               e.preventDefault();
               e.stopPropagation();
@@ -1520,24 +1728,24 @@ export function RichMdxEditor({
           className="space-y-2.5 border-b border-[var(--border-hairline)] bg-[var(--surface-card)] px-5 py-3.5 text-xs"
         >
           <p className="font-semibold text-[var(--ink)]">
-            Inserir Nota de Rodapé [{footnoteNumber}]
+            Inserir Nota de Rodapé [{parsedFootnoteNumber}]
           </p>
           <div className="grid gap-2.5 sm:grid-cols-[100px_1fr]">
             <div>
-              <label htmlFor="helper-nota-num" className="mb-1 block font-medium text-[var(--ink-muted)]">
+              <label htmlFor="helper-nota-num" className="mb-1 block font-medium text-[var(--ink-secondary)]">
                 Número
               </label>
               <input
                 id="helper-nota-num"
-                type="number"
-                min={1}
-                value={footnoteNumber}
-                onChange={(e) => setFootnoteNumber(Number(e.target.value))}
+                type="text"
+                inputMode="numeric"
+                value={footnoteNumberInput}
+                onChange={(e) => setFootnoteNumberInput(e.target.value.replace(/[^\d]/g, ''))}
                 className="cms-input font-mono"
               />
             </div>
             <div>
-              <label htmlFor="helper-nota-text" className="mb-1 block font-medium text-[var(--ink-muted)]">
+              <label htmlFor="helper-nota-text" className="mb-1 block font-medium text-[var(--ink-secondary)]">
                 Texto da nota de rodapé
               </label>
               <input
@@ -1561,8 +1769,8 @@ export function RichMdxEditor({
             </button>
             <button
               type="button"
-              onClick={() => setActiveHelper('none')}
-              className="rounded-lg border border-[var(--border-hairline)] bg-[var(--surface-pure)] px-3 py-1.5"
+              onClick={closeHelper}
+              className="rounded-lg border border-[var(--border-control)] bg-[var(--surface-pure)] px-3 py-1.5"
             >
               Cancelar
             </button>
@@ -1575,6 +1783,12 @@ export function RichMdxEditor({
         <div
           data-testid="editor-parallel-helper"
           onKeyDown={(e) => {
+            if (e.nativeEvent.isComposing) return;
+            if (e.key === 'Escape') {
+              e.preventDefault();
+              closeHelper();
+              return;
+            }
             if (isPrimaryActionShortcut(e)) {
               e.preventDefault();
               e.stopPropagation();
@@ -1586,48 +1800,138 @@ export function RichMdxEditor({
           <p className="font-semibold text-[var(--ink)]">
             Inserir trecho no idioma original (comparação bilíngue)
           </p>
-          <div className="grid gap-2 sm:grid-cols-3">
-            <input
-              type="text"
-              aria-label="Idioma original"
-              value={parallelLangName}
-              onChange={(e) => setParallelLangName(e.target.value)}
-              placeholder="Idioma (ex.: Alemão)"
-              className="cms-input"
-            />
-            <input
-              type="text"
-              aria-label="Código do idioma"
-              value={parallelLangCode}
-              onChange={(e) => setParallelLangCode(e.target.value)}
-              placeholder="Código ISO (de, fr, en)"
-              className="cms-input font-mono"
-            />
-            <input
-              type="text"
-              aria-label="Referência da edição original"
-              value={parallelRef}
-              onChange={(e) => setParallelRef(e.target.value)}
-              placeholder="Referência (MEW 4, S. 462)"
-              className="cms-input"
-            />
+          <div className="grid gap-2.5 sm:grid-cols-3">
+            <div>
+              <label
+                htmlFor="helper-parallel-lang"
+                className="mb-1 block font-medium text-[var(--ink-secondary)]"
+              >
+                Idioma original
+              </label>
+              <input
+                id="helper-parallel-lang"
+                type="text"
+                value={parallelLangName}
+                onChange={(e) => setParallelLangName(e.target.value)}
+                placeholder="Ex.: Alemão"
+                className="cms-input"
+              />
+            </div>
+            <div>
+              <label
+                htmlFor="helper-parallel-iso"
+                className="mb-1 block font-medium text-[var(--ink-secondary)]"
+              >
+                Código do idioma
+              </label>
+              <input
+                id="helper-parallel-iso"
+                type="text"
+                value={parallelLangCode}
+                onChange={(e) => setParallelLangCode(e.target.value)}
+                autoCorrect="off"
+                autoCapitalize="none"
+                spellCheck={false}
+                placeholder="de, fr, en"
+                className="cms-input font-mono"
+              />
+            </div>
+            <div>
+              <label
+                htmlFor="helper-parallel-ref"
+                className="mb-1 block font-medium text-[var(--ink-secondary)]"
+              >
+                Referência da edição original
+              </label>
+              <input
+                id="helper-parallel-ref"
+                type="text"
+                value={parallelRef}
+                onChange={(e) => setParallelRef(e.target.value)}
+                placeholder="MEW 4, S. 462"
+                className="cms-input"
+              />
+            </div>
           </div>
-          <textarea
-            rows={2}
-            aria-label="Trecho no idioma original"
-            value={parallelOriginal}
-            onChange={(e) => setParallelOriginal(e.target.value)}
-            placeholder="Trecho no idioma original..."
-            className="cms-input"
-          />
-          <textarea
-            rows={2}
-            aria-label="Tradução em português"
-            value={parallelTranslation}
-            onChange={(e) => setParallelTranslation(e.target.value)}
-            placeholder="Tradução em português..."
-            className="cms-input"
-          />
+
+          <div>
+            <div className="mb-1 inline-flex items-baseline gap-0.5">
+              <label
+                htmlFor="helper-parallel-original"
+                className="block font-medium text-[var(--ink-secondary)]"
+              >
+                Trecho no idioma original
+              </label>
+              <span aria-hidden="true" className="font-semibold text-[var(--accent)]">*</span>
+            </div>
+            <textarea
+              id="helper-parallel-original"
+              rows={2}
+              value={parallelOriginal}
+              onChange={(e) => {
+                setParallelOriginal(e.target.value);
+                if (parallelErrors.original && e.target.value.trim()) {
+                  setParallelErrors((prev) => ({ ...prev, original: undefined }));
+                }
+              }}
+              aria-required="true"
+              aria-invalid={parallelErrors.original ? 'true' : 'false'}
+              aria-describedby={parallelErrors.original ? 'helper-parallel-original-err' : undefined}
+              placeholder="Cole ou digite o trecho no idioma original..."
+              className="cms-input"
+            />
+            {parallelErrors.original && (
+              <p
+                id="helper-parallel-original-err"
+                role="alert"
+                className="mt-1 inline-flex items-start gap-1 text-xs font-medium text-red-700"
+              >
+                <AlertCircle className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                <span>{parallelErrors.original}</span>
+              </p>
+            )}
+          </div>
+
+          <div>
+            <div className="mb-1 inline-flex items-baseline gap-0.5">
+              <label
+                htmlFor="helper-parallel-translation"
+                className="block font-medium text-[var(--ink-secondary)]"
+              >
+                Tradução em português
+              </label>
+              <span aria-hidden="true" className="font-semibold text-[var(--accent)]">*</span>
+            </div>
+            <textarea
+              id="helper-parallel-translation"
+              rows={2}
+              value={parallelTranslation}
+              onChange={(e) => {
+                setParallelTranslation(e.target.value);
+                if (parallelErrors.translation && e.target.value.trim()) {
+                  setParallelErrors((prev) => ({ ...prev, translation: undefined }));
+                }
+              }}
+              aria-required="true"
+              aria-invalid={parallelErrors.translation ? 'true' : 'false'}
+              aria-describedby={
+                parallelErrors.translation ? 'helper-parallel-translation-err' : undefined
+              }
+              placeholder="Digite a tradução correspondente em português..."
+              className="cms-input"
+            />
+            {parallelErrors.translation && (
+              <p
+                id="helper-parallel-translation-err"
+                role="alert"
+                className="mt-1 inline-flex items-start gap-1 text-xs font-medium text-red-700"
+              >
+                <AlertCircle className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                <span>{parallelErrors.translation}</span>
+              </p>
+            )}
+          </div>
+
           <div className="flex flex-wrap items-center gap-2">
             <button
               type="button"
@@ -1639,8 +1943,8 @@ export function RichMdxEditor({
             </button>
             <button
               type="button"
-              onClick={() => setActiveHelper('none')}
-              className="rounded-lg border border-[var(--border-hairline)] bg-[var(--surface-pure)] px-3 py-1.5"
+              onClick={closeHelper}
+              className="rounded-lg border border-[var(--border-control)] bg-[var(--surface-pure)] px-3 py-1.5"
             >
               Cancelar
             </button>
@@ -1652,6 +1956,13 @@ export function RichMdxEditor({
       {activeHelper === 'media' && (
         <div
           data-testid="editor-media-helper"
+          onKeyDown={(e) => {
+            if (e.nativeEvent.isComposing) return;
+            if (e.key === 'Escape') {
+              e.preventDefault();
+              closeHelper();
+            }
+          }}
           className="space-y-3 border-b border-[var(--border-hairline)] bg-[var(--surface-card)] px-5 py-3.5 text-xs"
         >
           <div className="flex flex-wrap items-center justify-between gap-2">
@@ -1761,6 +2072,11 @@ export function RichMdxEditor({
                     <span className="block truncate font-medium text-[var(--ink)]">
                       {asset.originalName}
                     </span>
+                    {asset.altText && (
+                      <span className="block truncate text-[11px] text-[var(--ink-secondary)]">
+                        {asset.altText}
+                      </span>
+                    )}
                     <span className="block font-mono text-[10px] text-[var(--ink-muted)]">
                       {asset.kind} · {formatFileSize(asset.sizeBytes)}
                     </span>
@@ -1773,7 +2089,7 @@ export function RichMdxEditor({
           <div>
             <button
               type="button"
-              onClick={() => setActiveHelper('none')}
+              onClick={closeHelper}
               className="rounded-lg border border-[var(--border-hairline)] bg-[var(--surface-pure)] px-3 py-1.5"
             >
               Fechar
@@ -1787,7 +2103,13 @@ export function RichMdxEditor({
         <div
           data-testid="editor-embed-helper"
           onKeyDown={(e) => {
-            if (isPrimaryActionShortcut(e) && parsedEmbedPreview) {
+            if (e.nativeEvent.isComposing) return;
+            if (e.key === 'Escape') {
+              e.preventDefault();
+              closeHelper();
+              return;
+            }
+            if (isPrimaryActionShortcut(e)) {
               e.preventDefault();
               e.stopPropagation();
               handleInsertEmbed();
@@ -1800,20 +2122,46 @@ export function RichMdxEditor({
           </p>
           <div className="grid gap-2.5 sm:grid-cols-2">
             <div>
-              <label htmlFor="helper-embed-url" className="mb-1 block font-medium text-[var(--ink-muted)]">
-                Link da mídia
-              </label>
+              <div className="mb-1 inline-flex items-baseline gap-0.5">
+                <label htmlFor="helper-embed-url" className="block font-medium text-[var(--ink-secondary)]">
+                  Link da mídia
+                </label>
+                <span aria-hidden="true" className="font-semibold text-[var(--accent)]">*</span>
+              </div>
               <input
                 id="helper-embed-url"
                 type="url"
                 value={embedUrl}
-                onChange={(e) => setEmbedUrl(e.target.value)}
+                onChange={(e) => {
+                  const next = e.target.value;
+                  setEmbedUrl(next);
+                  if (embedError && (!next.trim() || parseExternalEmbedUrl(next))) {
+                    setEmbedError(null);
+                  }
+                }}
+                onBlur={() => {
+                  setEmbedTouched(true);
+                  if (embedUrl.trim() && !parsedEmbedPreview) {
+                    setEmbedError(
+                      'Informe uma URL válida do YouTube, Vimeo, SoundCloud, Spotify ou Deezer.',
+                    );
+                  } else {
+                    setEmbedError(null);
+                  }
+                }}
+                autoCorrect="off"
+                autoCapitalize="none"
+                spellCheck={false}
+                autoComplete="url"
+                aria-required="true"
+                aria-invalid={embedError || (embedTouched && embedUrl.trim() && !parsedEmbedPreview) ? 'true' : 'false'}
+                aria-describedby={embedError ? 'helper-embed-error' : undefined}
                 placeholder="https://www.youtube.com/watch?v=... ou open.spotify.com/..."
                 className="cms-input"
               />
             </div>
             <div>
-              <label htmlFor="helper-embed-title" className="mb-1 block font-medium text-[var(--ink-muted)]">
+              <label htmlFor="helper-embed-title" className="mb-1 block font-medium text-[var(--ink-secondary)]">
                 Título / legenda (opcional)
               </label>
               <input
@@ -1827,28 +2175,35 @@ export function RichMdxEditor({
             </div>
           </div>
 
-          {embedUrl.trim() && (
-            <p className={parsedEmbedPreview ? 'text-emerald-800' : 'text-amber-800'}>
-              {parsedEmbedPreview
-                ? `✓ Provedor reconhecido: ${EMBED_PROVIDER_LABELS[parsedEmbedPreview.provider]} (embed seguro pronto)`
-                : 'Informe uma URL válida do YouTube, Vimeo, SoundCloud, Spotify ou Deezer.'}
+          {parsedEmbedPreview && (
+            <p className="font-medium text-emerald-800">
+              ✓ Provedor reconhecido: {EMBED_PROVIDER_LABELS[parsedEmbedPreview.provider]} (embed seguro pronto)
+            </p>
+          )}
+          {!parsedEmbedPreview && embedError && (
+            <p
+              id="helper-embed-error"
+              role="alert"
+              className="inline-flex items-start gap-1 text-xs font-medium text-red-700"
+            >
+              <AlertCircle className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+              <span>{embedError}</span>
             </p>
           )}
 
           <div className="flex gap-2">
             <button
               type="button"
-              disabled={!parsedEmbedPreview}
               title="Inserir mídia incorporada (Ctrl+Enter)"
               onClick={handleInsertEmbed}
-              className="rounded-lg bg-[var(--accent)] px-3.5 py-1.5 font-semibold text-white hover:bg-[var(--accent-hover)] disabled:opacity-50"
+              className="rounded-lg bg-[var(--accent)] px-3.5 py-1.5 font-semibold text-white hover:bg-[var(--accent-hover)]"
             >
               Inserir mídia incorporada
             </button>
             <button
               type="button"
-              onClick={() => setActiveHelper('none')}
-              className="rounded-lg border border-[var(--border-hairline)] bg-[var(--surface-pure)] px-3 py-1.5"
+              onClick={closeHelper}
+              className="rounded-lg border border-[var(--border-control)] bg-[var(--surface-pure)] px-3 py-1.5"
             >
               Cancelar
             </button>
@@ -1869,21 +2224,25 @@ export function RichMdxEditor({
             disabled={disabled}
             value={title}
             onChange={(e) => onTitleChange(e.target.value.replace(/[\r\n]+/g, ' '))}
+            onBlur={onTitleBlur}
             onKeyDown={(e) => {
+              if (e.nativeEvent.isComposing) return;
               if (e.key === 'Enter' && !e.ctrlKey && !e.metaKey) {
                 e.preventDefault();
                 editor?.commands.focus('start');
               }
             }}
             placeholder="Título da obra ou análise..."
+            aria-required="true"
             aria-invalid={titleError ? 'true' : 'false'}
             aria-describedby={titleError ? 'ed-titulo-err' : undefined}
             className="block w-full resize-none overflow-hidden border-0 bg-transparent font-display text-2xl leading-tight font-semibold tracking-tight break-words text-[var(--ink)] placeholder:text-[var(--ink-muted)]/45 focus:outline-none sm:text-3xl disabled:opacity-60"
             style={{ fieldSizing: 'content' } as CSSProperties}
           />
           {titleError && (
-            <p id="ed-titulo-err" className="mt-1.5 text-xs text-red-700">
-              {titleError}
+            <p id="ed-titulo-err" className="mt-1.5 inline-flex items-start gap-1 text-xs font-medium text-red-700">
+              <AlertCircle className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+              <span>{titleError}</span>
             </p>
           )}
         </div>

@@ -3,6 +3,13 @@ import { UserPlus } from 'lucide-react';
 import { USER_ROLES, type User, type UserRole } from '@estudemarxismo/shared';
 import { ApiError, cmsApi } from '../lib/api.js';
 import { isPrimaryActionShortcut } from '../lib/shortcuts.js';
+import {
+  FormField,
+  RequiredFieldsLegend,
+  SegmentedRadioGroup,
+  buildDescribedBy,
+  type SegmentedOption,
+} from './forms/index.js';
 import { useToast } from './ToastProvider.js';
 
 const ROLE_LABELS: Record<UserRole, string> = {
@@ -10,6 +17,11 @@ const ROLE_LABELS: Record<UserRole, string> = {
   revisor: 'Revisor / Editor',
   webmaster: 'Webmaster',
 };
+
+const ROLE_OPTIONS: SegmentedOption<UserRole>[] = USER_ROLES.map((r) => ({
+  value: r,
+  label: ROLE_LABELS[r],
+}));
 
 function getInitials(name: string): string {
   const parts = name.trim().split(/\s+/).filter(Boolean);
@@ -50,17 +62,33 @@ export function UsersView({ currentUser }: UsersViewProps) {
     void loadUsers();
   }, []);
 
+  function validateEmail(raw: string): string | undefined {
+    const clean = raw.trim();
+    if (!clean || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(clean)) {
+      return 'Informe um e-mail válido autorizado no Cloudflare Access.';
+    }
+    return undefined;
+  }
+
+  function validateName(raw: string): string | undefined {
+    if (raw.trim().length < 2) {
+      return 'Informe um nome com pelo menos 2 caracteres.';
+    }
+    return undefined;
+  }
+
   async function handleCreate(e: FormEvent) {
     e.preventDefault();
-    const nextErrors: { email?: string; name?: string } = {};
-    if (!email.trim() || !email.includes('@')) {
-      nextErrors.email = 'Informe um e-mail válido autorizado no Cloudflare Access.';
-    }
-    if (name.trim().length < 2) {
-      nextErrors.name = 'Informe um nome com pelo menos 2 caracteres.';
-    }
+    const nextErrors: { email?: string; name?: string } = {
+      email: validateEmail(email),
+      name: validateName(name),
+    };
     setFormErrors(nextErrors);
-    if (Object.keys(nextErrors).length > 0) return;
+    if (nextErrors.email || nextErrors.name) {
+      const firstInvalidId = nextErrors.email ? 'cms-user-email' : 'cms-user-name';
+      document.getElementById(firstInvalidId)?.focus();
+      return;
+    }
 
     setSubmitting(true);
     setError(null);
@@ -132,7 +160,10 @@ export function UsersView({ currentUser }: UsersViewProps) {
       </div>
 
       <div className="cms-card p-6">
-        <h3 className="font-display text-lg font-semibold">Cadastrar colaborador no CMS</h3>
+        <div className="flex flex-wrap items-baseline justify-between gap-2">
+          <h3 className="font-display text-lg font-semibold">Cadastrar colaborador no CMS</h3>
+          <RequiredFieldsLegend />
+        </div>
         <p className="mt-1 text-sm text-[var(--ink-muted)]">
           Cadastre o mesmo e-mail incluído na política do <strong>Cloudflare Access</strong> para
           liberar o acesso com o papel correspondente.
@@ -141,6 +172,7 @@ export function UsersView({ currentUser }: UsersViewProps) {
         <form
           onSubmit={handleCreate}
           onKeyDown={(e) => {
+            if (e.nativeEvent.isComposing) return;
             if (isPrimaryActionShortcut(e) && !submitting) {
               e.preventDefault();
               e.stopPropagation();
@@ -148,86 +180,94 @@ export function UsersView({ currentUser }: UsersViewProps) {
             }
           }}
           noValidate
-          className="mt-5 grid gap-4 md:grid-cols-4"
+          className="mt-5 grid gap-4 md:grid-cols-2"
         >
-          <div className="md:col-span-2">
-            <label
-              htmlFor="cms-user-email"
-              className="mb-1.5 block text-xs font-medium text-[var(--ink-secondary)]"
-            >
-              E-mail
-            </label>
+          <FormField
+            id="cms-user-email"
+            label="E-mail"
+            required
+            hint="Mesmo endereço liberado na política do Cloudflare Access."
+            error={formErrors.email}
+          >
             <input
               id="cms-user-email"
               type="email"
               value={email}
               onChange={(e) => {
-                setEmail(e.target.value);
-                if (formErrors.email) setFormErrors((prev) => ({ ...prev, email: undefined }));
+                const nextVal = e.target.value;
+                setEmail(nextVal);
+                if (formErrors.email && !validateEmail(nextVal)) {
+                  setFormErrors((prev) => ({ ...prev, email: undefined }));
+                }
               }}
+              onBlur={() => {
+                if (email.trim()) {
+                  setFormErrors((prev) => ({ ...prev, email: validateEmail(email) }));
+                }
+              }}
+              autoComplete="email"
+              autoCorrect="off"
+              autoCapitalize="none"
+              spellCheck={false}
               placeholder="colaborador@estudemarxismo.com.br"
               aria-invalid={formErrors.email ? 'true' : 'false'}
-              aria-describedby={formErrors.email ? 'cms-user-email-error' : undefined}
+              aria-describedby={buildDescribedBy('cms-user-email', {
+                hasHint: true,
+                hasError: Boolean(formErrors.email),
+              })}
               className="cms-input"
               required
             />
-            {formErrors.email && (
-              <p id="cms-user-email-error" className="mt-1 text-xs text-red-700">
-                {formErrors.email}
-              </p>
-            )}
-          </div>
+          </FormField>
 
-          <div>
-            <label
-              htmlFor="cms-user-name"
-              className="mb-1.5 block text-xs font-medium text-[var(--ink-secondary)]"
-            >
-              Nome
-            </label>
+          <FormField
+            id="cms-user-name"
+            label="Nome"
+            required
+            hint="Nome exibido nas revisões, histórico e créditos editoriais."
+            error={formErrors.name}
+          >
             <input
               id="cms-user-name"
               type="text"
               value={name}
               onChange={(e) => {
-                setName(e.target.value);
-                if (formErrors.name) setFormErrors((prev) => ({ ...prev, name: undefined }));
+                const nextVal = e.target.value;
+                setName(nextVal);
+                if (formErrors.name && !validateName(nextVal)) {
+                  setFormErrors((prev) => ({ ...prev, name: undefined }));
+                }
               }}
+              onBlur={() => {
+                if (name.trim()) {
+                  setFormErrors((prev) => ({ ...prev, name: validateName(name) }));
+                }
+              }}
+              autoComplete="name"
               placeholder="Nome completo"
               aria-invalid={formErrors.name ? 'true' : 'false'}
-              aria-describedby={formErrors.name ? 'cms-user-name-error' : undefined}
+              aria-describedby={buildDescribedBy('cms-user-name', {
+                hasHint: true,
+                hasError: Boolean(formErrors.name),
+              })}
               className="cms-input"
               required
             />
-            {formErrors.name && (
-              <p id="cms-user-name-error" className="mt-1 text-xs text-red-700">
-                {formErrors.name}
-              </p>
-            )}
-          </div>
+          </FormField>
 
-          <div>
-            <label
-              htmlFor="cms-user-role"
-              className="mb-1.5 block text-xs font-medium text-[var(--ink-secondary)]"
-            >
-              Papel
-            </label>
-            <select
-              id="cms-user-role"
-              value={role}
-              onChange={(e) => setRole(e.target.value as UserRole)}
-              className="cms-input"
-            >
-              {USER_ROLES.map((r) => (
-                <option key={r} value={r}>
-                  {ROLE_LABELS[r]}
-                </option>
-              ))}
-            </select>
-          </div>
+          <SegmentedRadioGroup
+            id="cms-user-role"
+            name="cms-user-role"
+            legend="Papel"
+            required
+            value={role}
+            onChange={setRole}
+            options={ROLE_OPTIONS}
+            disabled={submitting}
+            className="md:col-span-2"
+          />
 
-          <div className="md:col-span-4">
+          <div className="md:col-span-2">
             <button
               type="submit"
               disabled={submitting}

@@ -4,6 +4,7 @@ import {
   Archive,
   ArchiveRestore,
   ArrowLeft,
+  Calculator,
   CheckCircle2,
   ChevronDown,
   Code2,
@@ -28,6 +29,7 @@ import {
   NIVEIS_LEITURA,
   formatAuthorsList,
   getAvailableDraftActions,
+  isMiaSource as checkMiaSource,
   parseAuthorsFromPayload,
   validateSiteContentPayload,
   type AuthorRef,
@@ -46,6 +48,20 @@ import { isPrimaryActionShortcut } from '../lib/shortcuts.js';
 import { AuthorsListField } from './AuthorsListField.js';
 import { ConnectionsGraph } from './ConnectionsGraph.js';
 import { DraftHistoryTimeline } from './DraftHistoryTimeline.js';
+import {
+  AutocompleteInput,
+  FormField,
+  InlineConfirm,
+  RejectReasonPanel,
+  RequiredFieldsLegend,
+  SegmentedRadioGroup,
+  TagAutocompleteField,
+  ValidationSummary,
+  buildDescribedBy,
+  focusFieldById,
+  type SegmentedOption,
+  type ValidationSummaryItem,
+} from './forms/index.js';
 import { MdxPreview } from './MdxPreview.js';
 import { RichMdxEditor } from './RichMdxEditor.js';
 import { useToast } from './ToastProvider.js';
@@ -60,12 +76,74 @@ function slugify(input: string): string {
     .slice(0, 120);
 }
 
-function parseListInput(raw: string): string[] {
-  return raw
-    .split(',')
-    .map((item) => item.trim())
-    .filter(Boolean);
+function countBodyWords(mdx: string): number {
+  const plain = mdx
+    .replace(/<[^>]+>/g, ' ')
+    .replace(/[#*_`>[\]()]/g, ' ')
+    .trim();
+  return plain ? plain.split(/\s+/).filter(Boolean).length : 0;
 }
+
+const SLUG_PATTERN = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
+
+const IDIOMA_LABELS: Record<IdiomaConteudo, string> = {
+  'pt-br': 'Português (BR)',
+  en: 'Inglês',
+  es: 'Espanhol',
+};
+
+const IDIOMA_OPTIONS: SegmentedOption<IdiomaConteudo>[] = IDIOMAS.map((lang) => ({
+  value: lang,
+  label: IDIOMA_LABELS[lang] ?? lang,
+}));
+
+const NIVEL_OPTIONS: SegmentedOption<NivelLeitura>[] = NIVEIS_LEITURA.map((n) => ({
+  value: n,
+  label: LEVEL_LABELS[n],
+}));
+
+const ANALISE_TIPO_OPTIONS: SegmentedOption<'guia' | 'dossie' | 'biografia' | 'ensaio'>[] = [
+  { value: 'guia', label: 'Guia de leitura' },
+  { value: 'dossie', label: 'Dossiê temático' },
+  { value: 'biografia', label: 'Biografia' },
+  { value: 'ensaio', label: 'Ensaio' },
+];
+
+const CONTENT_KIND_OPTIONS: SegmentedOption<EditorKind>[] = [
+  { value: 'textos', label: 'Texto Clássico' },
+  { value: 'analises', label: 'Análise & Dossiê' },
+];
+
+type MetadataGroupKey = 'identificacao' | 'resumo' | 'proveniencia';
+
+const FIELD_META: Record<
+  string,
+  { id: string; label: string; group: MetadataGroupKey }
+> = {
+  titulo: { id: 'meta-titulo', label: 'Título completo', group: 'identificacao' },
+  slug: { id: 'ed-slug', label: 'Slug (URL)', group: 'identificacao' },
+  titulo_curto: { id: 'ed-titulo-curto', label: 'Título curto', group: 'identificacao' },
+  tipo: { id: 'ed-tipo', label: 'Formato da Análise', group: 'identificacao' },
+  autor: { id: 'ed-autor', label: 'Autores da obra', group: 'identificacao' },
+  autor_slug: { id: 'ed-autor', label: 'Autores da obra', group: 'identificacao' },
+  autores: { id: 'ed-autor', label: 'Autores da obra', group: 'identificacao' },
+  ano: { id: 'ed-ano', label: 'Ano original', group: 'identificacao' },
+  tempo_leitura_min: { id: 'ed-tempo', label: 'Tempo de leitura', group: 'identificacao' },
+  categoria_principal: { id: 'ed-cat', label: 'Categoria Principal', group: 'identificacao' },
+  nivel_leitura: { id: 'ed-nivel', label: 'Nível de leitura', group: 'identificacao' },
+  idioma: { id: 'ed-idioma', label: 'Idioma', group: 'identificacao' },
+  resumo: { id: 'ed-resumo', label: 'Resumo Editorial', group: 'resumo' },
+  licenca: { id: 'ed-licenca', label: 'Licença', group: 'proveniencia' },
+  fonte_nome: { id: 'ed-fonte-nome', label: 'Nome da Fonte', group: 'proveniencia' },
+  fonte_url: { id: 'ed-fonte-url', label: 'URL da Fonte', group: 'proveniencia' },
+  tradutores: { id: 'ed-tradutores', label: 'Tradutores', group: 'proveniencia' },
+  transcritores_mia: { id: 'ed-transcritores', label: 'Transcritores MIA', group: 'proveniencia' },
+  revisao_direitos_autorais: {
+    id: 'ed-direitos',
+    label: 'Revisão de direitos autorais',
+    group: 'proveniencia',
+  },
+};
 
 function formatReviewDate(iso: string): string {
   const date = new Date(iso);
@@ -96,29 +174,46 @@ const WORKSPACE_TABS: {
   { id: 'code', label: 'Código MDX', Icon: Code2 },
 ];
 
+interface PendingExternalLeave {
+  label: string;
+  onConfirm: () => void;
+  onCancel: () => void;
+}
+
 interface TextAnalysisEditorProps {
   draft: Draft;
   currentUser: User;
+  existingDrafts?: Draft[];
   isVirtualDraft?: boolean;
+  virtualOrigin?: 'catalog' | 'new';
   initialTab?: WorkspaceTab;
   onBack: () => void;
   onDraftUpdated: (draft: Draft) => void;
   onVirtualDraftPromoted?: (draft: Draft) => void;
   onDraftDeleted?: (draftId: string) => void;
+  onDirtyChange?: (dirty: boolean) => void;
+  pendingExternalLeave?: PendingExternalLeave | null;
 }
 
 export function TextAnalysisEditor({
   draft,
   currentUser,
+  existingDrafts = [],
   isVirtualDraft = false,
+  virtualOrigin = 'catalog',
   initialTab = 'editor',
   onBack,
   onDraftUpdated,
   onVirtualDraftPromoted,
   onDraftDeleted,
+  onDirtyChange,
+  pendingExternalLeave = null,
 }: TextAnalysisEditorProps) {
   const { notify } = useToast();
-  const kind: EditorKind = draft.targetType === 'analises' ? 'analises' : 'textos';
+  const isNewVirtualDraft = isVirtualDraft && virtualOrigin === 'new';
+  const [kind, setKind] = useState<EditorKind>(
+    draft.targetType === 'analises' ? 'analises' : 'textos',
+  );
   const initial = draft.payload;
 
   // Extrai e oculta linhas `import ...` do corpo MDX para proteger o escritor
@@ -136,7 +231,9 @@ export function TextAnalysisEditor({
   const [resumo, setResumo] = useState(String(initial.resumo ?? ''));
   const [autores, setAutores] = useState<AuthorRef[]>(() => parseAuthorsFromPayload(initial));
   const [historyOpen, setHistoryOpen] = useState(false);
-  const [ano, setAno] = useState<number>(Number(initial.ano ?? 1848));
+  const [anoInput, setAnoInput] = useState<string>(
+    initial.ano !== undefined && initial.ano !== null ? String(initial.ano) : '1848',
+  );
   const [idioma, setIdioma] = useState<IdiomaConteudo>(
     (initial.idioma as IdiomaConteudo) ?? 'pt-br',
   );
@@ -146,7 +243,11 @@ export function TextAnalysisEditor({
   const [nivel, setNivel] = useState<NivelLeitura>(
     (initial.nivel_leitura as NivelLeitura) ?? 'iniciante',
   );
-  const [tempoLeitura, setTempoLeitura] = useState<number>(Number(initial.tempo_leitura_min ?? 10));
+  const [tempoLeituraInput, setTempoLeituraInput] = useState<string>(
+    initial.tempo_leitura_min !== undefined && initial.tempo_leitura_min !== null
+      ? String(initial.tempo_leitura_min)
+      : '10',
+  );
   const [licenca, setLicenca] = useState<LicencaConteudo>(
     (initial.licenca as LicencaConteudo) ?? 'CC BY-SA 4.0',
   );
@@ -154,11 +255,15 @@ export function TextAnalysisEditor({
     String(initial.fonte_nome ?? 'Redação Estude Marxismo'),
   );
   const [fonteUrl, setFonteUrl] = useState(String(initial.fonte_url ?? ''));
-  const [tradutoresText, setTradutoresText] = useState(
-    Array.isArray(initial.tradutores) ? initial.tradutores.join(', ') : '',
+  const [tradutores, setTradutores] = useState<string[]>(() =>
+    Array.isArray(initial.tradutores)
+      ? initial.tradutores.map((t) => String(t).trim()).filter(Boolean)
+      : [],
   );
-  const [transcritoresText, setTranscritoresText] = useState(
-    Array.isArray(initial.transcritores_mia) ? initial.transcritores_mia.join(', ') : '',
+  const [transcritoresMia, setTranscritoresMia] = useState<string[]>(() =>
+    Array.isArray(initial.transcritores_mia)
+      ? initial.transcritores_mia.map((t) => String(t).trim()).filter(Boolean)
+      : [],
   );
   const [revisaoDireitos, setRevisaoDireitos] = useState<boolean>(
     Boolean(initial.revisao_direitos_autorais),
@@ -170,22 +275,23 @@ export function TextAnalysisEditor({
     Array.isArray(initial.relacionados) ? (initial.relacionados as string[]) : [],
   );
 
-  // Glossário e obras disponíveis para autocomplete do grafo e preview de <Termo>
+  // Glossário, textos e análises disponíveis para autocomplete do grafo, fontes e preview de <Termo>
   const [glossaryItems, setGlossaryItems] = useState<SiteContentSummary[]>([]);
   const [worksItems, setWorksItems] = useState<SiteContentSummary[]>([]);
-  const [glossaryQuery, setGlossaryQuery] = useState('');
-  const [worksQuery, setWorksQuery] = useState('');
+  const [analysesItems, setAnalysesItems] = useState<SiteContentSummary[]>([]);
 
   // Abas do documento (Conceito 3) e foco opcional do editor
   const [activeTab, setActiveTab] = useState<WorkspaceTab>(initialTab);
   const [showPreviewSplit, setShowPreviewSplit] = useState(true);
 
-  // Estado de salvamento e envio
+  // Estado de salvamento, validação progressiva (on-blur / submit) e envio
   const [saveState, setSaveState] = useState<'saved' | 'dirty' | 'saving' | 'error'>('saved');
   const [saveMessage, setSaveMessage] = useState(
-    isVirtualDraft
-      ? 'Visualizando acervo (nenhuma cópia criada ainda)'
-      : 'Salvo automaticamente',
+    isNewVirtualDraft
+      ? 'Novo rascunho ainda não salvo (clique em Salvar para criar)'
+      : isVirtualDraft
+        ? 'Visualizando acervo (nenhuma cópia criada ainda)'
+        : 'Todas as alterações salvas',
   );
   const [submittingAction, setSubmittingAction] = useState(false);
   const [confirmingDelete, setConfirmingDelete] = useState(false);
@@ -197,9 +303,28 @@ export function TextAnalysisEditor({
   );
   const [actionError, setActionError] = useState<string | null>(null);
   const [showValidationSummary, setShowValidationSummary] = useState(initialTab === 'metadata');
+  const [touchedFields, setTouchedFields] = useState<Record<string, boolean>>({});
 
-  const autosaveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const tabRefs = useRef<Partial<Record<WorkspaceTab, HTMLButtonElement | null>>>({});
+  const validationSummaryRef = useRef<HTMLDivElement | null>(null);
+  const identificacaoDetailsRef = useRef<HTMLDetailsElement | null>(null);
+  const resumoDetailsRef = useRef<HTMLDetailsElement | null>(null);
+  const provenienciaDetailsRef = useRef<HTMLDetailsElement | null>(null);
+
+  const parsedAno = /^\d+$/.test(anoInput.trim()) ? Number(anoInput.trim()) : NaN;
+  const parsedTempoLeitura = /^\d+$/.test(tempoLeituraInput.trim())
+    ? Number(tempoLeituraInput.trim())
+    : NaN;
+  const isMiaSource = checkMiaSource(fonteNome);
+  const bodyWordCount = useMemo(() => countBodyWords(editableBody), [editableBody]);
+
+  function markTouched(fieldKey: string) {
+    setTouchedFields((prev) => (prev[fieldKey] ? prev : { ...prev, [fieldKey]: true }));
+  }
+
+  function isFieldErrorVisible(fieldKey: string): boolean {
+    return showValidationSummary || Boolean(touchedFields[fieldKey]);
+  }
 
   const availableActions = useMemo(
     () =>
@@ -228,6 +353,10 @@ export function TextAnalysisEditor({
       .listSiteContent('textos')
       .then((res) => setWorksItems(Array.isArray(res.items) ? res.items : []))
       .catch(() => setWorksItems([]));
+    void cmsApi
+      .listSiteContent('analises')
+      .then((res) => setAnalysesItems(Array.isArray(res.items) ? res.items : []))
+      .catch(() => setAnalysesItems([]));
   }, []);
 
   useEffect(() => {
@@ -262,15 +391,102 @@ export function TextAnalysisEditor({
 
   const authorSuggestions = useMemo(() => {
     const map = new Map<string, AuthorRef>();
-    for (const work of worksItems) {
+    for (const work of [...worksItems, ...analysesItems]) {
       for (const ref of parseAuthorsFromPayload(work.data)) {
         if (!map.has(ref.slug)) {
           map.set(ref.slug, ref);
         }
       }
     }
+    for (const item of existingDrafts) {
+      for (const ref of parseAuthorsFromPayload(item.payload)) {
+        if (!map.has(ref.slug)) {
+          map.set(ref.slug, ref);
+        }
+      }
+    }
     return [...map.values()].sort((a, b) => a.nome.localeCompare(b.nome, 'pt-BR'));
-  }, [worksItems]);
+  }, [worksItems, analysesItems, existingDrafts]);
+
+  const translatorSuggestions = useMemo(() => {
+    const byKey = new Map<string, string>();
+    const addName = (raw: unknown) => {
+      const clean = typeof raw === 'string' ? raw.trim() : '';
+      if (!clean) return;
+      const key = clean
+        .normalize('NFD')
+        .replace(/[\u0300-\u036f]/g, '')
+        .toLowerCase();
+      if (!byKey.has(key)) byKey.set(key, clean);
+    };
+
+    for (const item of [...worksItems, ...analysesItems, ...glossaryItems]) {
+      if (Array.isArray(item.data.tradutores)) {
+        for (const entry of item.data.tradutores) addName(entry);
+      }
+    }
+    for (const item of existingDrafts) {
+      if (Array.isArray(item.payload.tradutores)) {
+        for (const entry of item.payload.tradutores) addName(entry);
+      }
+    }
+    return [...byKey.values()]
+      .sort((a, b) => a.localeCompare(b, 'pt-BR'))
+      .map((name) => ({ value: name, label: name }));
+  }, [worksItems, analysesItems, glossaryItems, existingDrafts]);
+
+  const transcriberSuggestions = useMemo(() => {
+    const byKey = new Map<string, string>();
+    const addName = (raw: unknown) => {
+      const clean = typeof raw === 'string' ? raw.trim() : '';
+      if (!clean) return;
+      const key = clean
+        .normalize('NFD')
+        .replace(/[\u0300-\u036f]/g, '')
+        .toLowerCase();
+      if (!byKey.has(key)) byKey.set(key, clean);
+    };
+
+    for (const item of [...worksItems, ...analysesItems, ...glossaryItems]) {
+      if (Array.isArray(item.data.transcritores_mia)) {
+        for (const entry of item.data.transcritores_mia) addName(entry);
+      }
+    }
+    for (const item of existingDrafts) {
+      if (Array.isArray(item.payload.transcritores_mia)) {
+        for (const entry of item.payload.transcritores_mia) addName(entry);
+      }
+    }
+    return [...byKey.values()]
+      .sort((a, b) => a.localeCompare(b, 'pt-BR'))
+      .map((name) => ({ value: name, label: name }));
+  }, [worksItems, analysesItems, glossaryItems, existingDrafts]);
+
+  const sourceSuggestions = useMemo(() => {
+    const byKey = new Map<string, string>();
+    const addSource = (raw: unknown) => {
+      const clean = typeof raw === 'string' ? raw.trim() : '';
+      if (clean.length < 2) return;
+      const key = clean
+        .normalize('NFD')
+        .replace(/[\u0300-\u036f]/g, '')
+        .toLowerCase();
+      if (!byKey.has(key)) byKey.set(key, clean);
+    };
+
+    for (const item of [...worksItems, ...analysesItems, ...glossaryItems]) {
+      addSource(item.data.fonte_nome);
+    }
+    for (const item of existingDrafts) {
+      addSource(item.payload.fonte_nome);
+    }
+    addSource('Redação Estude Marxismo');
+    addSource('Marxists Internet Archive (MIA)');
+
+    return [...byKey.values()]
+      .sort((a, b) => a.localeCompare(b, 'pt-BR'))
+      .map((name) => ({ value: name, label: name }));
+  }, [worksItems, analysesItems, glossaryItems, existingDrafts]);
 
   const assembledPayload = useMemo(() => {
     const preservedStatus =
@@ -294,11 +510,11 @@ export function TextAnalysisEditor({
       autor: formattedAutor,
       autor_slug: combinedAuthorSlug,
       ...(cleanedAuthors.length > 0 ? { autores: cleanedAuthors } : {}),
-      ano: Number.isFinite(ano) ? ano : 0,
+      ano: Number.isFinite(parsedAno) ? parsedAno : 0,
       idioma,
       categoria_principal: categoria,
       nivel_leitura: nivel,
-      tempo_leitura_min: Number.isFinite(tempoLeitura) ? tempoLeitura : 0,
+      tempo_leitura_min: Number.isFinite(parsedTempoLeitura) ? parsedTempoLeitura : 0,
       conceitos_chave: conceitosChave,
       relacionados,
       status: preservedStatus,
@@ -308,8 +524,8 @@ export function TextAnalysisEditor({
       licenca,
       fonte_nome: fonteNome.trim(),
       ...(fonteUrl.trim() ? { fonte_url: fonteUrl.trim() } : {}),
-      tradutores: parseListInput(tradutoresText),
-      transcritores_mia: parseListInput(transcritoresText),
+      tradutores,
+      transcritores_mia: transcritoresMia,
       revisao_direitos_autorais: revisaoDireitos,
     };
 
@@ -325,18 +541,18 @@ export function TextAnalysisEditor({
     autores,
     formattedAutor,
     combinedAuthorSlug,
-    ano,
+    parsedAno,
     idioma,
     categoria,
     nivel,
-    tempoLeitura,
+    parsedTempoLeitura,
     conceitosChave,
     relacionados,
     licenca,
     fonteNome,
     fonteUrl,
-    tradutoresText,
-    transcritoresText,
+    tradutores,
+    transcritoresMia,
     revisaoDireitos,
     kind,
     tipoAnalise,
@@ -349,60 +565,158 @@ export function TextAnalysisEditor({
     [kind, assembledPayload],
   );
 
-  const fieldErrors = validation.success ? {} : validation.fieldErrors;
-  const totalPendingFields = Object.keys(fieldErrors).length;
+  const fieldErrors = useMemo(() => {
+    const merged: Record<string, string[]> = {};
+    if (!validation.success) {
+      for (const [key, messages] of Object.entries(validation.fieldErrors)) {
+        if (!messages || messages.length === 0) continue;
+        if (key === 'revisao_direitos_autorais') {
+          merged[key] = [
+            'Confirme a revisão de direitos autorais e proveniência antes de publicar.',
+          ];
+          continue;
+        }
+        merged[key] = messages.map((msg) => {
+          if (key === 'fonte_url') {
+            if (/obrigat[óo]ria/i.test(msg)) {
+              return 'A URL da Fonte é obrigatória quando a fonte for o Marxists Internet Archive (MIA).';
+            }
+            if (/URL v[áa]lida/i.test(msg)) {
+              return 'Informe uma URL válida para a fonte (ex.: https://www.marxists.org/...).';
+            }
+          }
+          return msg
+            .replace(/\s*\(POLITICA_VERSOES_SEGURANCA\.md[^)]*\)/gi, '')
+            .replace(/\brevisao_direitos_autorais:\s*true\b/gi, 'confirmação de direitos autorais')
+            .replace(/\bfonte_url\b/gi, 'URL da Fonte')
+            .replace(/\bfonte_nome\b/gi, 'Nome da Fonte')
+            .replace(/\bautor_slug\b/gi, 'slug do autor')
+            .replace(/\bcategoria_principal\b/gi, 'Categoria Principal')
+            .replace(/\btempo_leitura_min\b/gi, 'Tempo de leitura')
+            .replace(/\bnivel_leitura\b/gi, 'Nível de leitura')
+            .trim();
+        });
+      }
+    }
+
+    const cleanSlug = slug.trim();
+    if (!cleanSlug) {
+      merged.slug = ['Informe um slug para a URL (ex.: manifesto-comunista).'];
+    } else if (!SLUG_PATTERN.test(cleanSlug)) {
+      merged.slug = ['Use apenas letras minúsculas, números e hífens (sem espaços ou acentos).'];
+    }
+
+    if (!anoInput.trim() || !Number.isFinite(parsedAno)) {
+      merged.ano = ['Informe um ano válido com 4 dígitos (ex.: 1848).'];
+    }
+
+    if (!tempoLeituraInput.trim() || !Number.isFinite(parsedTempoLeitura) || parsedTempoLeitura < 1) {
+      merged.tempo_leitura_min = ['Informe o tempo estimado em minutos (mínimo 1).'];
+    }
+
+    if (!revisaoDireitos) {
+      merged.revisao_direitos_autorais = [
+        'Confirme a revisão de direitos autorais e proveniência antes de enviar para revisão.',
+      ];
+    }
+
+    return merged;
+  }, [validation, slug, anoInput, parsedAno, tempoLeituraInput, parsedTempoLeitura, revisaoDireitos]);
+
+  const isFormValid = Object.keys(fieldErrors).length === 0;
+
+  const validationSummaryItems = useMemo<ValidationSummaryItem[]>(() => {
+    const items: ValidationSummaryItem[] = [];
+    const seenIds = new Set<string>();
+    for (const [key, messages] of Object.entries(fieldErrors)) {
+      if (!messages || messages.length === 0) continue;
+      const meta = FIELD_META[key] ?? { id: 'meta-titulo', label: key, group: 'identificacao' };
+      if (seenIds.has(meta.id)) continue;
+      seenIds.add(meta.id);
+      items.push({
+        fieldKey: key,
+        fieldId: meta.id,
+        label: meta.label,
+        message: messages[0],
+      });
+    }
+    return items;
+  }, [fieldErrors]);
+
+  const totalPendingFields = validationSummaryItems.length;
 
   const recombinedImportsPreview = useMemo(() => {
     const full = recombineMdxImports(preservedImports, editableBody);
     return extractMdxImports(full).preservedImports;
   }, [preservedImports, editableBody]);
 
-  const identificationErrorCount = [
-    'slug',
-    'titulo_curto',
-    'tipo',
-    'autor',
-    'autor_slug',
-    'autores',
-    'ano',
-    'tempo_leitura_min',
-    'categoria_principal',
-    'nivel_leitura',
-    'idioma',
-  ].filter((key) => Boolean(fieldErrors[key])).length;
+  const identificationErrorCount = validationSummaryItems.filter(
+    (item) => (FIELD_META[item.fieldKey]?.group ?? 'identificacao') === 'identificacao',
+  ).length;
 
   const summaryErrorCount = fieldErrors.resumo ? 1 : 0;
 
-  const provenanceErrorCount = [
-    'licenca',
-    'fonte_nome',
-    'fonte_url',
-    'tradutores',
-    'transcritores_mia',
-    'revisao_direitos_autorais',
-  ].filter((key) => Boolean(fieldErrors[key])).length;
+  const provenanceErrorCount = validationSummaryItems.filter(
+    (item) => FIELD_META[item.fieldKey]?.group === 'proveniencia',
+  ).length;
 
   const currentSnapshot = useMemo(
     () =>
       JSON.stringify({
+        kind,
         slug,
+        anoInput,
+        tempoLeituraInput,
         payload: assembledPayload,
         body: editableBody,
       }),
-    [slug, assembledPayload, editableBody],
+    [kind, slug, anoInput, tempoLeituraInput, assembledPayload, editableBody],
   );
   const lastSavedSnapshotRef = useRef<string>(currentSnapshot);
   const isDirty = currentSnapshot !== lastSavedSnapshotRef.current;
 
-  function cancelPendingAutosave() {
-    if (autosaveTimerRef.current) {
-      clearTimeout(autosaveTimerRef.current);
-      autosaveTimerRef.current = null;
+  useEffect(() => {
+    onDirtyChange?.(isDirty);
+    return () => {
+      onDirtyChange?.(false);
+    };
+  }, [isDirty, onDirtyChange]);
+
+  useEffect(() => {
+    if (!isDirty) return;
+    const handleBeforeUnload = (e: BeforeUnloadEvent) => {
+      e.preventDefault();
+      e.returnValue = '';
+    };
+    window.addEventListener('beforeunload', handleBeforeUnload);
+    return () => window.removeEventListener('beforeunload', handleBeforeUnload);
+  }, [isDirty]);
+
+  function openErrorAccordionsAndFocusSummary() {
+    requestAnimationFrame(() => {
+      if (identificationErrorCount > 0 && identificacaoDetailsRef.current) {
+        identificacaoDetailsRef.current.open = true;
+      }
+      if (summaryErrorCount > 0 && resumoDetailsRef.current) {
+        resumoDetailsRef.current.open = true;
+      }
+      if (provenanceErrorCount > 0 && provenienciaDetailsRef.current) {
+        provenienciaDetailsRef.current.open = true;
+      }
+      validationSummaryRef.current?.focus();
+    });
+  }
+
+  function handleJumpToField(fieldId: string) {
+    if (activeTab !== 'metadata') {
+      setActiveTab('metadata');
+      requestAnimationFrame(() => focusFieldById(fieldId));
+      return;
     }
+    focusFieldById(fieldId);
   }
 
   function handleRequestClose() {
-    cancelPendingAutosave();
     if (isDirty) {
       setConfirmingDelete(false);
       setRejectPanelOpen(false);
@@ -412,11 +726,62 @@ export function TextAnalysisEditor({
     onBack();
   }
 
+  const handleRequestCloseRef = useRef(handleRequestClose);
+  handleRequestCloseRef.current = handleRequestClose;
+
+  // Escape fecha o editor e volta para a listagem (respeitando overlays/menus/confirmações internas)
+  useEffect(() => {
+    const handleGlobalEscape = (e: globalThis.KeyboardEvent) => {
+      if (e.isComposing || e.key !== 'Escape' || e.defaultPrevented) return;
+      if (
+        confirmingDelete ||
+        confirmingDiscard ||
+        Boolean(pendingExternalLeave) ||
+        rejectPanelOpen ||
+        historyOpen
+      ) {
+        return;
+      }
+      e.preventDefault();
+      handleRequestCloseRef.current();
+    };
+    window.addEventListener('keydown', handleGlobalEscape);
+    return () => window.removeEventListener('keydown', handleGlobalEscape);
+  }, [confirmingDelete, confirmingDiscard, pendingExternalLeave, rejectPanelOpen, historyOpen]);
+
   async function persistNow(manual = false): Promise<Draft | null> {
     if (isLockedForWriter) return draft;
-    cancelPendingAutosave();
+    if (!isFormValid) {
+      setShowValidationSummary(true);
+      setActionError(
+        'Corrija os campos obrigatórios e a revisão de direitos autorais antes de salvar.',
+      );
+      const hasOnlyTitleError =
+        validationSummaryItems.length === 1 && validationSummaryItems[0]?.fieldKey === 'titulo';
+      if (activeTab === 'editor' && hasOnlyTitleError) {
+        markTouched('titulo');
+        document.getElementById('ed-titulo')?.focus();
+      } else {
+        setActiveTab('metadata');
+        openErrorAccordionsAndFocusSummary();
+      }
+      if (manual) {
+        notify({
+          message: 'Preencha os campos obrigatórios antes de salvar.',
+          tone: 'error',
+        });
+      }
+      return null;
+    }
+
     setSaveState('saving');
-    setSaveMessage(isVirtualDraft ? 'Criando cópia em rascunho...' : 'Salvando...');
+    setSaveMessage(
+      isNewVirtualDraft
+        ? 'Criando rascunho...'
+        : isVirtualDraft
+          ? 'Criando cópia em rascunho...'
+          : 'Salvando...',
+    );
     setActionError(null);
     const snapshotBeingSaved = currentSnapshot;
     try {
@@ -424,7 +789,7 @@ export function TextAnalysisEditor({
       let persisted: Draft;
       if (isVirtualDraft) {
         const res = await cmsApi.createDraft({
-          targetType: draft.targetType,
+          targetType: kind,
           slug: slug.trim() || draft.slug,
           title: titulo.trim() || draft.title,
           payload: assembledPayload,
@@ -457,9 +822,11 @@ export function TextAnalysisEditor({
       );
       if (manual) {
         notify({
-          message: isVirtualDraft
-            ? 'Cópia em rascunho criada e salva com sucesso.'
-            : 'Rascunho salvo com sucesso.',
+          message: isNewVirtualDraft
+            ? 'Rascunho criado e salvo com sucesso.'
+            : isVirtualDraft
+              ? 'Cópia em rascunho criada e salva com sucesso.'
+              : 'Rascunho salvo com sucesso.',
           tone: 'success',
         });
       }
@@ -476,42 +843,41 @@ export function TextAnalysisEditor({
     }
   }
 
-  // Autosave debounced (1200ms) apenas para rascunhos já persistidos (em cópia virtual do acervo, só salva ao alterar e confirmar ou salvar)
+  // Sincroniza estado visual de salvamento (salvamento estritamente manual via Salvar ou Ctrl+Enter)
   useEffect(() => {
     if (isLockedForWriter) return;
     if (!isDirty) {
-      cancelPendingAutosave();
       setSaveState('saved');
-      if (isVirtualDraft) {
+      if (isNewVirtualDraft) {
+        setSaveMessage('Novo rascunho ainda não salvo (clique em Salvar para criar)');
+      } else if (isVirtualDraft) {
         setSaveMessage('Visualizando acervo (nenhuma cópia criada ainda)');
       }
       return;
     }
 
     setSaveState('dirty');
+    if (isNewVirtualDraft) {
+      setSaveMessage('Alterações não salvas (clique em Salvar para criar o rascunho)');
+      return;
+    }
     if (isVirtualDraft) {
       setSaveMessage('Alterações não salvas (salve para criar cópia em rascunho)');
       return;
     }
-
-    setSaveMessage('Alterações pendentes...');
-    cancelPendingAutosave();
-    autosaveTimerRef.current = setTimeout(() => {
-      autosaveTimerRef.current = null;
-      void persistNow(false);
-    }, 1200);
-    return () => cancelPendingAutosave();
-  }, [currentSnapshot, isDirty, isLockedForWriter, isVirtualDraft]);
+    setSaveMessage('Alterações não salvas (use Salvar ou Ctrl+Enter)');
+  }, [currentSnapshot, isDirty, isLockedForWriter, isVirtualDraft, isNewVirtualDraft]);
 
   async function handleSubmitForReview() {
     setShowValidationSummary(true);
     setActionError(null);
-    if (!validation.success) {
+    if (!isFormValid) {
       setActiveTab('metadata');
       const msg =
         'Corrija os campos obrigatórios e a revisão de direitos autorais antes de enviar para revisão.';
       setActionError(msg);
       notify({ message: msg, tone: 'error' });
+      openErrorAccordionsAndFocusSummary();
       return;
     }
 
@@ -539,11 +905,12 @@ export function TextAnalysisEditor({
     setActionError(null);
     if (nextStatus === 'published') {
       setShowValidationSummary(true);
-      if (!validation.success) {
+      if (!isFormValid) {
         setActiveTab('metadata');
         const msg = 'Corrija os campos obrigatórios antes de aprovar o conteúdo.';
         setActionError(msg);
         notify({ message: msg, tone: 'error' });
+        openErrorAccordionsAndFocusSummary();
         return;
       }
     }
@@ -636,26 +1003,27 @@ export function TextAnalysisEditor({
     }
   }
 
-  const filteredGlossary = glossaryItems
-    .filter(
-      (item) =>
-        !conceitosChave.includes(item.slug) &&
-        (!glossaryQuery.trim() ||
-          item.title.toLowerCase().includes(glossaryQuery.trim().toLowerCase()) ||
-          item.slug.includes(glossaryQuery.trim().toLowerCase())),
-    )
-    .slice(0, 6);
+  const glossarySuggestions = useMemo(
+    () =>
+      glossaryItems.map((item) => ({
+        value: item.slug,
+        label: item.title,
+        secondary: item.slug,
+      })),
+    [glossaryItems],
+  );
 
-  const filteredWorks = worksItems
-    .filter(
-      (item) =>
-        item.slug !== slug &&
-        !relacionados.includes(item.slug) &&
-        (!worksQuery.trim() ||
-          item.title.toLowerCase().includes(worksQuery.trim().toLowerCase()) ||
-          item.slug.includes(worksQuery.trim().toLowerCase())),
-    )
-    .slice(0, 6);
+  const worksSuggestions = useMemo(
+    () =>
+      worksItems
+        .filter((item) => item.slug !== slug)
+        .map((item) => ({
+          value: item.slug,
+          label: item.title,
+          secondary: item.slug,
+        })),
+    [worksItems, slug],
+  );
 
   const graphCount = conceitosChave.length + relacionados.length;
 
@@ -663,16 +1031,25 @@ export function TextAnalysisEditor({
     <div
       className="space-y-4"
       onKeyDown={(e) => {
-        if (e.key === 'Escape' && confirmingDiscard) {
-          e.preventDefault();
-          setConfirmingDiscard(false);
-          return;
+        if (e.nativeEvent.isComposing) return;
+        if (e.key === 'Escape') {
+          if (confirmingDiscard) {
+            e.preventDefault();
+            setConfirmingDiscard(false);
+            return;
+          }
+          if (pendingExternalLeave) {
+            e.preventDefault();
+            pendingExternalLeave.onCancel();
+            return;
+          }
         }
         if (
           isPrimaryActionShortcut(e) &&
           !rejectPanelOpen &&
           !confirmingDelete &&
           !confirmingDiscard &&
+          !pendingExternalLeave &&
           availableActions.canEdit &&
           !(isVirtualDraft && !isDirty) &&
           !submittingAction
@@ -715,11 +1092,13 @@ export function TextAnalysisEditor({
               </button>
             )}
             <span className="rounded-full border border-[var(--border-hairline)] bg-[var(--surface-pure)] px-2.5 py-0.5 font-mono text-[11px] text-[var(--ink-secondary)]">
-              {isVirtualDraft
-                ? isDirty
-                  ? 'Cópia não salva'
-                  : 'Acervo Publicado'
-                : STATUS_LABELS[draft.status]}
+              {isNewVirtualDraft
+                ? 'Novo rascunho (não salvo)'
+                : isVirtualDraft
+                  ? isDirty
+                    ? 'Cópia não salva'
+                    : 'Acervo Publicado'
+                  : STATUS_LABELS[draft.status]}
             </span>
           </div>
         </div>
@@ -750,7 +1129,7 @@ export function TextAnalysisEditor({
                 >
                   <Icon className="h-4 w-4 shrink-0" aria-hidden="true" />
                   <span>{label}</span>
-                  {id === 'metadata' && !validation.success && (
+                  {id === 'metadata' && !isFormValid && (
                     <span className="rounded-full bg-amber-100 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-amber-900">
                       {totalPendingFields}
                     </span>
@@ -773,14 +1152,17 @@ export function TextAnalysisEditor({
               onClick={() => {
                 setShowValidationSummary(true);
                 setActiveTab('metadata');
+                if (!isFormValid) {
+                  openErrorAccordionsAndFocusSummary();
+                }
               }}
               className={`inline-flex items-center gap-1.5 rounded-full border px-3 py-1 text-xs font-medium transition-colors ${
-                validation.success
+                isFormValid
                   ? 'border-emerald-200 bg-emerald-50 text-emerald-800 hover:bg-emerald-100/70'
                   : 'border-amber-200 bg-amber-50 text-amber-900 hover:bg-amber-100/70'
               }`}
             >
-              {validation.success ? (
+              {isFormValid ? (
                 <>
                   <CheckCircle2 className="h-3.5 w-3.5 text-emerald-600" aria-hidden="true" />
                   Schema Válido
@@ -820,9 +1202,9 @@ export function TextAnalysisEditor({
             {availableActions.canEdit && (
               <button
                 type="button"
-                disabled={submittingAction || (isVirtualDraft && !isDirty)}
+                disabled={submittingAction || (isVirtualDraft && !isNewVirtualDraft && !isDirty)}
                 title={
-                  isVirtualDraft && !isDirty
+                  isVirtualDraft && !isNewVirtualDraft && !isDirty
                     ? 'Faça alguma alteração para criar uma cópia em rascunho'
                     : 'Salvar alterações (Ctrl+Enter)'
                 }
@@ -853,9 +1235,9 @@ export function TextAnalysisEditor({
             {availableActions.canSubmitForReview && (
               <button
                 type="button"
-                disabled={submittingAction || (isVirtualDraft && !isDirty)}
+                disabled={submittingAction || (isVirtualDraft && !isNewVirtualDraft && !isDirty)}
                 title={
-                  isVirtualDraft && !isDirty
+                  isVirtualDraft && !isNewVirtualDraft && !isDirty
                     ? 'Faça alguma alteração antes de enviar para revisão'
                     : undefined
                 }
@@ -927,25 +1309,12 @@ export function TextAnalysisEditor({
 
             {availableActions.canDelete &&
               (confirmingDelete ? (
-                <div className="inline-flex items-center gap-1.5 rounded-lg border border-red-200 bg-red-50 px-2.5 py-1 text-xs">
-                  <span className="font-medium text-red-900">Excluir?</span>
-                  <button
-                    type="button"
-                    disabled={submittingAction}
-                    onClick={() => void handleDeleteDraft()}
-                    className="rounded bg-red-700 px-2 py-0.5 font-semibold text-white hover:bg-red-800 disabled:opacity-50"
-                  >
-                    Confirmar
-                  </button>
-                  <button
-                    type="button"
-                    disabled={submittingAction}
-                    onClick={() => setConfirmingDelete(false)}
-                    className="rounded border border-red-200 bg-white px-2 py-0.5 text-red-900 hover:bg-red-100"
-                  >
-                    Cancelar
-                  </button>
-                </div>
+                <InlineConfirm
+                  message="Excluir?"
+                  disabled={submittingAction}
+                  onConfirm={() => void handleDeleteDraft()}
+                  onCancel={() => setConfirmingDelete(false)}
+                />
               ) : (
                 <button
                   type="button"
@@ -964,117 +1333,59 @@ export function TextAnalysisEditor({
         </div>
       </div>
 
-      {confirmingDiscard && (
-        <div
-          role="alertdialog"
-          aria-labelledby="discard-dialog-title"
-          data-testid="editor-discard-panel"
-          className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-amber-300 bg-amber-50/90 px-4 py-3 text-sm text-amber-950"
-        >
-          <div>
-            <p id="discard-dialog-title" className="font-semibold">
-              Há alterações não salvas. Deseja descartar as alterações?
-            </p>
-            <p className="mt-0.5 text-xs text-amber-900/90">
-              {isVirtualDraft
-                ? 'Se fechar agora, as alterações serão descartadas e nenhuma cópia em rascunho será criada.'
-                : 'Se fechar agora, as alterações feitas desde o último salvamento serão descartadas.'}
-            </p>
-          </div>
-          <div className="flex flex-wrap items-center gap-2">
-            <button
-              type="button"
-              onClick={() => setConfirmingDiscard(false)}
-              className="rounded-lg border border-amber-300 bg-white px-3 py-1.5 text-xs font-medium text-amber-950 transition-colors hover:bg-amber-100"
-            >
-              Continuar editando
-            </button>
-            <button
-              type="button"
-              data-testid="confirm-discard-close"
-              onClick={() => {
-                cancelPendingAutosave();
-                setConfirmingDiscard(false);
-                onBack();
-              }}
-              className="rounded-lg bg-red-700 px-3 py-1.5 text-xs font-semibold text-white transition-colors hover:bg-red-800"
-            >
-              Descartar alterações e fechar
-            </button>
-          </div>
-        </div>
+      {(confirmingDiscard || pendingExternalLeave) && (
+        <InlineConfirm
+          layout="banner"
+          variant="warning"
+          testId="editor-discard-panel"
+          confirmTestId="confirm-discard-close"
+          message="Há alterações não salvas. Deseja descartar as alterações?"
+          description={
+            pendingExternalLeave
+              ? `Se sair agora para "${pendingExternalLeave.label}", as alterações não salvas serão descartadas.`
+              : isNewVirtualDraft
+                ? 'Se fechar agora, este novo rascunho será descartado e não será criado.'
+                : isVirtualDraft
+                  ? 'Se fechar agora, as alterações serão descartadas e nenhuma cópia em rascunho será criada.'
+                  : 'Se fechar agora, as alterações feitas desde o último salvamento serão descartadas.'
+          }
+          cancelLabel="Continuar editando"
+          confirmLabel={
+            pendingExternalLeave
+              ? 'Descartar alterações e sair'
+              : 'Descartar alterações e fechar'
+          }
+          onCancel={() => {
+            setConfirmingDiscard(false);
+            pendingExternalLeave?.onCancel();
+          }}
+          onConfirm={() => {
+            setConfirmingDiscard(false);
+            if (pendingExternalLeave) {
+              pendingExternalLeave.onConfirm();
+            } else {
+              onBack();
+            }
+          }}
+        />
       )}
 
       {rejectPanelOpen && availableActions.canRequestChanges && (
-        <div
-          data-testid="editor-reject-panel"
-          onKeyDown={(e) => {
-            if (isPrimaryActionShortcut(e) && !submittingAction) {
-              e.preventDefault();
-              e.stopPropagation();
-              void handleRequestChanges();
-            }
+        <RejectReasonPanel
+          id="editor-reject-reason"
+          testId="editor-reject-panel"
+          title="Recusar e devolver ao escritor para ajustes"
+          description="O material voltará ao escritor com status Ajustes solicitados e o motivo informado ficará visível no topo do editor."
+          placeholder="Explique o que deve ser revisado ou complementado antes do reenvio..."
+          value={rejectReason}
+          onChange={setRejectReason}
+          disabled={submittingAction}
+          onCancel={() => {
+            setRejectPanelOpen(false);
+            setRejectReason('');
           }}
-          className="rounded-xl border border-rose-200 bg-rose-50/75 p-4"
-        >
-          <div className="flex items-center gap-2 text-sm font-semibold text-rose-950">
-            <XCircle className="h-4 w-4 text-rose-700" aria-hidden="true" />
-            Recusar e devolver ao escritor para ajustes
-          </div>
-          <p className="mt-1 text-xs text-rose-900/90">
-            O material voltará ao escritor com status <strong>Ajustes solicitados</strong> e o
-            motivo informado ficará visível no topo do editor.
-          </p>
-          <label
-            htmlFor="editor-reject-reason"
-            className="mt-3 mb-1.5 block text-xs font-semibold text-rose-950"
-          >
-            Motivo da recusa / orientações para o escritor (opcional)
-          </label>
-          <textarea
-            id="editor-reject-reason"
-            rows={3}
-            value={rejectReason}
-            onChange={(e) => setRejectReason(e.target.value)}
-            placeholder="Explique o que deve ser revisado ou complementado antes do reenvio..."
-            className="cms-input bg-white text-sm"
-          />
-          <div className="mt-3 flex flex-wrap items-center justify-between gap-2">
-            <span className="text-[11px] text-rose-900/75">
-              <kbd className="rounded border border-rose-200 bg-white px-1 py-0.5 font-mono text-[10px]">
-                Enter
-              </kbd>{' '}
-              quebra linha ·{' '}
-              <kbd className="rounded border border-rose-200 bg-white px-1 py-0.5 font-mono text-[10px]">
-                Ctrl+Enter
-              </kbd>{' '}
-              confirma
-            </span>
-            <div className="flex flex-wrap items-center gap-2">
-              <button
-                type="button"
-                disabled={submittingAction}
-                onClick={() => {
-                  setRejectPanelOpen(false);
-                  setRejectReason('');
-                }}
-                className="rounded-lg border border-[var(--border-hairline)] bg-white px-3 py-1.5 text-xs font-medium text-[var(--ink-secondary)] hover:bg-[var(--surface-subtle)]"
-              >
-                Cancelar
-              </button>
-              <button
-                type="button"
-                disabled={submittingAction}
-                title="Confirmar recusa (Ctrl+Enter)"
-                onClick={() => void handleRequestChanges()}
-                className="inline-flex items-center gap-1.5 rounded-lg bg-rose-700 px-3.5 py-1.5 text-xs font-semibold text-white transition-colors hover:bg-rose-800 disabled:opacity-60"
-              >
-                <XCircle className="h-3.5 w-3.5" aria-hidden="true" />
-                Confirmar recusa
-              </button>
-            </div>
-          </div>
-        </div>
+          onConfirm={() => void handleRequestChanges()}
+        />
       )}
 
       {draft.status === 'changes_requested' && (
@@ -1170,73 +1481,99 @@ export function TextAnalysisEditor({
         </details>
       )}
 
-      {actionError && (
-        <div
-          role="alert"
-          className="rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-900"
-        >
-          <p className="font-semibold">{actionError}</p>
-          {showValidationSummary && Object.keys(fieldErrors).length > 0 && (
-            <ul className="mt-1.5 list-disc pl-5 text-xs">
-              {Object.entries(fieldErrors).map(([field, msgs]) => (
-                <li key={field}>
-                  <strong>{field}:</strong> {msgs.join('; ')}
-                </li>
-              ))}
-            </ul>
-          )}
-        </div>
+      {(actionError || (showValidationSummary && validationSummaryItems.length > 0)) && (
+        <ValidationSummary
+          summaryRef={validationSummaryRef}
+          title={
+            actionError ??
+            'Corrija os campos pendentes abaixo antes de enviar ou aprovar:'
+          }
+          items={showValidationSummary ? validationSummaryItems : []}
+          onSelectField={handleJumpToField}
+        />
       )}
 
       {/* ABA 1: Editor & Preview — Split View 50/50 generoso */}
       {activeTab === 'editor' && (
-        <div
-          role="tabpanel"
-          aria-labelledby="doc-tab-editor"
-          className={`grid items-stretch gap-5 ${
-            showPreviewSplit ? 'lg:grid-cols-2' : 'mx-auto max-w-4xl grid-cols-1'
-          }`}
-        >
-          <div data-testid="editor-main-column" className="min-h-[38rem] min-w-0">
-            <RichMdxEditor
-              title={titulo}
-              onTitleChange={setTitulo}
-              titleError={showValidationSummary ? fieldErrors.titulo?.[0] : undefined}
-              value={editableBody}
-              onChange={setEditableBody}
-              disabled={isLockedForWriter}
-              glossaryItems={glossaryItems}
-              preservedImportCount={recombinedImportsPreview.length}
-              saveMessage={saveMessage}
-              saveError={saveState === 'error'}
-              onPrimaryShortcut={() => {
-                if (
-                  !rejectPanelOpen &&
-                  !confirmingDelete &&
-                  availableActions.canEdit &&
-                  !submittingAction
-                ) {
-                  void persistNow(true);
-                }
-              }}
-            />
-          </div>
-
-          {showPreviewSplit && (
-            <div className="min-h-[38rem] min-w-0">
-              <MdxPreview
-                title={titulo}
-                author={formattedAutor}
-                year={ano}
-                category={categoria}
-                level={nivel}
-                readingTimeMin={tempoLeitura}
-                summary={resumo}
-                bodyMdx={editableBody}
-                glossaryItems={glossaryItems}
+        <div role="tabpanel" aria-labelledby="doc-tab-editor" className="space-y-4">
+          {isNewVirtualDraft && (
+            <div
+              data-testid="new-content-kind-bar"
+              className="cms-card grid gap-4 p-4 sm:grid-cols-2"
+            >
+              <SegmentedRadioGroup
+                id="ed-kind-editor"
+                name="ed-tipo-conteudo-editor"
+                legend="Tipo de conteúdo"
+                required
+                value={kind}
+                onChange={setKind}
+                options={CONTENT_KIND_OPTIONS}
+                disabled={isLockedForWriter}
+                className={kind === 'analises' ? '' : 'sm:col-span-2'}
               />
+              {kind === 'analises' && (
+                <SegmentedRadioGroup
+                  id="ed-tipo-editor"
+                  name="ed-formato-analise-editor"
+                  legend="Formato da Análise"
+                  required
+                  value={tipoAnalise}
+                  onChange={setTipoAnalise}
+                  options={ANALISE_TIPO_OPTIONS}
+                  disabled={isLockedForWriter}
+                />
+              )}
             </div>
           )}
+
+          <div
+            className={`grid items-stretch gap-5 ${
+              showPreviewSplit ? 'lg:grid-cols-2' : 'mx-auto max-w-4xl grid-cols-1'
+            }`}
+          >
+            <div data-testid="editor-main-column" className="min-h-[38rem] min-w-0">
+              <RichMdxEditor
+                title={titulo}
+                onTitleChange={setTitulo}
+                onTitleBlur={() => markTouched('titulo')}
+                titleError={isFieldErrorVisible('titulo') ? fieldErrors.titulo?.[0] : undefined}
+                value={editableBody}
+                onChange={setEditableBody}
+                disabled={isLockedForWriter}
+                glossaryItems={glossaryItems}
+                preservedImportCount={recombinedImportsPreview.length}
+                saveMessage={saveMessage}
+                saveError={saveState === 'error'}
+                onPrimaryShortcut={() => {
+                  if (
+                    !rejectPanelOpen &&
+                    !confirmingDelete &&
+                    availableActions.canEdit &&
+                    !submittingAction
+                  ) {
+                    void persistNow(true);
+                  }
+                }}
+              />
+            </div>
+
+            {showPreviewSplit && (
+              <div className="min-h-[38rem] min-w-0">
+                <MdxPreview
+                  title={titulo}
+                  author={formattedAutor}
+                  year={Number.isFinite(parsedAno) ? parsedAno : 0}
+                  category={categoria}
+                  level={nivel}
+                  readingTimeMin={Number.isFinite(parsedTempoLeitura) ? parsedTempoLeitura : 0}
+                  summary={resumo}
+                  bodyMdx={editableBody}
+                  glossaryItems={glossaryItems}
+                />
+              </div>
+            )}
+          </div>
         </div>
       )}
 
@@ -1246,11 +1583,19 @@ export function TextAnalysisEditor({
           role="tabpanel"
           aria-labelledby="doc-tab-metadata"
           data-testid="metadata-panel"
-          className="mx-auto max-w-4xl"
+          className="mx-auto max-w-4xl space-y-3"
         >
+          <div className="flex flex-wrap items-center justify-between gap-2 px-1">
+            <RequiredFieldsLegend />
+            <span className="text-xs text-[var(--ink-muted)]">
+              Os campos são validados ao sair do campo e antes do envio para revisão.
+            </span>
+          </div>
+
           <fieldset disabled={isLockedForWriter} className="space-y-4">
             {/* Bloco 1: Identificação & Classificação */}
             <details
+              ref={identificacaoDetailsRef}
               open
               className="cms-card cms-accordion overflow-hidden"
               data-testid="meta-group-identificacao"
@@ -1270,82 +1615,129 @@ export function TextAnalysisEditor({
               </summary>
 
               <div className="grid gap-4 border-t border-[var(--border-hairline)] p-5 sm:grid-cols-2">
-                <div className="sm:col-span-2">
-                  <label htmlFor="meta-titulo" className="mb-1.5 block text-xs font-medium text-[var(--ink-secondary)]">
-                    Título completo
-                  </label>
+                <SegmentedRadioGroup
+                  id="ed-kind"
+                  name="ed-tipo-conteudo"
+                  legend="Tipo de conteúdo"
+                  required
+                  value={kind}
+                  onChange={setKind}
+                  options={CONTENT_KIND_OPTIONS}
+                  disabled={isLockedForWriter || !isNewVirtualDraft}
+                  hint={
+                    isNewVirtualDraft
+                      ? 'Defina se o conteúdo é um texto clássico do acervo ou uma análise editorial.'
+                      : 'O tipo de conteúdo é definido no momento da criação do rascunho.'
+                  }
+                  className="sm:col-span-2"
+                />
+
+                <FormField
+                  id="meta-titulo"
+                  label="Título completo"
+                  required
+                  error={isFieldErrorVisible('titulo') ? fieldErrors.titulo?.[0] : undefined}
+                  className="sm:col-span-2"
+                >
                   <input
                     id="meta-titulo"
                     type="text"
+                    required
                     value={titulo}
                     onChange={(e) => setTitulo(e.target.value)}
-                    aria-invalid={showValidationSummary && fieldErrors.titulo ? 'true' : 'false'}
+                    onBlur={() => markTouched('titulo')}
+                    aria-invalid={
+                      isFieldErrorVisible('titulo') && fieldErrors.titulo ? 'true' : 'false'
+                    }
+                    aria-describedby={buildDescribedBy('meta-titulo', {
+                      hasError: Boolean(isFieldErrorVisible('titulo') && fieldErrors.titulo),
+                    })}
                     className="cms-input"
                   />
-                  {showValidationSummary && fieldErrors.titulo && (
-                    <p className="mt-1 text-xs text-red-700">{fieldErrors.titulo[0]}</p>
-                  )}
-                </div>
+                </FormField>
 
-                <div>
-                  <label htmlFor="ed-slug" className="mb-1.5 block text-xs font-medium text-[var(--ink-secondary)]">
-                    Slug (URL)
-                  </label>
+                <FormField
+                  id="ed-slug"
+                  label="Slug (URL)"
+                  required
+                  hint="Apenas letras minúsculas, números e hífens."
+                  error={isFieldErrorVisible('slug') ? fieldErrors.slug?.[0] : undefined}
+                >
                   <div className="flex gap-2">
                     <input
                       id="ed-slug"
                       type="text"
+                      required
                       value={slug}
                       onChange={(e) => setSlug(e.target.value)}
+                      onBlur={() => markTouched('slug')}
+                      autoCorrect="off"
+                      autoCapitalize="none"
+                      spellCheck={false}
+                      aria-invalid={
+                        isFieldErrorVisible('slug') && fieldErrors.slug ? 'true' : 'false'
+                      }
+                      aria-describedby={buildDescribedBy('ed-slug', {
+                        hasHint: true,
+                        hasError: Boolean(isFieldErrorVisible('slug') && fieldErrors.slug),
+                      })}
                       className="cms-input font-mono text-xs"
                     />
                     <button
                       type="button"
-                      onClick={() => setSlug(slugify(titulo))}
-                      className="shrink-0 rounded-lg border border-[var(--border-hairline)] bg-[var(--surface-card)] px-3 text-xs font-medium hover:border-[var(--accent)] hover:text-[var(--accent)]"
+                      onClick={() => {
+                        setSlug(slugify(titulo));
+                        markTouched('slug');
+                      }}
+                      className="shrink-0 rounded-lg border border-[var(--border-control)] bg-[var(--surface-card)] px-3 text-xs font-medium hover:border-[var(--accent)] hover:text-[var(--accent)]"
                     >
                       Auto
                     </button>
                   </div>
-                </div>
+                </FormField>
 
-                <div>
-                  <label
-                    htmlFor="ed-titulo-curto"
-                    className="mb-1.5 block text-xs font-medium text-[var(--ink-secondary)]"
-                  >
-                    Título curto (opcional)
-                  </label>
+                <FormField
+                  id="ed-titulo-curto"
+                  label="Título curto"
+                  hint="Opcional — usado em breadcrumbs e cards compactos."
+                  error={
+                    isFieldErrorVisible('titulo_curto') ? fieldErrors.titulo_curto?.[0] : undefined
+                  }
+                >
                   <input
                     id="ed-titulo-curto"
                     type="text"
                     value={tituloCurto}
                     onChange={(e) => setTituloCurto(e.target.value)}
+                    onBlur={() => markTouched('titulo_curto')}
+                    aria-invalid={
+                      isFieldErrorVisible('titulo_curto') && fieldErrors.titulo_curto
+                        ? 'true'
+                        : 'false'
+                    }
+                    aria-describedby={buildDescribedBy('ed-titulo-curto', {
+                      hasHint: true,
+                      hasError: Boolean(
+                        isFieldErrorVisible('titulo_curto') && fieldErrors.titulo_curto,
+                      ),
+                    })}
                     className="cms-input"
                   />
-                </div>
+                </FormField>
 
                 {kind === 'analises' && (
-                  <div>
-                    <label htmlFor="ed-tipo" className="mb-1.5 block text-xs font-medium text-[var(--ink-secondary)]">
-                      Formato da Análise
-                    </label>
-                    <select
-                      id="ed-tipo"
-                      value={tipoAnalise}
-                      onChange={(e) =>
-                        setTipoAnalise(
-                          e.target.value as 'guia' | 'dossie' | 'biografia' | 'ensaio',
-                        )
-                      }
-                      className="cms-input"
-                    >
-                      <option value="guia">Guia de leitura</option>
-                      <option value="dossie">Dossiê temático</option>
-                      <option value="biografia">Biografia</option>
-                      <option value="ensaio">Ensaio</option>
-                    </select>
-                  </div>
+                  <SegmentedRadioGroup
+                    id="ed-tipo"
+                    name="ed-tipo-analise"
+                    legend="Formato da Análise"
+                    required
+                    value={tipoAnalise}
+                    onChange={setTipoAnalise}
+                    options={ANALISE_TIPO_OPTIONS}
+                    disabled={isLockedForWriter}
+                    error={isFieldErrorVisible('tipo') ? fieldErrors.tipo?.[0] : undefined}
+                    className="sm:col-span-2"
+                  />
                 )}
 
                 <AuthorsListField
@@ -1353,48 +1745,129 @@ export function TextAnalysisEditor({
                   onChange={setAutores}
                   suggestions={authorSuggestions}
                   disabled={isLockedForWriter}
+                  required
+                  onBlur={() => markTouched('autor')}
                   error={
-                    showValidationSummary
-                      ? (fieldErrors.autores?.[0] ?? fieldErrors.autor?.[0] ?? fieldErrors.autor_slug?.[0])
+                    isFieldErrorVisible('autor') ||
+                    isFieldErrorVisible('autores') ||
+                    isFieldErrorVisible('autor_slug')
+                      ? (fieldErrors.autores?.[0] ??
+                        fieldErrors.autor?.[0] ??
+                        fieldErrors.autor_slug?.[0])
                       : undefined
                   }
                 />
 
-                <div>
-                  <label htmlFor="ed-ano" className="mb-1.5 block text-xs font-medium text-[var(--ink-secondary)]">
-                    Ano original
-                  </label>
+                <FormField
+                  id="ed-ano"
+                  label="Ano original"
+                  required
+                  hint="Ano de publicação ou redação (ex.: 1848)."
+                  error={isFieldErrorVisible('ano') ? fieldErrors.ano?.[0] : undefined}
+                >
                   <input
                     id="ed-ano"
-                    type="number"
-                    value={ano}
-                    onChange={(e) => setAno(Number(e.target.value))}
-                    className="cms-input"
+                    type="text"
+                    inputMode="numeric"
+                    required
+                    maxLength={4}
+                    value={anoInput}
+                    onChange={(e) => setAnoInput(e.target.value.replace(/[^\d]/g, '').slice(0, 4))}
+                    onBlur={() => markTouched('ano')}
+                    aria-invalid={isFieldErrorVisible('ano') && fieldErrors.ano ? 'true' : 'false'}
+                    aria-describedby={buildDescribedBy('ed-ano', {
+                      hasHint: true,
+                      hasError: Boolean(isFieldErrorVisible('ano') && fieldErrors.ano),
+                    })}
+                    placeholder="1848"
+                    className="cms-input font-mono"
                   />
-                </div>
+                </FormField>
 
-                <div>
-                  <label htmlFor="ed-tempo" className="mb-1.5 block text-xs font-medium text-[var(--ink-secondary)]">
-                    Tempo de leitura (min)
-                  </label>
+                <FormField
+                  id="ed-tempo"
+                  label="Tempo de leitura (min)"
+                  required
+                  hint="Estimativa em minutos (~200 palavras/min)."
+                  error={
+                    isFieldErrorVisible('tempo_leitura_min')
+                      ? fieldErrors.tempo_leitura_min?.[0]
+                      : undefined
+                  }
+                  action={
+                    !isLockedForWriter && (
+                      <button
+                        type="button"
+                        data-testid="estimate-reading-time"
+                        onClick={() => {
+                          const estimated = Math.max(1, Math.ceil(bodyWordCount / 200));
+                          setTempoLeituraInput(String(estimated));
+                          markTouched('tempo_leitura_min');
+                        }}
+                        className="inline-flex h-5 items-center gap-1 rounded-md px-1.5 text-[11px] font-medium leading-none text-[var(--accent)] transition-colors hover:bg-[var(--accent-soft)]"
+                      >
+                        <Calculator className="h-3 w-3" aria-hidden="true" />
+                        Estimar pelo texto
+                      </button>
+                    )
+                  }
+                >
                   <input
                     id="ed-tempo"
-                    type="number"
-                    min={1}
-                    value={tempoLeitura}
-                    onChange={(e) => setTempoLeitura(Number(e.target.value))}
-                    className="cms-input"
+                    type="text"
+                    inputMode="numeric"
+                    required
+                    maxLength={4}
+                    value={tempoLeituraInput}
+                    onChange={(e) =>
+                      setTempoLeituraInput(e.target.value.replace(/[^\d]/g, '').slice(0, 4))
+                    }
+                    onBlur={() => markTouched('tempo_leitura_min')}
+                    aria-invalid={
+                      isFieldErrorVisible('tempo_leitura_min') && fieldErrors.tempo_leitura_min
+                        ? 'true'
+                        : 'false'
+                    }
+                    aria-describedby={buildDescribedBy('ed-tempo', {
+                      hasHint: true,
+                      hasError: Boolean(
+                        isFieldErrorVisible('tempo_leitura_min') && fieldErrors.tempo_leitura_min,
+                      ),
+                    })}
+                    placeholder="10"
+                    className="cms-input font-mono"
                   />
-                </div>
+                </FormField>
 
-                <div>
-                  <label htmlFor="ed-cat" className="mb-1.5 block text-xs font-medium text-[var(--ink-secondary)]">
-                    Categoria Principal
-                  </label>
+                <FormField
+                  id="ed-cat"
+                  label="Categoria Principal"
+                  required
+                  error={
+                    isFieldErrorVisible('categoria_principal')
+                      ? fieldErrors.categoria_principal?.[0]
+                      : undefined
+                  }
+                  className="sm:col-span-2"
+                >
                   <select
                     id="ed-cat"
+                    required
                     value={categoria}
                     onChange={(e) => setCategoria(e.target.value as CategoryId)}
+                    onBlur={() => markTouched('categoria_principal')}
+                    aria-invalid={
+                      isFieldErrorVisible('categoria_principal') &&
+                      fieldErrors.categoria_principal
+                        ? 'true'
+                        : 'false'
+                    }
+                    aria-describedby={buildDescribedBy('ed-cat', {
+                      hasError: Boolean(
+                        isFieldErrorVisible('categoria_principal') &&
+                          fieldErrors.categoria_principal,
+                      ),
+                    })}
                     className="cms-input"
                   >
                     {(Object.keys(CATEGORY_META) as CategoryId[]).map((cat) => (
@@ -1403,50 +1876,39 @@ export function TextAnalysisEditor({
                       </option>
                     ))}
                   </select>
-                </div>
+                </FormField>
 
-                <div className="grid grid-cols-2 gap-3">
-                  <div>
-                    <label htmlFor="ed-nivel" className="mb-1.5 block text-xs font-medium text-[var(--ink-secondary)]">
-                      Nível
-                    </label>
-                    <select
-                      id="ed-nivel"
-                      value={nivel}
-                      onChange={(e) => setNivel(e.target.value as NivelLeitura)}
-                      className="cms-input"
-                    >
-                      {NIVEIS_LEITURA.map((n) => (
-                        <option key={n} value={n}>
-                          {LEVEL_LABELS[n]}
-                        </option>
-                      ))}
-                    </select>
-                  </div>
+                <SegmentedRadioGroup
+                  id="ed-nivel"
+                  name="ed-nivel-leitura"
+                  legend="Nível de leitura"
+                  required
+                  value={nivel}
+                  onChange={setNivel}
+                  options={NIVEL_OPTIONS}
+                  disabled={isLockedForWriter}
+                  error={
+                    isFieldErrorVisible('nivel_leitura') ? fieldErrors.nivel_leitura?.[0] : undefined
+                  }
+                />
 
-                  <div>
-                    <label htmlFor="ed-idioma" className="mb-1.5 block text-xs font-medium text-[var(--ink-secondary)]">
-                      Idioma
-                    </label>
-                    <select
-                      id="ed-idioma"
-                      value={idioma}
-                      onChange={(e) => setIdioma(e.target.value as IdiomaConteudo)}
-                      className="cms-input"
-                    >
-                      {IDIOMAS.map((lang) => (
-                        <option key={lang} value={lang}>
-                          {lang}
-                        </option>
-                      ))}
-                    </select>
-                  </div>
-                </div>
+                <SegmentedRadioGroup
+                  id="ed-idioma"
+                  name="ed-idioma-conteudo"
+                  legend="Idioma"
+                  required
+                  value={idioma}
+                  onChange={setIdioma}
+                  options={IDIOMA_OPTIONS}
+                  disabled={isLockedForWriter}
+                  error={isFieldErrorVisible('idioma') ? fieldErrors.idioma?.[0] : undefined}
+                />
               </div>
             </details>
 
             {/* Bloco 2: Resumo Editorial */}
             <details
+              ref={resumoDetailsRef}
               open
               className="cms-card cms-accordion overflow-hidden"
               data-testid="meta-group-resumo"
@@ -1464,25 +1926,42 @@ export function TextAnalysisEditor({
               </summary>
 
               <div className="border-t border-[var(--border-hairline)] p-5">
-                <label htmlFor="ed-resumo" className="mb-1.5 block text-xs font-medium text-[var(--ink-secondary)]">
-                  Descrição exibida nas listagens, cards e metadados de SEO
-                </label>
-                <textarea
+                <FormField
                   id="ed-resumo"
-                  rows={3}
-                  value={resumo}
-                  onChange={(e) => setResumo(e.target.value)}
-                  aria-invalid={showValidationSummary && fieldErrors.resumo ? 'true' : 'false'}
-                  className="cms-input"
-                />
-                {showValidationSummary && fieldErrors.resumo && (
-                  <p className="mt-1 text-xs text-red-700">{fieldErrors.resumo[0]}</p>
-                )}
+                  label="Resumo editorial"
+                  required
+                  hint="Descrição exibida nas listagens, cards e metadados de SEO (mínimo 20 caracteres)."
+                  error={isFieldErrorVisible('resumo') ? fieldErrors.resumo?.[0] : undefined}
+                  counter={{
+                    current: resumo.trim().length,
+                    min: 20,
+                    recommendedMin: 120,
+                    recommendedMax: 160,
+                  }}
+                >
+                  <textarea
+                    id="ed-resumo"
+                    rows={3}
+                    required
+                    value={resumo}
+                    onChange={(e) => setResumo(e.target.value)}
+                    onBlur={() => markTouched('resumo')}
+                    aria-invalid={
+                      isFieldErrorVisible('resumo') && fieldErrors.resumo ? 'true' : 'false'
+                    }
+                    aria-describedby={buildDescribedBy('ed-resumo', {
+                      hasHint: true,
+                      hasError: Boolean(isFieldErrorVisible('resumo') && fieldErrors.resumo),
+                    })}
+                    className="cms-input"
+                  />
+                </FormField>
               </div>
             </details>
 
             {/* Bloco 3: Proveniência & Direitos Autorais */}
             <details
+              ref={provenienciaDetailsRef}
               open
               className="cms-card cms-accordion overflow-hidden"
               data-testid="meta-group-proveniencia"
@@ -1502,14 +1981,26 @@ export function TextAnalysisEditor({
               </summary>
 
               <div className="grid gap-4 border-t border-[var(--border-hairline)] p-5 sm:grid-cols-2">
-                <div>
-                  <label htmlFor="ed-licenca" className="mb-1.5 block text-xs font-medium text-[var(--ink-secondary)]">
-                    Licença
-                  </label>
+                <FormField
+                  id="ed-licenca"
+                  label="Licença"
+                  required
+                  hint="Regime de direitos autorais aplicável ao conteúdo."
+                  error={isFieldErrorVisible('licenca') ? fieldErrors.licenca?.[0] : undefined}
+                >
                   <select
                     id="ed-licenca"
+                    required
                     value={licenca}
                     onChange={(e) => setLicenca(e.target.value as LicencaConteudo)}
+                    onBlur={() => markTouched('licenca')}
+                    aria-invalid={
+                      isFieldErrorVisible('licenca') && fieldErrors.licenca ? 'true' : 'false'
+                    }
+                    aria-describedby={buildDescribedBy('ed-licenca', {
+                      hasHint: true,
+                      hasError: Boolean(isFieldErrorVisible('licenca') && fieldErrors.licenca),
+                    })}
                     className="cms-input"
                   >
                     {LICENCAS.map((l) => (
@@ -1518,84 +2009,143 @@ export function TextAnalysisEditor({
                       </option>
                     ))}
                   </select>
-                </div>
+                </FormField>
 
-                <div>
-                  <label htmlFor="ed-fonte-nome" className="mb-1.5 block text-xs font-medium text-[var(--ink-secondary)]">
-                    Nome da Fonte
-                  </label>
-                  <input
-                    id="ed-fonte-nome"
-                    type="text"
-                    value={fonteNome}
-                    onChange={(e) => setFonteNome(e.target.value)}
-                    className="cms-input"
-                  />
-                </div>
+                <AutocompleteInput
+                  id="ed-fonte-nome"
+                  testId="source-name-autocomplete"
+                  label="Nome da Fonte"
+                  required
+                  disabled={isLockedForWriter}
+                  value={fonteNome}
+                  onChange={setFonteNome}
+                  onBlur={() => markTouched('fonte_nome')}
+                  suggestions={sourceSuggestions}
+                  hint="Selecione uma fonte já usada no acervo ou digite uma nova."
+                  placeholder="Ex.: Redação Estude Marxismo ou Marxists Internet Archive (MIA)"
+                  error={
+                    isFieldErrorVisible('fonte_nome') ? fieldErrors.fonte_nome?.[0] : undefined
+                  }
+                />
 
-                <div className="sm:col-span-2">
-                  <label htmlFor="ed-fonte-url" className="mb-1.5 block text-xs font-medium text-[var(--ink-secondary)]">
-                    URL da Fonte (obrigatória para MIA / Marxists.org)
-                  </label>
+                <FormField
+                  id="ed-fonte-url"
+                  label="URL da Fonte"
+                  required={isMiaSource}
+                  hint={
+                    isMiaSource
+                      ? 'Obrigatória porque a fonte informada referencia o MIA / Marxists.org.'
+                      : 'Opcional — torna-se obrigatória quando a fonte for MIA / Marxists.org.'
+                  }
+                  error={isFieldErrorVisible('fonte_url') ? fieldErrors.fonte_url?.[0] : undefined}
+                  className="sm:col-span-2"
+                >
                   <input
                     id="ed-fonte-url"
                     type="url"
+                    required={isMiaSource}
                     value={fonteUrl}
                     onChange={(e) => setFonteUrl(e.target.value)}
+                    onBlur={() => markTouched('fonte_url')}
+                    autoCorrect="off"
+                    autoCapitalize="none"
+                    spellCheck={false}
+                    autoComplete="url"
                     placeholder="https://www.marxists.org/portugues/..."
-                    aria-invalid={showValidationSummary && fieldErrors.fonte_url ? 'true' : 'false'}
+                    aria-invalid={
+                      isFieldErrorVisible('fonte_url') && fieldErrors.fonte_url ? 'true' : 'false'
+                    }
+                    aria-describedby={buildDescribedBy('ed-fonte-url', {
+                      hasHint: true,
+                      hasError: Boolean(isFieldErrorVisible('fonte_url') && fieldErrors.fonte_url),
+                    })}
                     className="cms-input"
                   />
-                  {showValidationSummary && fieldErrors.fonte_url && (
-                    <p className="mt-1 text-xs text-red-700">{fieldErrors.fonte_url[0]}</p>
-                  )}
-                </div>
+                </FormField>
 
-                <div>
-                  <label htmlFor="ed-tradutores" className="mb-1.5 block text-xs font-medium text-[var(--ink-secondary)]">
-                    Tradutores (separados por vírgula)
-                  </label>
-                  <input
-                    id="ed-tradutores"
-                    type="text"
-                    value={tradutoresText}
-                    onChange={(e) => setTradutoresText(e.target.value)}
-                    className="cms-input"
-                  />
-                </div>
+                <TagAutocompleteField
+                  id="ed-tradutores"
+                  testId="tradutores-chips-field"
+                  label="Tradutores"
+                  hint="Selecione tradutores já cadastrados ou digite e pressione Enter/vírgula."
+                  placeholder="Ex.: José Barata-Moura..."
+                  values={tradutores}
+                  onChange={setTradutores}
+                  suggestions={translatorSuggestions}
+                  addOnComma
+                  emptyMessage="Nenhum tradutor informado."
+                  removeAriaPrefix="Remover tradutor"
+                  disabled={isLockedForWriter}
+                />
 
-                <div>
-                  <label htmlFor="ed-transcritores" className="mb-1.5 block text-xs font-medium text-[var(--ink-secondary)]">
-                    Transcritores MIA (separados por vírgula)
-                  </label>
-                  <input
-                    id="ed-transcritores"
-                    type="text"
-                    value={transcritoresText}
-                    onChange={(e) => setTranscritoresText(e.target.value)}
-                    className="cms-input"
-                  />
-                </div>
+                <TagAutocompleteField
+                  id="ed-transcritores"
+                  testId="transcritores-chips-field"
+                  label="Transcritores MIA"
+                  hint="Selecione transcritores já cadastrados ou digite e pressione Enter/vírgula."
+                  placeholder="Ex.: Nuno Martins..."
+                  values={transcritoresMia}
+                  onChange={setTranscritoresMia}
+                  suggestions={transcriberSuggestions}
+                  addOnComma
+                  emptyMessage="Nenhum transcritor informado."
+                  removeAriaPrefix="Remover transcritor"
+                  disabled={isLockedForWriter}
+                />
 
                 <div className="sm:col-span-2">
-                  <label className="flex cursor-pointer items-start gap-2.5 rounded-xl border border-[var(--border-hairline)] bg-[var(--surface-card)] p-3.5 text-sm">
+                  <label
+                    className={`flex cursor-pointer items-start gap-2.5 rounded-xl border p-3.5 text-sm transition-colors ${
+                      isFieldErrorVisible('revisao_direitos_autorais') &&
+                      fieldErrors.revisao_direitos_autorais
+                        ? 'border-red-400 bg-red-50/70'
+                        : 'border-[var(--border-control)] bg-[var(--surface-card)]'
+                    }`}
+                  >
                     <input
                       id="ed-direitos"
                       type="checkbox"
+                      required
                       checked={revisaoDireitos}
-                      onChange={(e) => setRevisaoDireitos(e.target.checked)}
+                      onChange={(e) => {
+                        setRevisaoDireitos(e.target.checked);
+                        markTouched('revisao_direitos_autorais');
+                      }}
+                      aria-invalid={
+                        isFieldErrorVisible('revisao_direitos_autorais') &&
+                        fieldErrors.revisao_direitos_autorais
+                          ? 'true'
+                          : 'false'
+                      }
+                      aria-describedby={buildDescribedBy('ed-direitos', {
+                        hasError: Boolean(
+                          isFieldErrorVisible('revisao_direitos_autorais') &&
+                            fieldErrors.revisao_direitos_autorais,
+                        ),
+                      })}
                       className="mt-0.5 h-4 w-4 shrink-0"
                     />
                     <span>
-                      Confirmo a revisão de domínio público / licença aberta (
-                      <code className="font-mono text-xs">revisao_direitos_autorais</code>)
+                      Confirmo que o conteúdo está em domínio público ou possui licença aberta
+                      verificada para publicação no portal.
+                      <span
+                        aria-hidden="true"
+                        className="ml-0.5 font-semibold text-[var(--accent)]"
+                      >
+                        *
+                      </span>
                     </span>
                   </label>
-                  {showValidationSummary && fieldErrors.revisao_direitos_autorais && (
-                    <p className="mt-1 text-xs text-red-700">
-                      {fieldErrors.revisao_direitos_autorais[0]}
-                    </p>
-                  )}
+                  {isFieldErrorVisible('revisao_direitos_autorais') &&
+                    fieldErrors.revisao_direitos_autorais && (
+                      <p
+                        id="ed-direitos-error"
+                        className="mt-1 inline-flex items-start gap-1 text-xs font-medium text-red-700"
+                      >
+                        <AlertCircle className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                        <span>{fieldErrors.revisao_direitos_autorais[0]}</span>
+                      </p>
+                    )}
                 </div>
               </div>
             </details>
@@ -1628,167 +2178,57 @@ export function TextAnalysisEditor({
           />
 
           <div className="grid gap-5 md:grid-cols-2">
-          <section className="cms-card p-6">
-            <h3 className="font-display text-lg font-semibold">Conceitos-chave (Glossário)</h3>
-            <p className="mt-1 text-xs text-[var(--ink-muted)]">
-              Conecte verbetes centrais abordados nesta obra para enriquecer o grafo do Atlas.
-            </p>
+            <section className="cms-card p-6">
+              <h3 className="font-display text-lg font-semibold">Conceitos-chave (Glossário)</h3>
+              <p className="mt-1 text-xs text-[var(--ink-muted)]">
+                Conecte verbetes centrais abordados nesta obra para enriquecer o grafo do Atlas.
+              </p>
 
-            <div className="mt-4">
-              <label htmlFor="ed-glossario-busca" className="visually-hidden">
-                Buscar verbete do glossário
-              </label>
-              <input
-                id="ed-glossario-busca"
-                type="search"
-                disabled={isLockedForWriter}
-                value={glossaryQuery}
-                onChange={(e) => setGlossaryQuery(e.target.value)}
-                onKeyDown={(e) => {
-                  if (e.key === 'Enter' && glossaryQuery.trim()) {
-                    e.preventDefault();
-                    const s = slugify(glossaryQuery);
-                    if (s && !conceitosChave.includes(s)) {
-                      setConceitosChave((prev) => [...prev, s]);
-                    }
-                    setGlossaryQuery('');
-                  }
-                }}
-                placeholder="Buscar verbete ou pressione Enter para incluir..."
-                className="cms-input"
-              />
-
-              {filteredGlossary.length > 0 && glossaryQuery.trim() && (
-                <ul className="mt-2 overflow-hidden rounded-lg border border-[var(--border-hairline)] bg-[var(--surface-pure)] text-xs shadow-sm">
-                  {filteredGlossary.map((g) => (
-                    <li key={g.slug}>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setConceitosChave((prev) => [...prev, g.slug]);
-                          setGlossaryQuery('');
-                        }}
-                        className="flex w-full justify-between px-3 py-2 text-left hover:bg-[var(--surface-subtle)]"
-                      >
-                        <span className="font-medium">{g.title}</span>
-                        <span className="font-mono text-[var(--ink-muted)]">{g.slug}</span>
-                      </button>
-                    </li>
-                  ))}
-                </ul>
-              )}
-
-              <div className="mt-4 flex flex-wrap gap-2">
-                {conceitosChave.length === 0 ? (
-                  <p className="text-xs italic text-[var(--ink-muted)]">
-                    Nenhum conceito conectado ainda.
-                  </p>
-                ) : (
-                  conceitosChave.map((c) => (
-                    <span
-                      key={c}
-                      className="inline-flex items-center gap-1.5 rounded-full border border-[var(--border-hairline)] bg-[var(--surface-card)] px-3 py-1 font-mono text-xs"
-                    >
-                      {c}
-                      {!isLockedForWriter && (
-                        <button
-                          type="button"
-                          aria-label={`Remover conceito ${c}`}
-                          onClick={() =>
-                            setConceitosChave((prev) => prev.filter((item) => item !== c))
-                          }
-                          className="text-[var(--accent)] hover:opacity-75"
-                        >
-                          ×
-                        </button>
-                      )}
-                    </span>
-                  ))
-                )}
+              <div className="mt-4">
+                <TagAutocompleteField
+                  id="ed-glossario-busca"
+                  label="Buscar verbete do glossário"
+                  hideLabel
+                  inputType="search"
+                  autoCorrectOff
+                  chipMonospace
+                  placeholder="Buscar verbete ou pressione Enter para incluir..."
+                  values={conceitosChave}
+                  onChange={setConceitosChave}
+                  suggestions={glossarySuggestions}
+                  normalizeValue={slugify}
+                  emptyMessage="Nenhum conceito conectado ainda."
+                  removeAriaPrefix="Remover conceito"
+                  disabled={isLockedForWriter}
+                />
               </div>
-            </div>
-          </section>
+            </section>
 
-          <section className="cms-card p-6">
-            <h3 className="font-display text-lg font-semibold">Obras relacionadas</h3>
-            <p className="mt-1 text-xs text-[var(--ink-muted)]">
-              Indique leituras complementares do acervo que dialogam com este texto.
-            </p>
+            <section className="cms-card p-6">
+              <h3 className="font-display text-lg font-semibold">Obras relacionadas</h3>
+              <p className="mt-1 text-xs text-[var(--ink-muted)]">
+                Indique leituras complementares do acervo que dialogam com este texto.
+              </p>
 
-            <div className="mt-4">
-              <label htmlFor="ed-obras-busca" className="visually-hidden">
-                Buscar obra relacionada
-              </label>
-              <input
-                id="ed-obras-busca"
-                type="search"
-                disabled={isLockedForWriter}
-                value={worksQuery}
-                onChange={(e) => setWorksQuery(e.target.value)}
-                onKeyDown={(e) => {
-                  if (e.key === 'Enter' && worksQuery.trim()) {
-                    e.preventDefault();
-                    const s = slugify(worksQuery);
-                    if (s && !relacionados.includes(s)) {
-                      setRelacionados((prev) => [...prev, s]);
-                    }
-                    setWorksQuery('');
-                  }
-                }}
-                placeholder="Buscar obra publicada ou pressione Enter..."
-                className="cms-input"
-              />
-
-              {filteredWorks.length > 0 && worksQuery.trim() && (
-                <ul className="mt-2 overflow-hidden rounded-lg border border-[var(--border-hairline)] bg-[var(--surface-pure)] text-xs shadow-sm">
-                  {filteredWorks.map((w) => (
-                    <li key={w.slug}>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setRelacionados((prev) => [...prev, w.slug]);
-                          setWorksQuery('');
-                        }}
-                        className="flex w-full justify-between px-3 py-2 text-left hover:bg-[var(--surface-subtle)]"
-                      >
-                        <span className="font-medium">{w.title}</span>
-                        <span className="font-mono text-[var(--ink-muted)]">{w.slug}</span>
-                      </button>
-                    </li>
-                  ))}
-                </ul>
-              )}
-
-              <div className="mt-4 flex flex-wrap gap-2">
-                {relacionados.length === 0 ? (
-                  <p className="text-xs italic text-[var(--ink-muted)]">
-                    Nenhuma obra relacionada ainda.
-                  </p>
-                ) : (
-                  relacionados.map((r) => (
-                    <span
-                      key={r}
-                      className="inline-flex items-center gap-1.5 rounded-full border border-[var(--border-hairline)] bg-[var(--surface-card)] px-3 py-1 font-mono text-xs"
-                    >
-                      {r}
-                      {!isLockedForWriter && (
-                        <button
-                          type="button"
-                          aria-label={`Remover obra ${r}`}
-                          onClick={() =>
-                            setRelacionados((prev) => prev.filter((item) => item !== r))
-                          }
-                          className="text-[var(--accent)] hover:opacity-75"
-                        >
-                          ×
-                        </button>
-                      )}
-                    </span>
-                  ))
-                )}
+              <div className="mt-4">
+                <TagAutocompleteField
+                  id="ed-obras-busca"
+                  label="Buscar obra relacionada"
+                  hideLabel
+                  inputType="search"
+                  autoCorrectOff
+                  chipMonospace
+                  placeholder="Buscar obra publicada ou pressione Enter..."
+                  values={relacionados}
+                  onChange={setRelacionados}
+                  suggestions={worksSuggestions}
+                  normalizeValue={slugify}
+                  emptyMessage="Nenhuma obra relacionada ainda."
+                  removeAriaPrefix="Remover obra"
+                  disabled={isLockedForWriter}
+                />
               </div>
-            </div>
-          </section>
+            </section>
           </div>
         </div>
       )}
@@ -1820,6 +2260,7 @@ export function TextAnalysisEditor({
                 disabled={isLockedForWriter}
                 value={editableBody}
                 onChange={(e) => setEditableBody(e.target.value)}
+                spellCheck={false}
                 placeholder="Redija ou inspecione o MDX sem se preocupar com as linhas de import..."
                 className="cms-input h-full min-h-[26rem] font-mono text-xs leading-relaxed"
               />
@@ -1843,10 +2284,10 @@ export function TextAnalysisEditor({
             <MdxPreview
               title={titulo}
               author={formattedAutor}
-              year={ano}
+              year={Number.isFinite(parsedAno) ? parsedAno : 0}
               category={categoria}
               level={nivel}
-              readingTimeMin={tempoLeitura}
+              readingTimeMin={Number.isFinite(parsedTempoLeitura) ? parsedTempoLeitura : 0}
               summary={resumo}
               bodyMdx={editableBody}
               glossaryItems={glossaryItems}

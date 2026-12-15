@@ -43,20 +43,31 @@ function mockJson(data: unknown, status = 200) {
 }
 
 describe('Fase 2.1, #19 e #20 (Conceito 3) — Navegação superior, RBAC, filtros e Toasts', () => {
-  it('renderiza fallback institucional (incluindo Cabeçalho e Rodapé) quando sem sessão', async () => {
+  it('bloqueia qualquer conteúdo do CMS e redireciona para /login quando sem sessão (#35)', async () => {
+    window.history.replaceState(null, '', '/');
     vi.stubGlobal(
       'fetch',
       vi.fn(async (url: string | URL) => {
         if (String(url) === '/api/health') return mockJson({ status: 'ok' });
-        return mockJson({ error: 'MISSING_ACCESS_TOKEN', message: 'Autenticação obrigatória.' }, 401);
+        if (String(url) === '/api/auth/config') {
+          return mockJson({ mode: 'cloudflare', logoutUrl: '/cdn-cgi/access/logout' });
+        }
+        return mockJson(
+          { error: 'MISSING_ACCESS_TOKEN', message: 'Autenticação obrigatória via Cloudflare Access.' },
+          401,
+        );
       }),
     );
 
     render(<App />);
-    expect(screen.getByText(/Estude Marxismo — Painel Editorial/i)).toBeInTheDocument();
-    expect(screen.getByText(/Cabeçalho \(SiteHeader\)/i)).toBeInTheDocument();
-    expect(screen.getByText(/Rodapé \(SiteFooter\)/i)).toBeInTheDocument();
-    await waitFor(() => expect(screen.getByText(/Acesso protegido/i)).toBeInTheDocument());
+    const loginScreen = await screen.findByTestId('cms-login-screen');
+    expect(loginScreen).toBeInTheDocument();
+    expect(window.location.pathname).toBe('/login');
+    expect(screen.getByText(/Autenticação necessária/i)).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: /Entrar via Cloudflare Access/i })).toBeInTheDocument();
+    expect(screen.queryByRole('navigation', { name: 'Navegação do CMS' })).not.toBeInTheDocument();
+    expect(screen.queryByText(/Área Editorial/i)).not.toBeInTheDocument();
+    expect(screen.queryByText(/Cabeçalho \(SiteHeader\)/i)).not.toBeInTheDocument();
   });
 
   it('oculta seções restritas na barra superior para escritor e aplica filtros de busca/tipo', async () => {
@@ -344,7 +355,11 @@ describe('Fase 2.1, #19 e #20 (Conceito 3) — Navegação superior, RBAC, filtr
       target: { value: 'novo@estudemarxismo.com.br' },
     });
     fireEvent.change(screen.getByLabelText('Nome'), { target: { value: 'Novo Editor' } });
-    fireEvent.change(screen.getByLabelText('Papel'), { target: { value: 'revisor' } });
+    fireEvent.click(
+      within(screen.getByRole('radiogroup', { name: 'Papel' })).getByRole('radio', {
+        name: 'Revisor / Editor',
+      }),
+    );
     fireEvent.click(screen.getByRole('button', { name: 'Adicionar usuário' }));
     await waitFor(() => expect(screen.getByText('novo@estudemarxismo.com.br')).toBeInTheDocument());
 
@@ -802,5 +817,74 @@ describe('Fase 2.1, #19 e #20 (Conceito 3) — Navegação superior, RBAC, filtr
       expect(screen.getByDisplayValue('O Capital — Rascunho em andamento')).toBeInTheDocument(),
     );
     expect(createDraftSpy).not.toHaveBeenCalled();
+  });
+
+  it('limpa sessão e redireciona imediatamente para /login ao receber 401 durante o uso (#35)', async () => {
+    window.history.replaceState(null, '', '/');
+    const webmaster: User = {
+      id: 'u-wm',
+      email: 'webmaster@estudemarxismo.com.br',
+      name: 'Webmaster Inicial',
+      role: 'webmaster',
+      active: true,
+      createdAt: '2026-12-15T00:00:00Z',
+      updatedAt: '2026-12-15T00:00:00Z',
+    };
+    const draft: Draft = {
+      id: 'd-sec-1',
+      targetType: 'textos',
+      slug: 'a-guerra-civil-na-franca',
+      title: 'A Guerra Civil na França',
+      payload: { categoria_principal: 'historia-movimentos', autor: 'Karl Marx' },
+      bodyMdx: 'Texto.',
+      status: 'draft',
+      authorId: 'u-wm',
+      reviewerId: null,
+      prNumber: null,
+      prUrl: null,
+      createdAt: '2026-12-15T00:00:00Z',
+      updatedAt: '2026-12-15T00:00:00Z',
+    };
+
+    let sessionExpired = false;
+
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (url: string | URL) => {
+        const s = String(url);
+        if (s === '/api/health') return mockJson({ status: 'ok' });
+        if (s === '/api/auth/config') {
+          return mockJson({ mode: 'cloudflare', logoutUrl: '/cdn-cgi/access/logout' });
+        }
+        if (sessionExpired) {
+          return mockJson(
+            {
+              error: 'MISSING_ACCESS_TOKEN',
+              message: 'Autenticação obrigatória via Cloudflare Access.',
+            },
+            401,
+          );
+        }
+        if (s === '/api/me') return mockJson({ user: webmaster, permissions: ROLE_PERMISSIONS.webmaster });
+        if (s.startsWith('/api/drafts')) return mockJson({ drafts: [draft] });
+        return mockJson({});
+      }),
+    );
+
+    render(<App />);
+    expect(await screen.findByText('A Guerra Civil na França')).toBeInTheDocument();
+    const nav = screen.getByRole('navigation', { name: 'Navegação do CMS' });
+
+    // Sessão expira no servidor: próxima chamada autenticada retorna 401
+    sessionExpired = true;
+    fireEvent.click(within(nav).getByRole('button', { name: 'Equipe' }));
+
+    // Deve limpar tudo imediatamente e exibir apenas a tela de login em /login
+    expect(await screen.findByTestId('cms-login-screen')).toBeInTheDocument();
+    expect(window.location.pathname).toBe('/login');
+    expect(screen.queryByText('A Guerra Civil na França')).not.toBeInTheDocument();
+    expect(screen.queryByText('Webmaster Inicial')).not.toBeInTheDocument();
+    expect(screen.queryByRole('navigation', { name: 'Navegação do CMS' })).not.toBeInTheDocument();
+    expect(screen.getByText(/Autenticação obrigatória via Cloudflare Access/i)).toBeInTheDocument();
   });
 });

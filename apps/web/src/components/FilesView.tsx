@@ -22,6 +22,7 @@ import {
   type User,
 } from '@estudemarxismo/shared';
 import { ApiError, cmsApi } from '../lib/api.js';
+import { FilterBar, FormField, InlineConfirm } from './forms/index.js';
 import { useToast } from './ToastProvider.js';
 
 interface FilesViewProps {
@@ -37,6 +38,7 @@ export function FilesView({ currentUser }: FilesViewProps) {
   const [selectedKind, setSelectedKind] = useState<MediaKind | 'all' | 'deleted'>('all');
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
   const [search, setSearch] = useState('');
+  const [uploadAltText, setUploadAltText] = useState('');
   const [error, setError] = useState<string | null>(null);
 
   const viewingTrash = selectedKind === 'deleted';
@@ -68,7 +70,7 @@ export function FilesView({ currentUser }: FilesViewProps) {
 
     for (const file of files) {
       try {
-        const { asset } = await cmsApi.uploadMedia(file);
+        const { asset } = await cmsApi.uploadMedia(file, uploadAltText);
         setAssets((prev) => [asset, ...prev]);
         uploadedCount += 1;
       } catch (err) {
@@ -82,6 +84,7 @@ export function FilesView({ currentUser }: FilesViewProps) {
     }
 
     if (uploadedCount > 0) {
+      setUploadAltText('');
       notify({
         message:
           uploadedCount === 1
@@ -201,23 +204,41 @@ export function FilesView({ currentUser }: FilesViewProps) {
         </label>
       </div>
 
-      {/* Área de arrastar e soltar */}
-      <div
-        onDragOver={(e) => {
-          e.preventDefault();
-          setDragging(true);
-        }}
-        onDragLeave={() => setDragging(false)}
-        onDrop={handleDrop}
-        className={`rounded-xl border border-dashed px-5 py-4 text-center text-xs transition-colors ${
-          dragging
-            ? 'border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--accent)]'
-            : 'border-[var(--border-strong)] bg-[var(--surface-card)] text-[var(--ink-muted)]'
-        }`}
-      >
-        Arraste e solte arquivos aqui ou clique em <strong>Enviar arquivo</strong> — suporta imagens
-        (JPG, PNG, WebP, AVIF), GIFs animados, áudios (MP3, OGG, WAV, M4A), vídeos (MP4, WebM, MOV)
-        e documentos (PDF, PPT/PPTX, DOC/DOCX, XLS/XLSX, ODT, EPUB, ZIP).
+      {/* Área de legenda/alt-text opcional + arrastar e soltar */}
+      <div className="cms-card space-y-3 p-4">
+        <FormField
+          id="files-upload-alt"
+          label="Legenda / texto alternativo para o próximo envio"
+          hint="Opcional — melhora a acessibilidade das imagens e já preenche a legenda ao inserir no editor."
+        >
+          <input
+            id="files-upload-alt"
+            type="text"
+            disabled={uploading}
+            value={uploadAltText}
+            onChange={(e) => setUploadAltText(e.target.value)}
+            placeholder="Ex.: Barricada da Comuna de Paris (1871) ou Caderno de Estudos em PDF"
+            className="cms-input"
+          />
+        </FormField>
+
+        <div
+          onDragOver={(e) => {
+            e.preventDefault();
+            setDragging(true);
+          }}
+          onDragLeave={() => setDragging(false)}
+          onDrop={handleDrop}
+          className={`rounded-xl border border-dashed px-5 py-4 text-center text-xs transition-colors ${
+            dragging
+              ? 'border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--accent)]'
+              : 'border-[var(--border-control)] bg-[var(--surface-card)] text-[var(--ink-muted)]'
+          }`}
+        >
+          Arraste e solte arquivos aqui ou clique em <strong>Enviar arquivo</strong> — suporta imagens
+          (JPG, PNG, WebP, AVIF), GIFs animados, áudios (MP3, OGG, WAV, M4A), vídeos (MP4, WebM, MOV)
+          e documentos (PDF, PPT/PPTX, DOC/DOCX, XLS/XLSX, ODT, EPUB, ZIP).
+        </div>
       </div>
 
       <div className="cms-card overflow-hidden">
@@ -259,26 +280,44 @@ export function FilesView({ currentUser }: FilesViewProps) {
           </button>
         </div>
 
-        {/* Busca */}
-        <div className="border-b border-[var(--border-hairline)] p-4">
-          <label htmlFor="files-search" className="visually-hidden">
-            Buscar arquivos enviados
-          </label>
-          <div className="relative max-w-md">
-            <Search
-              className="pointer-events-none absolute top-1/2 left-3 h-3.5 w-3.5 -translate-y-1/2 text-[var(--ink-muted)]"
-              aria-hidden="true"
-            />
-            <input
-              id="files-search"
-              type="search"
-              value={search}
-              onChange={(e) => setSearch(e.target.value)}
-              placeholder="Buscar por nome ou extensão (ex.: pdf, mp4, comuna)..."
-              className="cms-input pl-9"
-            />
+        {/* Busca padronizada com landmark <search> */}
+        <FilterBar
+          ariaLabel="Filtrar arquivos da biblioteca"
+          totalCount={assets.length}
+          filteredCount={filtered.length}
+          itemSingular="arquivo"
+          itemPlural="arquivos"
+          hasActiveFilters={Boolean(search.trim()) || (selectedKind !== 'all' && !viewingTrash)}
+          onClearFilters={() => {
+            setSearch('');
+            if (!viewingTrash) setSelectedKind('all');
+          }}
+          className="border-b border-[var(--border-hairline)] p-4"
+          gridClassName="grid gap-3"
+        >
+          <div className="max-w-md">
+            <label htmlFor="files-search" className="visually-hidden">
+              Buscar arquivos enviados
+            </label>
+            <div className="relative">
+              <Search
+                className="pointer-events-none absolute top-1/2 left-3 h-3.5 w-3.5 -translate-y-1/2 text-[var(--ink-muted)]"
+                aria-hidden="true"
+              />
+              <input
+                id="files-search"
+                type="search"
+                value={search}
+                onChange={(e) => setSearch(e.target.value)}
+                autoCorrect="off"
+                autoCapitalize="none"
+                spellCheck={false}
+                placeholder="Buscar por nome, legenda ou extensão (ex.: pdf, mp4, comuna)..."
+                className="cms-input pl-9"
+              />
+            </div>
           </div>
-        </div>
+        </FilterBar>
 
         {error && (
           <p role="alert" className="border-b border-red-200 bg-red-50 px-5 py-3 text-sm text-red-800">
@@ -364,7 +403,19 @@ export function FilesView({ currentUser }: FilesViewProps) {
                       >
                         {asset.originalName}
                       </p>
-                      <p className="mt-0.5 flex items-center gap-1.5 font-mono text-[11px] text-[var(--ink-muted)]">
+                      {asset.altText ? (
+                        <p
+                          title={asset.altText}
+                          className="mt-1 line-clamp-2 text-xs leading-snug text-[var(--ink-secondary)]"
+                        >
+                          {asset.altText}
+                        </p>
+                      ) : (
+                        <p className="mt-1 text-[11px] italic text-[var(--ink-muted)]">
+                          Sem legenda / texto alternativo
+                        </p>
+                      )}
+                      <p className="mt-1 flex items-center gap-1.5 font-mono text-[11px] text-[var(--ink-muted)]">
                         {asset.kind === 'image' || asset.kind === 'gif' ? (
                           <ImageIcon className="h-3 w-3 shrink-0" aria-hidden="true" />
                         ) : asset.kind === 'video' ? (
@@ -394,25 +445,12 @@ export function FilesView({ currentUser }: FilesViewProps) {
                           </button>
                         )
                       ) : confirmDeleteId === asset.id ? (
-                        <div className="flex w-full items-center justify-between gap-1.5 rounded-lg border border-red-200 bg-red-50 px-2.5 py-1 text-xs">
-                          <span className="font-medium text-red-900">Mover para lixeira?</span>
-                          <div className="flex items-center gap-1.5">
-                            <button
-                              type="button"
-                              onClick={() => void handleDelete(asset)}
-                              className="rounded bg-red-700 px-2 py-0.5 font-semibold text-white hover:bg-red-800"
-                            >
-                              Confirmar
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => setConfirmDeleteId(null)}
-                              className="rounded border border-red-200 bg-white px-2 py-0.5 text-red-900 hover:bg-red-100"
-                            >
-                              Cancelar
-                            </button>
-                          </div>
-                        </div>
+                        <InlineConfirm
+                          message="Mover para lixeira?"
+                          onConfirm={() => void handleDelete(asset)}
+                          onCancel={() => setConfirmDeleteId(null)}
+                          className="w-full"
+                        />
                       ) : (
                         <>
                           <button

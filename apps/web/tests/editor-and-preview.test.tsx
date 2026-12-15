@@ -328,8 +328,16 @@ describe('Conceito 3 (Issues #8, #9, #19 e #20) — Estúdio Modular 50/50, Abas
     expect(parallelSwitch).toHaveAttribute('aria-checked', 'true');
     expect(within(surface).getByText(/Die Philosophen haben die Welt/)).toBeInTheDocument();
 
-    // 4. Salvar via atalho Ctrl+Enter no campo de título recombina imports ocultos + novo import TextoParalelo e dispara Toast
+    // 4. Salvar via atalho Ctrl+Enter no campo de título exige campos obrigatórios válidos; após confirmar direitos autorais, salva e recombina imports ocultos + novo import TextoParalelo e dispara Toast
     fireEvent.keyDown(within(mainColumn).getByLabelText('Título'), {
+      key: 'Enter',
+      ctrlKey: true,
+    });
+    expect(updatePayloads.length).toBe(0);
+    expect(screen.getByTestId('metadata-panel')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('checkbox'));
+    fireEvent.click(screen.getByRole('tab', { name: /Editor & Preview/i }));
+    fireEvent.keyDown(within(screen.getByTestId('editor-main-column')).getByLabelText('Título'), {
       key: 'Enter',
       ctrlKey: true,
     });
@@ -345,12 +353,18 @@ describe('Conceito 3 (Issues #8, #9, #19 e #20) — Estúdio Modular 50/50, Abas
     const toastRegion = screen.getByRole('region', { name: 'Notificações' });
     expect(within(toastRegion).getByText(/Rascunho salvo com sucesso/i)).toBeInTheDocument();
 
+    // Desmarca revisão de direitos autorais para validar o bloqueio de envio na etapa 8
+    fireEvent.click(screen.getByRole('tab', { name: /Ficha & Metadados/i }));
+    fireEvent.click(screen.getByRole('checkbox'));
+    fireEvent.click(screen.getByRole('tab', { name: /Editor & Preview/i }));
+
     // 5. Alternador dos 3 temas (Papel -> Arquivo Escuro -> Sépia)
-    expect(surface).toHaveAttribute('data-preview-theme', 'papel');
+    const refreshedSurface = screen.getByTestId('mdx-preview-surface');
+    expect(refreshedSurface).toHaveAttribute('data-preview-theme', 'papel');
     fireEvent.click(screen.getByRole('button', { name: 'Arquivo Escuro' }));
-    expect(surface).toHaveAttribute('data-preview-theme', 'escuro');
+    expect(refreshedSurface).toHaveAttribute('data-preview-theme', 'escuro');
     fireEvent.click(screen.getByRole('button', { name: 'Sépia' }));
-    expect(surface).toHaveAttribute('data-preview-theme', 'sepia');
+    expect(refreshedSurface).toHaveAttribute('data-preview-theme', 'sepia');
 
     // 6. Aba Código MDX oculta imports da caixa editável e Preview bloqueia XSS
     fireEvent.click(screen.getByRole('tab', { name: /Código MDX/i }));
@@ -705,6 +719,10 @@ describe('Conceito 3 (Issues #8, #9, #19 e #20) — Estúdio Modular 50/50, Abas
     const virtualDraft: Draft = {
       ...baseDraft,
       id: 'virtual:textos:a-guerra-civil-na-franca',
+      payload: {
+        ...baseDraft.payload,
+        revisao_direitos_autorais: true,
+      },
     };
 
     function VirtualHarness() {

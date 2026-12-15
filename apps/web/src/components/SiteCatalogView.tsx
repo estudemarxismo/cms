@@ -10,6 +10,7 @@ import {
   type Draft,
 } from '@estudemarxismo/shared';
 import { ApiError, cmsApi, type SiteContentEntry, type SiteContentSummary } from '../lib/api.js';
+import { FilterBar, InlineConfirm } from './forms/index.js';
 import { useToast } from './ToastProvider.js';
 
 const TYPE_LABELS: Record<ContentType, string> = {
@@ -269,7 +270,23 @@ export function SiteCatalogView({
           ))}
         </div>
 
-        <div className="grid gap-3 border-b border-[var(--border-hairline)] p-4 md:grid-cols-3">
+        <FilterBar
+          ariaLabel="Filtrar acervo publicado"
+          totalCount={items.length}
+          filteredCount={filtered.length}
+          itemSingular="conteúdo"
+          itemPlural="conteúdos"
+          hasActiveFilters={
+            Boolean(search.trim()) || categoryFilter !== 'all' || showInactive
+          }
+          onClearFilters={() => {
+            setSearch('');
+            setCategoryFilter('all');
+            setShowInactive(false);
+          }}
+          className="border-b border-[var(--border-hairline)] p-4"
+          gridClassName="grid gap-3 md:grid-cols-3"
+        >
           <div className="md:col-span-2">
             <label htmlFor="catalog-search" className="visually-hidden">
               Buscar no acervo publicado
@@ -284,6 +301,9 @@ export function SiteCatalogView({
                 type="search"
                 value={search}
                 onChange={(e) => setSearch(e.target.value)}
+                autoCorrect="off"
+                autoCapitalize="none"
+                spellCheck={false}
                 placeholder="Filtrar por título ou slug..."
                 className="cms-input pl-9"
               />
@@ -320,7 +340,7 @@ export function SiteCatalogView({
               Mostrar itens arquivados e excluídos (Soft Delete)
             </label>
           </div>
-        </div>
+        </FilterBar>
 
         {error && (
           <p role="alert" className="border-b border-red-200 bg-red-50 px-5 py-3 text-sm text-red-800">
@@ -405,25 +425,12 @@ export function SiteCatalogView({
                     aria-label={`Ações para ${item.title}`}
                   >
                     {isConfirmingDelete ? (
-                      <div className="flex items-center gap-1.5 rounded-lg border border-red-200 bg-red-50 px-2.5 py-1 text-xs">
-                        <span className="font-medium text-red-900">Soft delete?</span>
-                        <button
-                          type="button"
-                          disabled={copyingSlug === item.slug}
-                          onClick={() => void handleCloneToDraft(item, 'soft_delete')}
-                          className="rounded bg-red-700 px-2 py-0.5 font-semibold text-white hover:bg-red-800 disabled:opacity-50"
-                        >
-                          Confirmar
-                        </button>
-                        <button
-                          type="button"
-                          disabled={copyingSlug === item.slug}
-                          onClick={() => setConfirmDeleteSlug(null)}
-                          className="rounded border border-red-200 bg-white px-2 py-0.5 text-red-900 hover:bg-red-100"
-                        >
-                          Cancelar
-                        </button>
-                      </div>
+                      <InlineConfirm
+                        message="Soft delete?"
+                        disabled={copyingSlug === item.slug}
+                        onConfirm={() => void handleCloneToDraft(item, 'soft_delete')}
+                        onCancel={() => setConfirmDeleteSlug(null)}
+                      />
                     ) : (
                       <>
                         <button

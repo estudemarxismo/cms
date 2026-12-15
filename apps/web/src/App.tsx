@@ -44,11 +44,18 @@ import {
 } from '@estudemarxismo/shared';
 import { DraftHistoryTimeline } from './components/DraftHistoryTimeline.js';
 import { FilesView } from './components/FilesView.js';
+import {
+  FilterBar,
+  FormField,
+  InlineConfirm,
+  RejectReasonPanel,
+  buildDescribedBy,
+} from './components/forms/index.js';
 import { SiteCatalogView } from './components/SiteCatalogView.js';
 import { TextAnalysisEditor } from './components/TextAnalysisEditor.js';
 import { ToastProvider, useToast } from './components/ToastProvider.js';
 import { UsersView } from './components/UsersView.js';
-import { ApiError, cmsApi } from './lib/api.js';
+import { ApiError, cmsApi, onAuthFailure } from './lib/api.js';
 import { isPrimaryActionShortcut } from './lib/shortcuts.js';
 
 type ActiveSection = 'drafts' | 'catalog' | 'files' | 'review' | 'webmaster' | 'users';
@@ -111,6 +118,7 @@ function AppShell() {
   const { notify } = useToast();
   const [apiStatus, setApiStatus] = useState<'checking' | 'online' | 'offline'>('checking');
   const [session, setSession] = useState<MeResponse | null>(null);
+  const [sessionChecked, setSessionChecked] = useState(false);
   const [authConfig, setAuthConfig] = useState<AuthConfigResponse | null>(null);
   const [authNotice, setAuthNotice] = useState<string | null>(null);
   const [loggingOut, setLoggingOut] = useState(false);
@@ -129,8 +137,16 @@ function AppShell() {
   const [statusFilter, setStatusFilter] = useState<string>('all');
   const [activeDraft, setActiveDraft] = useState<Draft | null>(null);
   const [activeDraftIsVirtual, setActiveDraftIsVirtual] = useState(false);
+  const [activeDraftVirtualOrigin, setActiveDraftVirtualOrigin] = useState<'catalog' | 'new'>(
+    'catalog',
+  );
   const [editorSessionKey, setEditorSessionKey] = useState<string>('');
   const [editorInitialTab, setEditorInitialTab] = useState<'editor' | 'metadata'>('editor');
+  const [editorDirty, setEditorDirty] = useState(false);
+  const [pendingEditorLeave, setPendingEditorLeave] = useState<{
+    label: string;
+    action: () => void;
+  } | null>(null);
   const [busyDraftId, setBusyDraftId] = useState<string | null>(null);
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
   const [rejectingDraftId, setRejectingDraftId] = useState<string | null>(null);
@@ -149,6 +165,58 @@ function AppShell() {
     }
   }, []);
 
+  const closeActiveDraft = useCallback(() => {
+    setActiveDraft(null);
+    setActiveDraftIsVirtual(false);
+    setActiveDraftVirtualOrigin('catalog');
+    setEditorSessionKey('');
+    setEditorInitialTab('editor');
+    setEditorDirty(false);
+    setPendingEditorLeave(null);
+  }, []);
+
+  const redirectToLogin = useCallback(
+    (notice?: string | null) => {
+      setSession(null);
+      setSessionChecked(true);
+      closeActiveDraft();
+      setDrafts([]);
+      setDashboardError(null);
+      setHistoryTarget(null);
+      setConfirmDeleteId(null);
+      setRejectingDraftId(null);
+      setRejectReason('');
+      setActiveSection('drafts');
+      setStatusFilter('all');
+      setMobileMenuOpen(false);
+      setDevLoginError(null);
+      if (notice !== undefined) {
+        setAuthNotice(notice);
+      }
+      if (typeof window !== 'undefined' && window.location.pathname !== '/login') {
+        window.history.replaceState(null, '', '/login');
+      }
+    },
+    [closeActiveDraft],
+  );
+
+  useEffect(() => {
+    const unsubscribe = onAuthFailure((err) => {
+      redirectToLogin(err.message);
+      void loadAuthConfig();
+    });
+    return unsubscribe;
+  }, [redirectToLogin, loadAuthConfig]);
+
+  useEffect(() => {
+    if (!sessionChecked || typeof window === 'undefined') return;
+    if (!session && window.location.pathname !== '/login') {
+      window.history.replaceState(null, '', '/login');
+    } else if (session && window.location.pathname === '/login') {
+      window.history.replaceState(null, '', '/');
+    }
+  }, [session, sessionChecked]);
+
   useEffect(() => {
     fetch('/api/health')
       .then((res) => (res.ok ? setApiStatus('online') : setApiStatus('offline')))
@@ -160,15 +228,17 @@ function AppShell() {
       .me()
       .then((me) => {
         setSession(me);
+        setSessionChecked(true);
         setAuthNotice(null);
       })
       .catch((err) => {
-        setSession(null);
-        if (err instanceof ApiError && (err.status === 401 || err.status === 403)) {
-          setAuthNotice(err.message);
-        }
+        redirectToLogin(
+          err instanceof ApiError
+            ? err.message
+            : 'Autenticação obrigatória para acessar o painel editorial.',
+        );
       });
-  }, [loadAuthConfig]);
+  }, [loadAuthConfig, redirectToLogin]);
 
   function openPersistedDraft(draft: Draft, tab: 'editor' | 'metadata' = 'editor') {
     setActiveDraftIsVirtual(false);
@@ -177,11 +247,13 @@ function AppShell() {
     setActiveDraft(draft);
   }
 
-  function closeActiveDraft() {
-    setActiveDraft(null);
-    setActiveDraftIsVirtual(false);
-    setEditorSessionKey('');
-    setEditorInitialTab('editor');
+  function navigateWithEditorGuard(label: string, action: () => void) {
+    if (activeDraft && editorDirty) {
+      setMobileMenuOpen(false);
+      setPendingEditorLeave({ label, action });
+      return;
+    }
+    action();
   }
 
   async function handleLogout() {
@@ -192,14 +264,7 @@ function AppShell() {
         window.location.assign(res.logoutUrl || '/cdn-cgi/access/logout');
         return;
       }
-      setSession(null);
-      closeActiveDraft();
-      setDrafts([]);
-      setActiveSection('drafts');
-      setStatusFilter('all');
-      setMobileMenuOpen(false);
-      setDevLoginError(null);
-      setAuthNotice('Sessão encerrada. Escolha outro usuário abaixo para testar outro papel.');
+      redirectToLogin('Sessão encerrada. Faça login novamente para continuar.');
       await loadAuthConfig();
       notify({ message: 'Você saiu da sessão local.', tone: 'info' });
     } catch (err) {
@@ -265,37 +330,43 @@ function AppShell() {
     }
   }, [session, activeSection, loadDrafts]);
 
-  async function handleCreateNewDraft(targetType: 'textos' | 'analises') {
+  function handleCreateNewDraft() {
+    if (!session) return;
     setDashboardError(null);
-    try {
-      const suffix = Date.now().toString(36);
-      const { draft } = await cmsApi.createDraft({
-        targetType,
-        slug: `${targetType === 'textos' ? 'novo-texto' : 'nova-analise'}-${suffix}`,
-        title: targetType === 'textos' ? 'Novo Texto Clássico' : 'Nova Análise',
-        payload: {
-          titulo: targetType === 'textos' ? 'Novo Texto Clássico' : 'Nova Análise',
-          categoria_principal: 'materialismo-historico',
-          nivel_leitura: 'iniciante',
-          tempo_leitura_min: 10,
-          licenca: 'CC BY-SA 4.0',
-          fonte_nome: 'Redação Estude Marxismo',
-          revisao_direitos_autorais: false,
-          ...(targetType === 'analises' ? { tipo: 'guia' } : {}),
-        },
-        bodyMdx: '## Introdução\n\nEscreva aqui o texto introdutório.',
-      });
-      setDrafts((prev) => [draft, ...prev]);
-      openPersistedDraft(draft, 'editor');
-      notify({
-        message: `Rascunho "${draft.title}" criado.`,
-        tone: 'success',
-      });
-    } catch (err) {
-      const msg = err instanceof ApiError ? err.message : 'Erro ao criar rascunho.';
-      setDashboardError(msg);
-      notify({ message: msg, tone: 'error' });
-    }
+    const now = new Date().toISOString();
+    const suffix = Date.now().toString(36);
+    const slug = `novo-conteudo-${suffix}`;
+    const virtualKey = `virtual:new:${suffix}`;
+
+    setActiveDraftIsVirtual(true);
+    setActiveDraftVirtualOrigin('new');
+    setEditorSessionKey(virtualKey);
+    setEditorInitialTab('editor');
+    setActiveDraft({
+      id: virtualKey,
+      targetType: 'textos',
+      slug,
+      title: '',
+      payload: {
+        titulo: '',
+        categoria_principal: 'materialismo-historico',
+        nivel_leitura: 'iniciante',
+        tempo_leitura_min: 10,
+        licenca: 'CC BY-SA 4.0',
+        fonte_nome: 'Redação Estude Marxismo',
+        revisao_direitos_autorais: false,
+        status: 'rascunho',
+      },
+      bodyMdx: '',
+      status: 'draft',
+      authorId: session.user.id,
+      authorName: session.user.name,
+      reviewerId: null,
+      prNumber: null,
+      prUrl: null,
+      createdAt: now,
+      updatedAt: now,
+    });
   }
 
   async function handleListStatusAction(
@@ -388,17 +459,33 @@ function AppShell() {
     }
   }
 
-  const visibleDrafts = drafts.filter((d) => {
-    if (typeFilter !== 'all' && d.targetType !== typeFilter) return false;
+  const archivedDraftsCount = drafts.filter(
+    (d) => !d.deletedAt && d.status === 'archived',
+  ).length;
+
+  const scopedDrafts = drafts.filter((d) => {
     if (statusFilter === 'deleted') {
-      if (!d.deletedAt) return false;
-    } else {
-      if (d.deletedAt) return false;
-      if (statusFilter === 'all') {
-        if (activeSection !== 'review' && d.status === 'archived') return false;
-      } else if (d.status !== statusFilter) {
-        return false;
-      }
+      return Boolean(d.deletedAt);
+    }
+    if (d.deletedAt) return false;
+    if (statusFilter === 'archived') {
+      return d.status === 'archived';
+    }
+    if (activeSection !== 'review' && d.status === 'archived') {
+      return false;
+    }
+    return true;
+  });
+
+  const visibleDrafts = scopedDrafts.filter((d) => {
+    if (typeFilter !== 'all' && d.targetType !== typeFilter) return false;
+    if (
+      statusFilter !== 'all' &&
+      statusFilter !== 'deleted' &&
+      statusFilter !== 'archived' &&
+      d.status !== statusFilter
+    ) {
+      return false;
     }
     const cat = String(d.payload.categoria_principal ?? '');
     if (categoryFilter !== 'all' && cat !== categoryFilter) return false;
@@ -409,12 +496,35 @@ function AppShell() {
     return true;
   });
 
-  // Fallback institucional quando não autenticado (ex.: desenvolvimento local sem DEV_AUTH_EMAIL)
+  // Enquanto verifica sessão inicial, não exibe nenhum conteúdo ou estrutura do CMS
+  if (!sessionChecked) {
+    return (
+      <div
+        data-testid="cms-auth-checking"
+        className="flex min-h-screen items-center justify-center bg-[var(--bg-paper)] px-6 text-[var(--ink)]"
+      >
+        <div className="cms-card flex flex-col items-center gap-3 px-8 py-7 text-center">
+          <div className="flex h-10 w-10 items-center justify-center rounded-lg bg-[var(--accent-soft)] p-2">
+            <img src="/brand/logo-simbolo.svg" alt="" className="h-6 w-6" />
+          </div>
+          <p className="font-display text-base font-semibold">Estude Marxismo · CMS</p>
+          <p role="status" className="text-xs text-[var(--ink-muted)]">
+            Verificando sessão...
+          </p>
+        </div>
+      </div>
+    );
+  }
+
+  // Sem sessão ativa: usuário não vê nenhum conteúdo nem estrutura do CMS — apenas a tela de login (/login)
   if (!session) {
     return (
-      <div className="min-h-screen bg-[var(--bg-paper)] text-[var(--ink)]">
+      <div
+        data-testid="cms-login-screen"
+        className="flex min-h-screen flex-col bg-[var(--bg-paper)] text-[var(--ink)]"
+      >
         <header className="border-b border-[var(--border-hairline)] bg-[var(--surface-card)]">
-          <div className="mx-auto flex max-w-6xl items-center justify-between px-6 py-3.5">
+          <div className="mx-auto flex max-w-3xl items-center justify-between px-6 py-3.5">
             <div className="flex items-center gap-3">
               <div className="flex h-9 w-9 items-center justify-center rounded-lg bg-[var(--accent-soft)] p-1.5">
                 <img src="/brand/logo-simbolo.svg" alt="" className="h-6 w-6" />
@@ -423,7 +533,7 @@ function AppShell() {
                 <h1 className="font-display text-base font-semibold tracking-tight">
                   Estude Marxismo — Painel Editorial
                 </h1>
-                <p className="text-xs text-[var(--ink-muted)]">Atlas Dialético · CMS</p>
+                <p className="text-xs text-[var(--ink-muted)]">Atlas Dialético · Acesso restrito</p>
               </div>
             </div>
             <span className="inline-flex items-center gap-1.5 rounded-full border border-[var(--border-hairline)] bg-[var(--surface-pure)] px-3 py-1 font-mono text-xs">
@@ -441,41 +551,25 @@ function AppShell() {
           </div>
         </header>
 
-        <main className="mx-auto grid max-w-6xl gap-6 px-6 py-8 md:grid-cols-2">
+        <main className="mx-auto flex w-full max-w-2xl flex-1 flex-col justify-center gap-5 px-6 py-10">
           {authNotice && (
             <div
               role="status"
-              className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-950 md:col-span-2"
+              className="rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-950"
             >
-              <div>
-                <strong>Acesso protegido:</strong> {authNotice}
-              </div>
-              {authConfig?.mode === 'cloudflare' && (
-                <a
-                  href="/"
-                  className="inline-flex items-center gap-1.5 rounded-lg bg-[var(--accent)] px-3 py-1.5 text-xs font-semibold text-white hover:bg-[var(--accent-hover)]"
-                >
-                  <LogIn className="h-3.5 w-3.5" aria-hidden="true" />
-                  Entrar via Cloudflare Access
-                </a>
-              )}
+              <strong>Autenticação necessária:</strong> {authNotice}
             </div>
           )}
 
-          {authConfig?.mode === 'development' && (
-            <section
-              data-testid="dev-user-switcher"
-              className="cms-card p-6 md:col-span-2"
-            >
+          {authConfig?.mode === 'development' ? (
+            <section data-testid="dev-user-switcher" className="cms-card p-6">
               <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
                 <div>
                   <h2 className="font-display text-lg font-semibold">
                     Entrar no CMS (Modo Desenvolvimento)
                   </h2>
                   <p className="mt-0.5 text-sm text-[var(--ink-muted)]">
-                    Escolha um colaborador cadastrado para testar permissões de{' '}
-                    <strong>Webmaster</strong>, <strong>Editor</strong> ou <strong>Escritor</strong>{' '}
-                    sem reiniciar o servidor.
+                    Faça login com um colaborador cadastrado para acessar o painel editorial.
                   </p>
                 </div>
                 <span className="rounded-full border border-amber-200 bg-amber-50 px-2.5 py-0.5 font-mono text-[11px] font-medium text-amber-900">
@@ -529,21 +623,22 @@ function AppShell() {
                   void handleDevLogin(devLoginEmail);
                 }}
                 onKeyDown={(e) => {
+                  if (e.nativeEvent.isComposing) return;
                   if (isPrimaryActionShortcut(e) && signingInEmail === null) {
                     e.preventDefault();
                     e.stopPropagation();
                     void handleDevLogin(devLoginEmail);
                   }
                 }}
+                noValidate
                 className="mt-4 flex flex-wrap items-end gap-2.5"
               >
-                <div className="min-w-[240px] flex-1">
-                  <label
-                    htmlFor="dev-login-email"
-                    className="mb-1 block text-xs font-medium text-[var(--ink-muted)]"
-                  >
-                    Ou informe outro e-mail cadastrado
-                  </label>
+                <FormField
+                  id="dev-login-email"
+                  label="Ou informe outro e-mail cadastrado"
+                  error={devLoginError ?? undefined}
+                  className="min-w-[240px] flex-1"
+                >
                   <input
                     id="dev-login-email"
                     type="email"
@@ -552,84 +647,52 @@ function AppShell() {
                       setDevLoginEmail(e.target.value);
                       if (devLoginError) setDevLoginError(null);
                     }}
+                    autoComplete="email"
+                    autoCorrect="off"
+                    autoCapitalize="none"
+                    spellCheck={false}
+                    aria-invalid={devLoginError ? 'true' : 'false'}
+                    aria-describedby={buildDescribedBy('dev-login-email', {
+                      hasError: Boolean(devLoginError),
+                    })}
                     placeholder="colaborador@estudemarxismo.com.br"
                     className="cms-input"
                   />
-                </div>
+                </FormField>
                 <button
                   type="submit"
                   disabled={signingInEmail !== null}
                   title="Entrar com e-mail (Ctrl+Enter)"
-                  className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--border-strong)] bg-[var(--surface-pure)] px-3.5 py-2 text-xs font-semibold text-[var(--ink)] transition-colors hover:border-[var(--accent)] hover:text-[var(--accent)] disabled:opacity-60"
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--border-control)] bg-[var(--surface-pure)] px-3.5 py-2 text-xs font-semibold text-[var(--ink)] transition-colors hover:border-[var(--accent)] hover:text-[var(--accent)] disabled:opacity-60"
                 >
                   <LogIn className="h-3.5 w-3.5" aria-hidden="true" />
                   Entrar com e-mail
                 </button>
               </form>
-
-              {devLoginError && (
-                <p role="alert" className="mt-2.5 text-xs text-red-700">
-                  {devLoginError}
+            </section>
+          ) : (
+            <section className="cms-card space-y-4 p-7 text-center">
+              <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-xl bg-[var(--accent-soft)] p-2.5">
+                <img src="/brand/logo-simbolo.svg" alt="" className="h-7 w-7" />
+              </div>
+              <div className="space-y-1.5">
+                <h2 className="font-display text-xl font-semibold">Entrar no Painel Editorial</h2>
+                <p className="text-sm text-[var(--ink-muted)]">
+                  Este ambiente é restrito a colaboradores autenticados do Estude Marxismo. Nenhum
+                  conteúdo é exibido antes do login.
                 </p>
-              )}
+              </div>
+              <div className="pt-1">
+                <a
+                  href="/"
+                  className="inline-flex items-center gap-2 rounded-lg bg-[var(--accent)] px-5 py-2.5 text-sm font-semibold text-white transition-colors hover:bg-[var(--accent-hover)]"
+                >
+                  <LogIn className="h-4 w-4" aria-hidden="true" />
+                  Entrar via Cloudflare Access
+                </a>
+              </div>
             </section>
           )}
-
-          <section className="cms-card p-6">
-            <h2 className="mb-2 font-display text-lg font-semibold">Área Editorial</h2>
-            <p className="mb-4 text-sm text-[var(--ink-muted)]">
-              Criação e revisão de acervo com validação Zod e envio direto via Pull Request para{' '}
-              <code>estudemarxismo/site</code>.
-            </p>
-            <ul className="space-y-2 text-sm">
-              {CONTENT_TYPES.map((type) => (
-                <li
-                  key={type}
-                  className="flex items-center justify-between rounded-lg border border-[var(--border-hairline)] bg-[var(--surface-card)] px-3.5 py-2"
-                >
-                  <span>{CONTENT_LABELS[type]}</span>
-                  <span className="font-mono text-xs text-[var(--ink-muted)]">{type}</span>
-                </li>
-              ))}
-            </ul>
-          </section>
-
-          <section className="cms-card p-6">
-            <h2 className="mb-2 font-display text-lg font-semibold">Área do Webmaster</h2>
-            <p className="mb-4 text-sm text-[var(--ink-muted)]">
-              Gestão estrutural do portal: cabeçalho, rodapé, menus, categorias e páginas
-              institucionais.
-            </p>
-            <ul className="space-y-2 text-sm">
-              {WEBMASTER_AREAS.map((area) => (
-                <li
-                  key={area}
-                  className="flex items-center justify-between rounded-lg border border-[var(--border-hairline)] bg-[var(--surface-card)] px-3.5 py-2"
-                >
-                  <span>{WEBMASTER_LABELS[area]}</span>
-                  <span className="font-mono text-xs text-[var(--ink-muted)]">{area}</span>
-                </li>
-              ))}
-            </ul>
-          </section>
-
-          <section className="cms-card p-6 md:col-span-2">
-            <h2 className="mb-3 font-display text-lg font-semibold">Categorias do Atlas</h2>
-            <div className="flex flex-wrap gap-2">
-              {(Object.keys(CATEGORY_META) as CategoryId[]).map((id) => (
-                <span
-                  key={id}
-                  className="inline-flex items-center gap-2 rounded-full border border-[var(--border-hairline)] bg-[var(--surface-card)] px-3 py-1.5 text-xs font-medium"
-                >
-                  <span
-                    className="inline-block h-2.5 w-2.5 rounded-full"
-                    style={{ backgroundColor: CATEGORY_META[id].color }}
-                  />
-                  {CATEGORY_META[id].label}
-                </span>
-              ))}
-            </div>
-          </section>
         </main>
       </div>
     );
@@ -667,8 +730,10 @@ function AppShell() {
             <button
               type="button"
               onClick={() => {
-                closeActiveDraft();
-                setActiveSection('drafts');
+                navigateWithEditorGuard('Rascunhos', () => {
+                  closeActiveDraft();
+                  setActiveSection('drafts');
+                });
               }}
               className="flex shrink-0 items-center gap-2.5 rounded-lg py-1 pr-2 text-left transition-opacity hover:opacity-85 focus-visible:outline-2 focus-visible:outline-[var(--accent)]"
             >
@@ -700,8 +765,10 @@ function AppShell() {
                     type="button"
                     aria-current={isCurrent ? 'page' : undefined}
                     onClick={() => {
-                      closeActiveDraft();
-                      setActiveSection(id);
+                      navigateWithEditorGuard(label, () => {
+                        closeActiveDraft();
+                        setActiveSection(id);
+                      });
                     }}
                     className="cms-nav-link h-full px-3.5 text-sm font-medium"
                   >
@@ -761,7 +828,11 @@ function AppShell() {
               disabled={loggingOut}
               title="Sair / trocar usuário"
               aria-label="Sair do CMS"
-              onClick={() => void handleLogout()}
+              onClick={() =>
+                navigateWithEditorGuard('Sair do CMS', () => {
+                  void handleLogout();
+                })
+              }
               className="inline-flex h-8 items-center gap-1.5 rounded-full border border-[var(--border-hairline)] bg-[var(--surface-pure)] px-2.5 text-xs font-medium text-[var(--ink-secondary)] transition-colors hover:border-red-300 hover:bg-red-50 hover:text-red-700 disabled:opacity-60"
             >
               <LogOut className="h-3.5 w-3.5" aria-hidden="true" />
@@ -800,9 +871,11 @@ function AppShell() {
                     type="button"
                     aria-current={isCurrent ? 'page' : undefined}
                     onClick={() => {
-                      closeActiveDraft();
-                      setActiveSection(id);
-                      setMobileMenuOpen(false);
+                      navigateWithEditorGuard(label, () => {
+                        closeActiveDraft();
+                        setActiveSection(id);
+                        setMobileMenuOpen(false);
+                      });
                     }}
                     className={`flex items-center gap-2.5 rounded-lg px-3 py-2 text-left text-sm font-medium ${
                       isCurrent
@@ -818,7 +891,11 @@ function AppShell() {
               <button
                 type="button"
                 disabled={loggingOut}
-                onClick={() => void handleLogout()}
+                onClick={() =>
+                  navigateWithEditorGuard('Sair do CMS', () => {
+                    void handleLogout();
+                  })
+                }
                 className="mt-1 flex items-center gap-2.5 border-t border-[var(--border-hairline)] px-3 pt-2.5 pb-2 text-left text-sm font-medium text-red-700 hover:bg-red-50"
               >
                 <LogOut className="h-4 w-4" aria-hidden="true" />
@@ -839,8 +916,24 @@ function AppShell() {
             key={editorSessionKey || activeDraft.id}
             draft={activeDraft}
             currentUser={user}
+            existingDrafts={drafts}
             isVirtualDraft={activeDraftIsVirtual}
+            virtualOrigin={activeDraftVirtualOrigin}
             initialTab={editorInitialTab}
+            onDirtyChange={setEditorDirty}
+            pendingExternalLeave={
+              pendingEditorLeave
+                ? {
+                    label: pendingEditorLeave.label,
+                    onConfirm: () => {
+                      const next = pendingEditorLeave.action;
+                      setPendingEditorLeave(null);
+                      next();
+                    },
+                    onCancel: () => setPendingEditorLeave(null),
+                  }
+                : null
+            }
             onBack={() => {
               closeActiveDraft();
               void loadDrafts();
@@ -879,6 +972,7 @@ function AppShell() {
               const now = new Date().toISOString();
               const virtualKey = `virtual:${entry.type}:${entry.slug}`;
               setActiveDraftIsVirtual(true);
+              setActiveDraftVirtualOrigin('catalog');
               setEditorSessionKey(virtualKey);
               setEditorInitialTab('editor');
               setActiveDraft({
@@ -953,27 +1047,59 @@ function AppShell() {
               <div className="flex flex-wrap gap-2.5">
                 <button
                   type="button"
-                  onClick={() => void handleCreateNewDraft('analises')}
-                  className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--border-strong)] bg-[var(--surface-pure)] px-3.5 py-2 text-xs font-semibold text-[var(--ink)] transition-colors hover:border-[var(--accent)] hover:text-[var(--accent)]"
-                >
-                  <Plus className="h-3.5 w-3.5" aria-hidden="true" />
-                  Nova Análise
-                </button>
-                <button
-                  type="button"
-                  onClick={() => void handleCreateNewDraft('textos')}
+                  onClick={() => handleCreateNewDraft()}
                   className="inline-flex items-center gap-1.5 rounded-lg bg-[var(--accent)] px-4 py-2 text-xs font-semibold text-white transition-colors hover:bg-[var(--accent-hover)]"
                 >
                   <Plus className="h-3.5 w-3.5" aria-hidden="true" />
-                  Novo Texto Clássico
+                  Novo Conteúdo
                 </button>
               </div>
             </div>
 
-            {/* Barra de filtros unificada */}
-            <div className="cms-card grid gap-3 p-4 md:grid-cols-4">
+            {/* Barra de filtros unificada com landmark <search> */}
+            <FilterBar
+              ariaLabel="Filtrar rascunhos"
+              totalCount={scopedDrafts.length}
+              filteredCount={visibleDrafts.length}
+              itemSingular="rascunho"
+              itemPlural="rascunhos"
+              statusSuffix={
+                activeSection !== 'review' &&
+                statusFilter === 'all' &&
+                archivedDraftsCount > 0 ? (
+                  <span className="inline-flex items-center gap-1.5 text-[var(--ink-muted)]">
+                    <span aria-hidden="true">·</span>
+                    <span>
+                      {archivedDraftsCount}{' '}
+                      {archivedDraftsCount === 1 ? 'arquivado oculto' : 'arquivados ocultos'}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => setStatusFilter('archived')}
+                      className="font-medium text-[var(--accent)] underline decoration-[var(--accent)]/40 underline-offset-2 hover:decoration-[var(--accent)]"
+                    >
+                      Ver arquivados
+                    </button>
+                  </span>
+                ) : undefined
+              }
+              hasActiveFilters={
+                Boolean(searchQuery.trim()) ||
+                typeFilter !== 'all' ||
+                categoryFilter !== 'all' ||
+                statusFilter !== 'all'
+              }
+              onClearFilters={() => {
+                setSearchQuery('');
+                setTypeFilter('all');
+                setCategoryFilter('all');
+                setStatusFilter('all');
+              }}
+              className="cms-card p-4"
+              gridClassName="grid gap-3 md:grid-cols-4"
+            >
               <div>
-                <label htmlFor="filter-search" className="mb-1 block text-xs font-medium text-[var(--ink-muted)]">
+                <label htmlFor="filter-search" className="mb-1 block text-xs font-medium text-[var(--ink-secondary)]">
                   Buscar
                 </label>
                 <div className="relative">
@@ -986,6 +1112,9 @@ function AppShell() {
                     type="search"
                     value={searchQuery}
                     onChange={(e) => setSearchQuery(e.target.value)}
+                    autoCorrect="off"
+                    autoCapitalize="none"
+                    spellCheck={false}
                     placeholder="Título ou slug..."
                     className="cms-input pl-9"
                   />
@@ -993,7 +1122,7 @@ function AppShell() {
               </div>
 
               <div>
-                <label htmlFor="filter-type" className="mb-1 block text-xs font-medium text-[var(--ink-muted)]">
+                <label htmlFor="filter-type" className="mb-1 block text-xs font-medium text-[var(--ink-secondary)]">
                   Tipo
                 </label>
                 <select
@@ -1012,7 +1141,7 @@ function AppShell() {
               </div>
 
               <div>
-                <label htmlFor="filter-category" className="mb-1 block text-xs font-medium text-[var(--ink-muted)]">
+                <label htmlFor="filter-category" className="mb-1 block text-xs font-medium text-[var(--ink-secondary)]">
                   Categoria
                 </label>
                 <select
@@ -1031,7 +1160,7 @@ function AppShell() {
               </div>
 
               <div>
-                <label htmlFor="filter-status" className="mb-1 block text-xs font-medium text-[var(--ink-muted)]">
+                <label htmlFor="filter-status" className="mb-1 block text-xs font-medium text-[var(--ink-secondary)]">
                   Status editorial
                 </label>
                 <select
@@ -1040,7 +1169,7 @@ function AppShell() {
                   onChange={(e) => setStatusFilter(e.target.value)}
                   className="cms-input"
                 >
-                  <option value="all">Todos os status</option>
+                  <option value="all">Todos os ativos</option>
                   {EDITORIAL_STATUSES.map((st) => (
                     <option key={st} value={st}>
                       {STATUS_LABELS[st]}
@@ -1051,7 +1180,7 @@ function AppShell() {
                   )}
                 </select>
               </div>
-            </div>
+            </FilterBar>
 
             {dashboardError && (
               <p
@@ -1207,25 +1336,12 @@ function AppShell() {
                             aria-label={`Ações para ${d.title}`}
                           >
                             {isConfirmingDelete ? (
-                              <div className="flex items-center gap-1.5 rounded-lg border border-red-200 bg-red-50 px-2.5 py-1 text-xs">
-                                <span className="font-medium text-red-900">Excluir?</span>
-                                <button
-                                  type="button"
-                                  disabled={isBusy}
-                                  onClick={() => void handleListDeleteDraft(d)}
-                                  className="rounded bg-red-700 px-2 py-0.5 font-semibold text-white hover:bg-red-800 disabled:opacity-50"
-                                >
-                                  Confirmar
-                                </button>
-                                <button
-                                  type="button"
-                                  disabled={isBusy}
-                                  onClick={() => setConfirmDeleteId(null)}
-                                  className="rounded border border-red-200 bg-white px-2 py-0.5 text-red-900 hover:bg-red-100"
-                                >
-                                  Cancelar
-                                </button>
-                              </div>
+                              <InlineConfirm
+                                message="Excluir?"
+                                disabled={isBusy}
+                                onConfirm={() => void handleListDeleteDraft(d)}
+                                onCancel={() => setConfirmDeleteId(null)}
+                              />
                             ) : d.deletedAt ? (
                               <>
                                 <button
@@ -1412,79 +1528,26 @@ function AppShell() {
                         </div>
 
                         {isRejecting && actions.canRequestChanges && (
-                          <div
-                            data-testid={`list-reject-panel-${d.id}`}
-                            onKeyDown={(e) => {
-                              if (isPrimaryActionShortcut(e) && !isBusy) {
-                                e.preventDefault();
-                                e.stopPropagation();
-                                void handleListStatusAction(
-                                  d,
-                                  'changes_requested',
-                                  `"${d.title}" devolvido ao escritor com status "Ajustes solicitados".`,
-                                  rejectReason,
-                                );
-                              }
+                          <RejectReasonPanel
+                            id={`list-reject-reason-${d.id}`}
+                            testId={`list-reject-panel-${d.id}`}
+                            compact
+                            disabled={isBusy}
+                            value={rejectReason}
+                            onChange={setRejectReason}
+                            onCancel={() => {
+                              setRejectingDraftId(null);
+                              setRejectReason('');
                             }}
-                            className="rounded-xl border border-rose-200 bg-rose-50/70 p-3.5"
-                          >
-                            <label
-                              htmlFor={`list-reject-reason-${d.id}`}
-                              className="mb-1.5 block text-xs font-semibold text-rose-950"
-                            >
-                              Motivo da recusa / orientações para o escritor (opcional)
-                            </label>
-                            <textarea
-                              id={`list-reject-reason-${d.id}`}
-                              rows={3}
-                              value={rejectReason}
-                              onChange={(e) => setRejectReason(e.target.value)}
-                              placeholder="Descreva o que precisa ser ajustado (ex.: fonte, referências, revisão ortográfica ou termos do glossário)..."
-                              className="cms-input bg-white text-xs"
-                            />
-                            <div className="mt-2.5 flex flex-wrap items-center justify-between gap-2">
-                              <span className="text-[11px] text-rose-900/75">
-                                <kbd className="rounded border border-rose-200 bg-white px-1 py-0.5 font-mono text-[10px]">
-                                  Enter
-                                </kbd>{' '}
-                                quebra linha ·{' '}
-                                <kbd className="rounded border border-rose-200 bg-white px-1 py-0.5 font-mono text-[10px]">
-                                  Ctrl+Enter
-                                </kbd>{' '}
-                                confirma
-                              </span>
-                              <div className="flex flex-wrap items-center gap-2">
-                                <button
-                                  type="button"
-                                  disabled={isBusy}
-                                  onClick={() => {
-                                    setRejectingDraftId(null);
-                                    setRejectReason('');
-                                  }}
-                                  className="rounded-lg border border-[var(--border-hairline)] bg-white px-3 py-1.5 text-xs font-medium text-[var(--ink-secondary)] hover:bg-[var(--surface-subtle)]"
-                                >
-                                  Cancelar
-                                </button>
-                                <button
-                                  type="button"
-                                  disabled={isBusy}
-                                  title="Confirmar recusa (Ctrl+Enter)"
-                                  onClick={() =>
-                                    void handleListStatusAction(
-                                      d,
-                                      'changes_requested',
-                                      `"${d.title}" devolvido ao escritor com status "Ajustes solicitados".`,
-                                      rejectReason,
-                                    )
-                                  }
-                                  className="inline-flex items-center gap-1.5 rounded-lg bg-rose-700 px-3 py-1.5 text-xs font-semibold text-white transition-colors hover:bg-rose-800 disabled:opacity-60"
-                                >
-                                  <XCircle className="h-3.5 w-3.5" aria-hidden="true" />
-                                  Confirmar recusa
-                                </button>
-                              </div>
-                            </div>
-                          </div>
+                            onConfirm={() =>
+                              void handleListStatusAction(
+                                d,
+                                'changes_requested',
+                                `"${d.title}" devolvido ao escritor com status "Ajustes solicitados".`,
+                                rejectReason,
+                              )
+                            }
+                          />
                         )}
                       </li>
                     );

@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react';
-import { Plus, User, X } from 'lucide-react';
+import { AlertCircle, Plus, User, X } from 'lucide-react';
 import { formatAuthorsList, slugifyAuthorName, type AuthorRef } from '@estudemarxismo/shared';
 
 interface AuthorsListFieldProps {
@@ -7,7 +7,9 @@ interface AuthorsListFieldProps {
   onChange: (next: AuthorRef[]) => void;
   suggestions?: AuthorRef[];
   disabled?: boolean;
+  required?: boolean;
   error?: string;
+  onBlur?: () => void;
 }
 
 export function AuthorsListField({
@@ -15,7 +17,9 @@ export function AuthorsListField({
   onChange,
   suggestions = [],
   disabled = false,
+  required = true,
   error,
+  onBlur,
 }: AuthorsListFieldProps) {
   const [newAuthorName, setNewAuthorName] = useState('');
 
@@ -76,12 +80,19 @@ export function AuthorsListField({
   return (
     <div data-testid="authors-list-field" className="space-y-3 sm:col-span-2">
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <label
-          htmlFor="ed-autor"
-          className="block text-xs font-medium text-[var(--ink-secondary)]"
-        >
-          Autores da obra ({authors.length})
-        </label>
+        <div className="inline-flex items-baseline gap-0.5">
+          <label
+            htmlFor="ed-autor"
+            className="block text-xs font-medium text-[var(--ink-secondary)]"
+          >
+            Autores da obra ({authors.length})
+          </label>
+          {required && (
+            <span aria-hidden="true" className="text-xs font-semibold text-[var(--accent)]">
+              *
+            </span>
+          )}
+        </div>
         {formattedPreview && (
           <span className="text-[11px] text-[var(--ink-muted)]">
             Exibição: <strong className="font-medium text-[var(--ink)]">{formattedPreview}</strong>
@@ -116,6 +127,10 @@ export function AuthorsListField({
                 aria-label={`Slug do autor ${index + 1}`}
                 value={author.slug}
                 onChange={(e) => updateAuthor(index, { slug: e.target.value })}
+                onBlur={onBlur}
+                autoCorrect="off"
+                autoCapitalize="none"
+                spellCheck={false}
                 placeholder="karl-marx"
                 className="cms-input bg-white font-mono text-xs"
               />
@@ -146,7 +161,9 @@ export function AuthorsListField({
           disabled={disabled}
           value={newAuthorName}
           onChange={(e) => setNewAuthorName(e.target.value)}
+          onBlur={onBlur}
           onKeyDown={(e) => {
+            if (e.nativeEvent.isComposing) return;
             if (e.key === 'Enter' && !e.ctrlKey && !e.metaKey) {
               e.preventDefault();
               e.stopPropagation();
@@ -154,7 +171,9 @@ export function AuthorsListField({
             }
           }}
           placeholder="Adicionar autor (ex.: Friedrich Engels)..."
+          aria-required={required ? 'true' : undefined}
           aria-invalid={error ? 'true' : 'false'}
+          aria-describedby={error ? 'ed-autor-error' : undefined}
           className="cms-input min-w-[220px] flex-1"
         />
         <button
@@ -186,7 +205,12 @@ export function AuthorsListField({
         </div>
       )}
 
-      {error && <p className="text-xs text-red-700">{error}</p>}
+      {error && (
+        <p id="ed-autor-error" className="inline-flex items-start gap-1 text-xs font-medium text-red-700">
+          <AlertCircle className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+          <span>{error}</span>
+        </p>
+      )}
     </div>
   );
 }

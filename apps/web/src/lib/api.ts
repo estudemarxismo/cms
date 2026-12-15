@@ -48,6 +48,34 @@ export class ApiError extends Error {
   }
 }
 
+type AuthFailureListener = (error: ApiError) => void;
+const authFailureListeners = new Set<AuthFailureListener>();
+
+export function isSessionInvalidError(error: ApiError): boolean {
+  if (error.status === 401) return true;
+  if (
+    error.status === 403 &&
+    (error.code === 'USER_INACTIVE' || error.code === 'USER_NOT_PROVISIONED')
+  ) {
+    return true;
+  }
+  return false;
+}
+
+export function onAuthFailure(listener: AuthFailureListener): () => void {
+  authFailureListeners.add(listener);
+  return () => {
+    authFailureListeners.delete(listener);
+  };
+}
+
+function notifyAuthFailure(error: ApiError) {
+  if (!isSessionInvalidError(error)) return;
+  for (const listener of authFailureListeners) {
+    listener(error);
+  }
+}
+
 async function requestJson<T>(path: string, init?: RequestInit): Promise<T> {
   const res = await fetch(path, {
     ...init,
@@ -59,12 +87,16 @@ async function requestJson<T>(path: string, init?: RequestInit): Promise<T> {
 
   const data = (await res.json().catch(() => ({}))) as Record<string, unknown>;
   if (!res.ok) {
-    throw new ApiError(
+    const apiError = new ApiError(
       res.status,
       typeof data.error === 'string' ? data.error : 'API_ERROR',
       typeof data.message === 'string' ? data.message : `Erro HTTP ${res.status}`,
       (data.fieldErrors ?? data.issues) as Record<string, string[]> | undefined,
     );
+    if (path !== '/api/auth/dev-login') {
+      notifyAuthFailure(apiError);
+    }
+    throw apiError;
   }
   return data as T;
 }
@@ -176,11 +208,13 @@ export const cmsApi = {
     });
     const data = (await res.json().catch(() => ({}))) as Record<string, unknown>;
     if (!res.ok) {
-      throw new ApiError(
+      const apiError = new ApiError(
         res.status,
         typeof data.error === 'string' ? data.error : 'UPLOAD_ERROR',
         typeof data.message === 'string' ? data.message : `Erro HTTP ${res.status}`,
       );
+      notifyAuthFailure(apiError);
+      throw apiError;
     }
     return data as { asset: MediaAsset };
   },
