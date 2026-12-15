@@ -4,9 +4,11 @@ import {
   CONTENT_TYPES,
   USER_ROLES,
   WEBMASTER_AREAS,
+  resolveContentRelativePath,
+  validateSiteContentPayload,
 } from '../src/index.js';
 
-describe('@estudemarxismo/shared contratos base', () => {
+describe('@estudemarxismo/shared contratos base e schemas do site', () => {
   it('define os 3 papéis editoriais e administrativos esperados', () => {
     expect(USER_ROLES).toEqual(['escritor', 'revisor', 'webmaster']);
   });
@@ -16,5 +18,74 @@ describe('@estudemarxismo/shared contratos base', () => {
     expect(WEBMASTER_AREAS).toContain('header');
     expect(WEBMASTER_AREAS).toContain('footer');
     expect(Object.keys(CATEGORY_META)).toHaveLength(6);
+    expect(CATEGORY_META['questao-nacional-colonial']).toBeDefined();
+  });
+
+  it('resolve corretamente caminhos relativos .mdx e .json compatíveis com estudemarxismo/site', () => {
+    expect(resolveContentRelativePath('textos', 'manifesto-comunista')).toBe(
+      'src/content/textos/pt-br/manifesto-comunista.mdx',
+    );
+    expect(resolveContentRelativePath('glossario', 'mais-valia')).toBe(
+      'src/content/glossario/pt-br/mais-valia.mdx',
+    );
+    expect(resolveContentRelativePath('trilhas', 'introducao-marxismo')).toBe(
+      'src/content/trilhas/pt-br/introducao-marxismo.json',
+    );
+    expect(resolveContentRelativePath('timeline', '1848-manifesto')).toBe(
+      'src/content/timeline/pt-br/1848-manifesto.json',
+    );
+  });
+
+  it('valida regras de proveniência (MIA + revisão de direitos autorais) e quizzes de trilhas', () => {
+    const missingMiaUrl = validateSiteContentPayload('glossario', {
+      termo: 'Mais-valia',
+      definicao_curta: 'Valor excedente produzido pelo trabalhador não remunerado pelo capital.',
+      categoria_principal: 'economia-politica',
+      status: 'publicado',
+      licenca: 'CC BY-SA 4.0',
+      fonte_nome: 'Marxists Internet Archive (MIA)',
+      revisao_direitos_autorais: false,
+    });
+
+    expect(missingMiaUrl.success).toBe(false);
+    if (!missingMiaUrl.success) {
+      expect(missingMiaUrl.fieldErrors.revisao_direitos_autorais?.[0]).toContain(
+        'revisao_direitos_autorais: true',
+      );
+      expect(missingMiaUrl.fieldErrors.fonte_url?.[0]).toContain('fonte_url é obrigatória');
+    }
+
+    const invalidQuiz = validateSiteContentPayload('trilhas', {
+      titulo: 'Trilha Inicial',
+      resumo: 'Percurso introdutório ao materialismo histórico.',
+      perfil: 'total-iniciante',
+      ritmo_sugerido: '15 min/dia',
+      tempo_total_min: 45,
+      categoria_principal: 'materialismo-historico',
+      licenca: 'CC BY-SA 4.0',
+      fonte_nome: 'Redação Estude Marxismo',
+      revisao_direitos_autorais: true,
+      etapas: [
+        {
+          ordem: 1,
+          titulo: 'Etapa 1',
+          ref: 'manifesto-comunista',
+          tempo_min: 20,
+          objetivo: 'Compreender luta de classes.',
+          quiz: {
+            pergunta: 'Qual é o motor da história segundo o Manifesto?',
+            opcoes: ['A luta de classes', 'A geografia'],
+            resposta_correta: 3, // índice fora do range
+            explicacao: 'A abertura do capítulo I afirma que a história é a história da luta de classes.',
+          },
+        },
+      ],
+    });
+    expect(invalidQuiz.success).toBe(false);
+    if (!invalidQuiz.success) {
+      expect(invalidQuiz.fieldErrors['etapas.0.quiz.resposta_correta']?.[0]).toContain(
+        'índice válido',
+      );
+    }
   });
 });

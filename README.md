@@ -9,12 +9,21 @@ Painel editorial e administrativo sob medida para o portal [`estudemarxismo/site
 - **Contratos (`packages/shared`):** schemas Zod, papéis (`escritor`, `revisor`, `webmaster`), tipos de conteúdo e áreas do Webmaster (`header`, `footer`, `navigation`, `categories`, `faq`).
 - **Infraestrutura (`docker-compose.yml`):** container `cms` + `cloudflared` (Cloudflare Tunnel sem portas abertas na VPS Oracle), protegido por **Cloudflare Access (Zero Trust)**.
 
+## Status das Fases
+
+- **Fase 0 — Fundação & Infraestrutura:** concluída (`central.estudemarxismo.com.br` publicado via Coolify `Dockerfile` atrás do Cloudflare Access + One-time PIN).
+- **Fase 1 — Auth, SQLite & Motor Git/Zod:** concluída:
+  - Autenticação via `Cf-Access-Jwt-Assertion` (JWKS com `jose`) + RBAC (`escritor`, `revisor`, `webmaster`).
+  - Banco SQLite (`node:sqlite` + `drizzle-orm/sqlite-proxy`) com tabelas `users`, `drafts`, `review_comments` e `audit_logs`.
+  - Contratos Zod sincronizados com `estudemarxismo/site` em `packages/shared/src/site-schemas.ts`.
+  - Clone local gerenciado (`SiteRepoService`), serialização `.mdx`/`.json`, trabalho isolado em `git worktree` e abertura/sincronização de Pull Requests via GitHub App (`/api/site/*`, `/api/drafts/:id/publish`, `/api/drafts/:id/sync-pr`).
+
 ## Desenvolvimento local
 
 ```bash
 npm install
 npm run build
-npm run dev:api   # http://localhost:3000
+npm run dev:api   # http://localhost:3000 (configure DEV_AUTH_EMAIL no .env para teste local)
 npm run dev:web   # http://localhost:5173 (proxy /api -> :3000)
 ```
 

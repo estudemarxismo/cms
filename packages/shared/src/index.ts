@@ -42,13 +42,15 @@ export function isWebmasterTarget(targetType: DraftTargetType): targetType is We
   return (WEBMASTER_AREAS as readonly string[]).includes(targetType);
 }
 
+export * from './site-schemas.js';
+
 export const CATEGORIES = [
   'materialismo-historico',
   'economia-politica',
   'filosofia-dialetica',
   'historia-movimentos',
   'teoria-critica',
-  'questao-nacional',
+  'questao-nacional-colonial',
 ] as const;
 export type CategoryId = (typeof CATEGORIES)[number];
 export const CategorySchema = z.enum(CATEGORIES);
@@ -59,7 +61,7 @@ export const CATEGORY_META: Record<CategoryId, { label: string; color: string }>
   'filosofia-dialetica': { label: 'Filosofia & Dialética', color: '#B37A00' },
   'historia-movimentos': { label: 'História & Movimentos', color: '#1F6A4A' },
   'teoria-critica': { label: 'Teoria Crítica', color: '#5A3278' },
-  'questao-nacional': { label: 'Questão Nacional & Colonial', color: '#A34317' },
+  'questao-nacional-colonial': { label: 'Questão Nacional & Colonial', color: '#A34317' },
 };
 
 export interface RolePermissions {

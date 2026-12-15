@@ -13,8 +13,12 @@ import {
 import type { AccessTokenVerifier } from './auth/cloudflare-access.js';
 import { createAuthMiddleware } from './auth/middleware.js';
 import { createDatabase, type CmsDatabase } from './db/client.js';
+import type { GitHubPublisherClient } from './git/github-app.js';
+import type { SiteRepoService } from './git/site-repo.js';
 import { createAuditRouter } from './routes/audit.js';
 import { createDraftsRouter } from './routes/drafts.js';
+import { createPublishRouter } from './routes/publish.js';
+import { createSiteContentRouter } from './routes/site-content.js';
 import { createUsersRouter } from './routes/users.js';
 import type { AppEnv } from './types.js';
 
@@ -23,6 +27,9 @@ export interface CreateAppOptions {
   verifier?: AccessTokenVerifier;
   nodeEnv?: string;
   devAuthEmail?: string;
+  siteRepo?: SiteRepoService;
+  githubClient?: GitHubPublisherClient;
+  runAstroCheck?: boolean;
 }
 
 export function createApp(options: CreateAppOptions = {}) {
@@ -64,6 +71,8 @@ export function createApp(options: CreateAppOptions = {}) {
   app.use('/api/drafts/*', authMiddleware);
   app.use('/api/audit-logs', authMiddleware);
   app.use('/api/audit-logs/*', authMiddleware);
+  app.use('/api/site', authMiddleware);
+  app.use('/api/site/*', authMiddleware);
 
   app.get('/api/me', (c) => {
     const user = c.get('user');
@@ -74,8 +83,18 @@ export function createApp(options: CreateAppOptions = {}) {
   });
 
   app.route('/api/users', createUsersRouter(db));
+  app.route(
+    '/api/drafts',
+    createPublishRouter({
+      db,
+      siteRepo: options.siteRepo,
+      githubClient: options.githubClient,
+      runAstroCheck: options.runAstroCheck,
+    }),
+  );
   app.route('/api/drafts', createDraftsRouter(db));
   app.route('/api/audit-logs', createAuditRouter(db));
+  app.route('/api/site', createSiteContentRouter(options.siteRepo));
 
   const webDist = resolve(process.cwd(), 'apps/web/dist');
   if (existsSync(webDist)) {
