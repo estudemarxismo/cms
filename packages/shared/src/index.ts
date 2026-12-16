@@ -108,7 +108,7 @@ export type ApiHealth = z.infer<typeof ApiHealthSchema>;
 
 export const UserSchema = z.object({
   id: z.string(),
-  email: z.string().email(),
+  email: z.email(),
   name: z.string().min(1),
   role: UserRoleSchema,
   active: z.boolean(),
@@ -118,7 +118,7 @@ export const UserSchema = z.object({
 export type User = z.infer<typeof UserSchema>;
 
 export const CreateUserInputSchema = z.object({
-  email: z.string().trim().toLowerCase().email('Informe um e-mail válido.'),
+  email: z.string().trim().toLowerCase().pipe(z.email('Informe um e-mail válido.')),
   name: z.string().trim().min(2, 'O nome deve ter pelo menos 2 caracteres.').max(120),
   role: UserRoleSchema,
   active: z.boolean().optional().default(true),
@@ -166,7 +166,7 @@ export const DraftSchema = z.object({
   targetType: DraftTargetTypeSchema,
   slug: SlugSchema,
   title: z.string().min(1),
-  payload: z.record(z.unknown()),
+  payload: z.record(z.string(), z.unknown()),
   bodyMdx: z.string(),
   status: EditorialStatusSchema,
   authorId: z.string(),
@@ -178,7 +178,7 @@ export const DraftSchema = z.object({
   reviewerName: z.string().nullable().optional(),
   lastReviewedAt: z.string().nullable().optional(),
   prNumber: z.number().int().positive().nullable(),
-  prUrl: z.string().url().nullable(),
+  prUrl: z.url().nullable(),
   latestReviewComment: ReviewCommentSchema.nullable().optional(),
   deletedAt: z.string().nullable().optional(),
   deletedBy: z.string().nullable().optional(),
@@ -221,7 +221,7 @@ export const CreateDraftInputSchema = z.object({
   targetType: DraftTargetTypeSchema,
   slug: SlugSchema,
   title: z.string().trim().min(2, 'O título deve ter pelo menos 2 caracteres.').max(200),
-  payload: z.record(z.unknown()).default({}),
+  payload: z.record(z.string(), z.unknown()).default({}),
   bodyMdx: z.string().default(''),
   templateCode: z.string().trim().min(1).max(80).optional(),
 });
@@ -231,7 +231,7 @@ export const UpdateDraftInputSchema = z
   .object({
     slug: SlugSchema.optional(),
     title: z.string().trim().min(2).max(200).optional(),
-    payload: z.record(z.unknown()).optional(),
+    payload: z.record(z.string(), z.unknown()).optional(),
     bodyMdx: z.string().optional(),
     templateCode: z.string().trim().min(1).max(80).nullable().optional(),
     expectedVersion: z.number().int().positive().optional(),
@@ -249,7 +249,7 @@ export const TransitionDraftStatusInputSchema = z.object({
   status: EditorialStatusSchema,
   comment: z.string().trim().max(2000).optional(),
   prNumber: z.number().int().positive().optional(),
-  prUrl: z.string().url().optional(),
+  prUrl: z.url().optional(),
 });
 export type TransitionDraftStatusInput = z.infer<typeof TransitionDraftStatusInputSchema>;
 
@@ -265,7 +265,7 @@ export const AuditLogSchema = z.object({
   action: z.string(),
   entityType: z.string(),
   entityId: z.string(),
-  metadata: z.record(z.unknown()),
+  metadata: z.record(z.string(), z.unknown()),
   createdAt: z.string(),
 });
 export type AuditLog = z.infer<typeof AuditLogSchema>;
@@ -456,7 +456,7 @@ export const ContentTemplateSchema = z.object({
   description: z.string(),
   astroComponentKey: z.string().min(2).max(120),
   previewThumbnailMediaId: z.string().nullable().optional(),
-  optionsSchema: z.record(z.unknown()).nullable().optional(),
+  optionsSchema: z.record(z.string(), z.unknown()).nullable().optional(),
   isDefault: z.boolean(),
   isActive: z.boolean(),
   createdAt: z.string(),
@@ -483,7 +483,7 @@ export const PageTemplateSchema = z.object({
   description: z.string(),
   astroComponentKey: z.string().min(2).max(120),
   previewThumbnailMediaId: z.string().nullable().optional(),
-  optionsSchema: z.record(z.unknown()).nullable().optional(),
+  optionsSchema: z.record(z.string(), z.unknown()).nullable().optional(),
   isDefault: z.boolean(),
   isActive: z.boolean(),
   slots: z.array(PageTemplateSlotSchema),
@@ -501,7 +501,7 @@ export const PageRevisionBlockInputSchema = z.object({
   mediaAssetId: z.string().nullable().optional(),
   ctaLabel: z.string().trim().max(120).nullable().optional(),
   ctaHref: z.string().trim().max(500).nullable().optional(),
-  config: z.record(z.unknown()).nullable().optional(),
+  config: z.record(z.string(), z.unknown()).nullable().optional(),
   position: z.number().int().nonnegative().default(0),
   isVisible: z.boolean().default(true),
 });
@@ -529,7 +529,7 @@ export const CreatePageInputSchema = z.object({
   metaDescription: z.string().trim().max(320).nullable().optional(),
   ogImageMediaId: z.string().nullable().optional(),
   noindex: z.boolean().default(false),
-  templateOptions: z.record(z.unknown()).nullable().optional(),
+  templateOptions: z.record(z.string(), z.unknown()).nullable().optional(),
   blocks: z.array(PageRevisionBlockInputSchema).default([]),
 });
 export type CreatePageInput = z.infer<typeof CreatePageInputSchema>;
@@ -548,7 +548,7 @@ export const UpdatePageInputSchema = z
     metaDescription: z.string().trim().max(320).nullable().optional(),
     ogImageMediaId: z.string().nullable().optional(),
     noindex: z.boolean().optional(),
-    templateOptions: z.record(z.unknown()).nullable().optional(),
+    templateOptions: z.record(z.string(), z.unknown()).nullable().optional(),
     blocks: z.array(PageRevisionBlockInputSchema).optional(),
     expectedVersion: z.number().int().positive().optional(),
   })

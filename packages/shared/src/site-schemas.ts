@@ -121,10 +121,10 @@ export function parseAuthorsFromPayload(payload: Record<string, unknown>): Autho
 
 const provenanceFields = {
   status: z.enum(STATUS_CONTEUDO).default('publicado'),
-  deleted_at: z.string().datetime().optional(),
+  deleted_at: z.iso.datetime().optional(),
   licenca: z.enum(LICENCAS),
   fonte_nome: z.string().min(2, 'Informe o nome da fonte.'),
-  fonte_url: z.string().url('Informe uma URL válida em fonte_url.').optional(),
+  fonte_url: z.url('Informe uma URL válida em fonte_url.').optional(),
   tradutores: z.array(z.string().min(1)).default([]),
   transcritores_mia: z.array(z.string().min(1)).default([]),
   revisao_direitos_autorais: z.boolean(),
@@ -141,7 +141,7 @@ function refineProvenance(
 ) {
   if (data.status === 'publicado' && data.revisao_direitos_autorais !== true) {
     ctx.addIssue({
-      code: z.ZodIssueCode.custom,
+      code: 'custom',
       path: ['revisao_direitos_autorais'],
       message:
         'Conteúdo com status "publicado" exige revisao_direitos_autorais: true (POLITICA_VERSOES_SEGURANCA.md, Seção 9).',
@@ -150,7 +150,7 @@ function refineProvenance(
 
   if (isMiaSource(data.fonte_nome) && !data.fonte_url) {
     ctx.addIssue({
-      code: z.ZodIssueCode.custom,
+      code: 'custom',
       path: ['fonte_url'],
       message:
         'fonte_url é obrigatória quando a fonte for o Marxists Internet Archive (MIA).',
@@ -178,7 +178,7 @@ const externalResourceSchema = z.object({
   title: z.string().min(3),
   source: z.string().min(2),
   description: z.string().min(10),
-  href: z.string().url(),
+  href: z.url(),
   duration: z.string().min(2).optional(),
 });
 
@@ -229,7 +229,7 @@ const trilhaQuizSchema = z
   .superRefine((quiz, ctx) => {
     if (quiz.resposta_correta >= quiz.opcoes.length) {
       ctx.addIssue({
-        code: z.ZodIssueCode.custom,
+        code: 'custom',
         path: ['resposta_correta'],
         message: 'resposta_correta deve apontar para um índice válido em opcoes.',
       });
@@ -267,7 +267,7 @@ export const trilhaSchema = z
     for (const etapa of data.etapas) {
       if (seenOrders.has(etapa.ordem)) {
         ctx.addIssue({
-          code: z.ZodIssueCode.custom,
+          code: 'custom',
           path: ['etapas'],
           message: `Ordem duplicada (${etapa.ordem}) em etapas da trilha.`,
         });
@@ -413,7 +413,7 @@ export const timelineSchema = z
       data.explorador_isotype.horas_necessarias >= data.explorador_isotype.total_horas
     ) {
       ctx.addIssue({
-        code: z.ZodIssueCode.custom,
+        code: 'custom',
         path: ['explorador_isotype', 'horas_necessarias'],
         message: 'horas_necessarias deve ser menor que total_horas no diagrama ISOTYPE de jornada.',
       });

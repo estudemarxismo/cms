@@ -2,6 +2,8 @@
 
 Documento vivo com as decisões globais de interface, comportamento de edição, autenticação e reaproveitamento de componentes consolidadas até as Issues `#31`, `#34` e `#35`.
 
+> **Convenção de registro de decisões:** toda decisão **global** de arquitetura, modelagem de dados, UX/UI ou padrão de componentes deve ser registrada como um **ADR numerado** em `docs/adr/` (formato `adr-NNNN-<slug>.md`, imutável após aprovação; mudança de rumo = novo ADR marcando o anterior como *Superseded*). Ver [adr/README.md](./adr/README.md) e [adr/TEMPLATE.md](./adr/TEMPLATE.md). Padrão de documentação exigido pelo dono (16/12/2026).
+
 ## 1. Biblioteca de Componentes Compartilhados (`apps/web/src/components/forms/`)
 
 Sempre reutilize os primitivos exportados em `apps/web/src/components/forms/index.ts` antes de criar novos controles de formulário ou modais/confirmações:

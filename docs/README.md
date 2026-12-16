@@ -4,8 +4,19 @@ Este diretório reúne as definições globais consolidadas de arquitetura, mode
 
 | Documento | Escopo |
 | :--- | :--- |
+| [../AGENTS.md](../AGENTS.md) | Guia de orientação completo para agentes de IA: regras do projeto, arquitetura integrada (`cms` + `site`), decisões consolidadas, comandos e fluxo de trabalho em Issues/Kanban. |
 | [arquitetura-cms.md](./arquitetura-cms.md) | Arquitetura geral do CMS, stack (`Hono` + `Drizzle/SQLite` + `React/Vite`), fluxos de publicação via GitHub PR e infraestrutura. |
 | [modelagem-dados-der.md](./modelagem-dados-der.md) | Modelagem relacional de dados (DER), entidades, relacionamentos e contratos do banco SQLite. |
 | [identidade-visual-estudio-modular.md](./identidade-visual-estudio-modular.md) | Diretrizes de interface e identidade visual (*Estúdio Modular* / Conceito 3). |
 | [auditoria-ux-formularios.md](./auditoria-ux-formularios.md) | Auditoria de UX de formulários, acessibilidade, validação e especificação dos lotes P0/P1/P2. |
 | [padroes-componentes-e-decisoes.md](./padroes-componentes-e-decisoes.md) | Inventário de `components/forms/*` e decisões consolidadas de criação, salvamento, teclado (`Esc`) e autenticação (`#31`, `#34`, `#35`). |
+
+## ADRs (Architecture Decision Records)
+
+Toda **decisão global** de arquitetura, modelagem de dados, UX/UI ou padrão de componentes deve virar um **ADR numerado** em `docs/adr/` — padrão de documentação exigido pelo dono (16/12/2026). Um ADR aprovado é **imutável**; mudança de rumo gera um novo ADR e marca o anterior como *Superseded*.
+
+| Documento | Escopo |
+| :--- | :--- |
+| [adr/README.md](./adr/README.md) | Convenção de ADRs: nomenclatura (`adr-NNNN-<slug>.md`), status, imutabilidade e índice de ADRs. |
+| [adr/TEMPLATE.md](./adr/TEMPLATE.md) | Formato padrão de um ADR (Status, Data, Contexto, Decisão, Alternativas, Consequências, Riscos). |
+| [adr/adr-0001-extracao-shared.md](./adr/adr-0001-extracao-shared.md) | ADR-0001 — Extração de `@estudemarxismo/shared` para o repositório `estudemarxismo/schemas` (**Aprovado**, 16/12/2026). |

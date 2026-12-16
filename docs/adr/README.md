@@ -1,0 +1,38 @@
+# ADRs — Architecture Decision Records (`estudemarxismo/cms`)
+
+Este diretório guarda os **ADRs** (*Architecture Decision Records*) do projeto **Estude Marxismo**.
+
+> **Padrão de documentação exigido pelo dono (Pedro), 16/12/2026:** *"esse é o tipo de documentação que deve ser persistida no repo."* Toda **decisão global** — de arquitetura, modelagem de dados, UX/UI ou padrão de componentes — deve virar um ADR numerado neste diretório, e **não** ficar apenas no histórico de conversas, issues ou cards do Kanban.
+
+## Por que ADRs
+
+Os documentos em `docs/` descrevem o **estado atual** (arquitetura, DER, identidade visual, padrões). Um ADR descreve uma **decisão pontual no tempo**: por que foi tomada, o que se considerou e quais foram as consequências. Juntos, dão rastreabilidade completa ("por que isto é assim?").
+
+## Convenção
+
+- **Nome do arquivo:** `adr-NNNN-<slug>.md` (ex.: `adr-0001-extracao-shared.md`).
+  - `NNNN` = número sequencial com 4 dígitos, começando em `0001`, **nunca reutilizado**.
+  - `<slug>` = resumo curto em kebab-case.
+- **Local:** sempre em `docs/adr/`.
+- **Numeração:** o próximo número é o maior existente + 1. Consulte a tabela abaixo antes de criar.
+- **Estrutura obrigatória:** `Status`, `Data`, `Contexto`, `Decisão`, `Alternativas consideradas`, `Consequências` (use `TEMPLATE.md`).
+- **Imutabilidade:** um ADR **aprovado é imutável**. Não reescreva a decisão nem apague a seção de alternativas.
+  - **Mudança de rumo** = criar um **novo ADR** e, no antigo, alterar o `Status` para
+    `Superseded by adr-NNNN` (marcando também no novo: `Supersedes adr-NNNN`).
+  - Correções factuais/typos são permitidas; **a decisão não muda**.
+- **Status válidos:** `Proposto` · `Aprovado (DD/MM/AAAA)` · `Rejeitado` · `Superseded by adr-NNNN`.
+  - Um ADR só muda para `Aprovado` após aprovação explícita do dono (guardrail do `AGENTS.md`: nada de commit/publicação sem aprovação).
+
+## Índice de ADRs
+
+| ADR | Título | Status | Data |
+| :--- | :--- | :--- | :--- |
+| [adr-0001](./adr-0001-extracao-shared.md) | Extração de `@estudemarxismo/shared` para o repositório `estudemarxismo/schemas` | Aprovado (16/12/2026) | 16/12/2026 |
+
+## Como criar um ADR
+
+1. Copie `TEMPLATE.md` para `docs/adr/adr-NNNN-<slug>.md` (próximo número livre).
+2. Preencha todas as seções. Registre as **alternativas realmente consideradas** e o **porquê** da escolha.
+3. Abra a discussão/aprovação (Issue/card Kanban) e, após o aval do dono, ajuste o `Status` para `Aprovado (DD/MM/AAAA)`.
+4. Adicione uma linha à tabela **Índice de ADRs** acima.
+5. Referencie o ADR no `docs/README.md` e, quando pertinente, nos documentos de `docs/` afetados.
