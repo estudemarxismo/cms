@@ -11,6 +11,18 @@ Este diretório reúne as definições globais consolidadas de arquitetura, mode
 | [auditoria-ux-formularios.md](./auditoria-ux-formularios.md) | Auditoria de UX de formulários, acessibilidade, validação e especificação dos lotes P0/P1/P2. |
 | [padroes-componentes-e-decisoes.md](./padroes-componentes-e-decisoes.md) | Inventário de `components/forms/*` e decisões consolidadas de criação, salvamento, teclado (`Esc`) e autenticação (`#31`, `#34`, `#35`). |
 | [RECONSTRUCAO.md](./RECONSTRUCAO.md) | Guia de reconstrução do CMS **do zero ao deploy**: pré-requisitos, setup local, tabela de envs, estrutura, fluxo Git/PR, autenticação, deploy e troubleshooting. |
+
+## Runbooks (operação)
+
+Procedimentos **executáveis por quem não escreveu o código**: pré-requisitos → passos com comandos literais → como saber que deu certo → rollback → quem chamar. Fase 6 / issue **#67**.
+
+| Documento | Escopo |
+| :--- | :--- |
+| [runbooks/deploy-rollback.md](./runbooks/deploy-rollback.md) | Deploy e rollback do **CMS** no **Coolify** (Dockerfile/compose): deploy normal, metadados de versão, verificação por `/api/health` + `/api/version`, rollback de imagem, janela e comunicação. |
+| [runbooks/backup-restore.md](./runbooks/backup-restore.md) | Backup e restore do **SQLite**: dump consistente (`.backup`/`VACUUM INTO`), cuidado com **WAL**, onde guardar, restore validado (contagens/migrações). Nota: rotina automatizada = issue **#16**. |
+| [runbooks/incidentes.md](./runbooks/incidentes.md) | Tabela **sintoma → diagnóstico → ação** para os incidentes conhecidos (500/5xx, `503 PUBLISHER_NOT_CONFIGURED`, `astro_check`, webhook sem entrega, DB locked, health degraded, deploy vermelho, disco, cert, auth). |
+| [runbooks/github-app.md](./runbooks/github-app.md) | Configuração completa do **GitHub App** (permissões, webhook, secret, validação de assinatura) e teste **end-to-end** de PR + webhook. |
+| [runbooks/rotacao-segredos.md](./runbooks/rotacao-segredos.md) | **Rotação de segredos** (App key, webhook secret, alerta, túnel, registry): ordem, onde trocar (Coolify env + GitHub secrets), verificação pós-rotação e rollback. |
 | [runbook-observabilidade.md](./runbook-observabilidade.md) | Runbook de observabilidade e alertas (Fase 4.9 / #59): o que é monitorado, onde chegam os alertas, como testar, rotação de credenciais, diagnóstico e escalonamento. |
 
 ## ADRs (Architecture Decision Records)
