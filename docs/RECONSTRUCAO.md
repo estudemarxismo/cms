@@ -13,7 +13,7 @@ O **Estude Marxismo CMS** é o painel editorial e administrativo do portal [`est
 Duas partes, um único container em produção:
 
 - **`apps/web`** — front-end React 19 + Vite + Tailwind 4 (identidade *Atlas Dialético*). Em dev roda em `:5173`; em produção é servido como estático **pela própria API** (`apps/api/src/app.ts:274`).
-- **`apps/api`** — back-end Node 24 + Hono + SQLite (`node:sqlite` + `drizzle-orm/sqlite-proxy`) + motor Git/Zod (`apps/api/src/index.ts:110`).
+- **`apps/api`** — back-end Node 24 + Hono + SQLite (`node:sqlite` + `drizzle-orm/sqlite-proxy`) + motor Git/Zod (`apps/api/src/index.ts:88`).
 
 ### Diagrama as-built
 
@@ -262,7 +262,7 @@ O `owner`/`repo` são fixos em `estudemarxismo/site` (`apps/api/src/index.ts:77`
 O `SiteRepoService` mantém um clone de trabalho em `SITE_REPO_PATH` (`apps/api/src/index.ts:88`):
 
 - Se não existir `.git`, faz `git clone --branch main <remote> <path>`; senão `fetch` + `checkout main` + `reset --hard FETCH_HEAD` (`apps/api/src/git/site-repo.ts:208`).
-- O remoto clonado é a **URL limpa** — o token **nunca** é gravado em `.git/config` (`apps/api/src/git/site-repo.ts:92`).
+- O remoto clonado é a **URL limpa** — o token **nunca** é gravado em `.git/config` (`apps/api/src/git/site-repo.ts:211`).
 - **Mutex por caminho** (`withRepoLock`): operações Git no mesmo clone são serializadas; clones distintos seguem em paralelo (`apps/api/src/git/site-repo.ts:100`).
 
 ### 5.3 Publish (branch + commit + PR)
