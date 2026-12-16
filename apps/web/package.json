@@ -9,7 +9,7 @@
     "typecheck": "tsc -p tsconfig.json --noEmit"
   },
   "dependencies": {
-    "@estudemarxismo/shared": "1.0.0",
+    "@estudemarxismo/shared": "1.0.1",
     "@tiptap/extension-link": "^3.35.2",
     "@tiptap/extension-placeholder": "^3.35.2",
     "@tiptap/pm": "^3.35.2",
