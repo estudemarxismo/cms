@@ -83,6 +83,20 @@ export async function resolveCategoryIdBySlug(db: CmsDatabase, rawSlug: unknown)
   return fallback.id;
 }
 
+/**
+ * Resolve-or-create idempotente e livre de race (Etapa 0.5 / Issue #40).
+ *
+ * Padrão: `INSERT … ON CONFLICT DO NOTHING` + `SELECT` de reconciliação, em vez
+ * do antigo SELECT→INSERT que sob concorrência gerava `UNIQUE constraint failed`.
+ *
+ * Nota sobre o índice único parcial (`WHERE deleted_at IS NULL`): a sintaxe do
+ * SQLite aceita alvo parcial (`ON CONFLICT(slug) WHERE deleted_at IS NULL DO NOTHING`),
+ * mas o drizzle-orm 0.45 gera a cláusula fora de ordem (`… DO NOTHING WHERE …`),
+ * que é SQL inválido (`near "where": syntax error` — verificado empiricamente).
+ * Solução adotada: `ON CONFLICT DO NOTHING` sem alvo, que abrange TODOS os
+ * índices únicos da tabela — inclusive os parciais. A idempotência é garantida
+ * pela releitura logo em seguida.
+ */
 export async function resolveOrCreateSourceId(
   db: CmsDatabase,
   rawName: unknown,
@@ -113,8 +127,18 @@ export async function resolveOrCreateSourceId(
       createdAt: now,
       updatedAt: now,
     })
+    .onConflictDoNothing()
     .run();
-  return id;
+
+  const resolved = await db
+    .select({ id: sources.id })
+    .from(sources)
+    .where(and(eq(sources.slug, slug), isNull(sources.deletedAt)))
+    .get();
+  if (!resolved) {
+    throw new Error(`Falha ao resolver a fonte "${slug}" (slug ativo não encontrado).`);
+  }
+  return resolved.id;
 }
 
 export async function resolveOrCreateAuthorId(
@@ -140,8 +164,18 @@ export async function resolveOrCreateAuthorId(
       createdAt: now,
       updatedAt: now,
     })
+    .onConflictDoNothing()
     .run();
-  return id;
+
+  const resolved = await db
+    .select({ id: authors.id })
+    .from(authors)
+    .where(and(eq(authors.slug, slug), isNull(authors.deletedAt)))
+    .get();
+  if (!resolved) {
+    throw new Error(`Falha ao resolver o autor "${slug}" (slug ativo não encontrado).`);
+  }
+  return resolved.id;
 }
 
 export async function resolveOrCreateContributorId(
@@ -168,8 +202,18 @@ export async function resolveOrCreateContributorId(
       createdAt: now,
       updatedAt: now,
     })
+    .onConflictDoNothing()
     .run();
-  return id;
+
+  const resolved = await db
+    .select({ id: contributors.id })
+    .from(contributors)
+    .where(and(eq(contributors.slug, slug), isNull(contributors.deletedAt)))
+    .get();
+  if (!resolved) {
+    throw new Error(`Falha ao resolver o colaborador "${slug}" (slug ativo não encontrado).`);
+  }
+  return resolved.id;
 }
 
 export async function resolveContentTemplateId(
@@ -231,6 +275,8 @@ export async function resolveOrCreateTargetContentItem(
     .get();
   if (anyType) return anyType.id;
 
+  // Stub idempotente: `ON CONFLICT DO NOTHING` cobre o índice único parcial
+  // `uq_content_items_active_slug (content_type, language_code, slug) WHERE deleted_at IS NULL`.
   const id = generateUuidV7();
   await db
     .insert(contentItems)
@@ -244,8 +290,38 @@ export async function resolveOrCreateTargetContentItem(
       createdAt: now,
       updatedAt: now,
     })
+    .onConflictDoNothing()
     .run();
-  return id;
+
+  // Reconciliação: mesmo tipo primeiro, depois qualquer tipo no mesmo idioma.
+  const resolved =
+    (await db
+      .select({ id: contentItems.id })
+      .from(contentItems)
+      .where(
+        and(
+          eq(contentItems.contentType, preferredType),
+          eq(contentItems.languageCode, languageCode),
+          eq(contentItems.slug, cleanSlug),
+          isNull(contentItems.deletedAt),
+        ),
+      )
+      .get()) ??
+    (await db
+      .select({ id: contentItems.id })
+      .from(contentItems)
+      .where(
+        and(
+          eq(contentItems.languageCode, languageCode),
+          eq(contentItems.slug, cleanSlug),
+          isNull(contentItems.deletedAt),
+        ),
+      )
+      .get());
+  if (!resolved) {
+    throw new Error(`Falha ao resolver o content_item alvo "${cleanSlug}" (stub não encontrado).`);
+  }
+  return resolved.id;
 }
 
 function extractMediaFilenames(bodyMdx: string, audioUrl?: string | null): string[] {

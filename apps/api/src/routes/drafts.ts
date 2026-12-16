@@ -1,4 +1,4 @@
-import { and, asc, desc, eq, inArray, isNull, ne } from 'drizzle-orm';
+import { and, asc, desc, eq, inArray, isNull, ne, sql } from 'drizzle-orm';
 import { Hono } from 'hono';
 import {
   CreateDraftInputSchema,
@@ -46,6 +46,42 @@ import {
 import type { AppEnv } from '../types.js';
 
 const OPEN_WORKFLOW_STATUSES = ['draft', 'in_review', 'changes_requested', 'pr_open'] as const;
+
+/**
+ * Fila de transação `BEGIN IMMEDIATE … COMMIT/ROLLBACK` (Etapa 0.5 / Issue #40).
+ *
+ * O app usa UMA única conexão `node:sqlite` (síncrona). Dois `BEGIN IMMEDIATE`
+ * simultâneos na mesma conexão disparam `cannot start a transaction within a
+ * transaction` (verificado empiricamente). A fila (mutex in-process) garante que
+ * a seção crítica — ler `MAX(revision_number)` e inserir a revisão — nunca
+ * intercale entre requisições concorrentes, eliminando a race que gerava
+ * `UNIQUE constraint failed` (HTTP 500) na alocação de `revision_number`.
+ */
+let immediateTransactionQueue: Promise<unknown> = Promise.resolve();
+
+function withImmediateTransaction<T>(db: CmsDatabase, task: () => Promise<T>): Promise<T> {
+  const run = async (): Promise<T> => {
+    await db.run(sql`BEGIN IMMEDIATE`);
+    try {
+      const result = await task();
+      await db.run(sql`COMMIT`);
+      return result;
+    } catch (error) {
+      try {
+        await db.run(sql`ROLLBACK`);
+      } catch {
+        // rollback best-effort: a fila já garante que não há transação pendente
+      }
+      throw error;
+    }
+  };
+  const next = immediateTransactionQueue.then(run, run);
+  immediateTransactionQueue = next.then(
+    () => undefined,
+    () => undefined,
+  );
+  return next;
+}
 
 function mapCommentRow(
   row: ReviewCommentRow,
@@ -200,6 +236,8 @@ export function createDraftsRouter(db: CmsDatabase) {
           : 'rascunho';
 
       if (!item) {
+        // Issue #40: criação idempotente (ON CONFLICT DO NOTHING cobre o índice
+        // único parcial uq_content_items_active_slug) + releitura.
         const itemId = generateUuidV7();
         await db
           .insert(contentItems)
@@ -213,8 +251,20 @@ export function createDraftsRouter(db: CmsDatabase) {
             createdAt: now,
             updatedAt: now,
           })
+          .onConflictDoNothing()
           .run();
-        item = (await db.select().from(contentItems).where(eq(contentItems.id, itemId)).get())!;
+        item = (await db
+          .select()
+          .from(contentItems)
+          .where(
+            and(
+              eq(contentItems.contentType, contentType),
+              eq(contentItems.languageCode, languageCode),
+              eq(contentItems.slug, parsed.data.slug),
+              isNull(contentItems.deletedAt),
+            ),
+          )
+          .get())!;
       } else {
         // Garante Decisão #1: no máximo 1 revisão ativa aberta por conteúdo
         const openRev = await db
@@ -242,13 +292,6 @@ export function createDraftsRouter(db: CmsDatabase) {
         }
       }
 
-      const existingRevs = await db
-        .select({ revisionNumber: contentRevisions.revisionNumber })
-        .from(contentRevisions)
-        .where(eq(contentRevisions.contentItemId, item.id))
-        .all();
-      const nextRevNumber = existingRevs.reduce((max, r) => Math.max(max, r.revisionNumber), 0) + 1;
-
       const categoryId = await resolveCategoryIdBySlug(
         db,
         payload.categoria_principal ?? payload.categoria,
@@ -266,29 +309,41 @@ export function createDraftsRouter(db: CmsDatabase) {
             : '';
 
       const revisionId = generateUuidV7();
-      await db
-        .insert(contentRevisions)
-        .values({
-          id: revisionId,
-          contentItemId: item.id,
-          revisionNumber: nextRevNumber,
-          baseRevisionId: item.publishedRevisionId ?? null,
-          contentTemplateId,
-          workflowStatus: 'draft',
-          version: 1,
-          title: parsed.data.title,
-          summary,
-          bodyMdx: parsed.data.bodyMdx,
-          categoryId,
-          licenseCode,
-          sourceId,
-          sourceUrl: typeof payload.fonte_url === 'string' ? payload.fonte_url : null,
-          copyrightReviewed: payload.revisao_direitos_autorais === true,
-          createdBy: user.id,
-          createdAt: now,
-          updatedAt: now,
-        })
-        .run();
+      // Issue #40: leitura de MAX(revision_number) + INSERT da revisão em transação
+      // `BEGIN IMMEDIATE`, serializada por `withImmediateTransaction` para impedir a
+      // race de concorrência (`UNIQUE constraint failed` em content_revisions).
+      const nextRevNumber = await withImmediateTransaction(db, async () => {
+        const existingRevs = await db
+          .select({ revisionNumber: contentRevisions.revisionNumber })
+          .from(contentRevisions)
+          .where(eq(contentRevisions.contentItemId, item.id))
+          .all();
+        const number = existingRevs.reduce((max, r) => Math.max(max, r.revisionNumber), 0) + 1;
+        await db
+          .insert(contentRevisions)
+          .values({
+            id: revisionId,
+            contentItemId: item.id,
+            revisionNumber: number,
+            baseRevisionId: item.publishedRevisionId ?? null,
+            contentTemplateId,
+            workflowStatus: 'draft',
+            version: 1,
+            title: parsed.data.title,
+            summary,
+            bodyMdx: parsed.data.bodyMdx,
+            categoryId,
+            licenseCode,
+            sourceId,
+            sourceUrl: typeof payload.fonte_url === 'string' ? payload.fonte_url : null,
+            copyrightReviewed: payload.revisao_direitos_autorais === true,
+            createdBy: user.id,
+            createdAt: now,
+            updatedAt: now,
+          })
+          .run();
+        return number;
+      });
 
       await syncContentRevisionChildren(db, {
         revisionId,
@@ -348,6 +403,7 @@ export function createDraftsRouter(db: CmsDatabase) {
       .get();
 
     if (!page) {
+      // Issue #40: criação idempotente (índice único parcial uq_pages_active_route) + releitura.
       const pageId = generateUuidV7();
       await db
         .insert(pages)
@@ -362,8 +418,19 @@ export function createDraftsRouter(db: CmsDatabase) {
           createdAt: now,
           updatedAt: now,
         })
+        .onConflictDoNothing()
         .run();
-      page = (await db.select().from(pages).where(eq(pages.id, pageId)).get())!;
+      page = (await db
+        .select()
+        .from(pages)
+        .where(
+          and(
+            eq(pages.languageCode, 'pt-br'),
+            eq(pages.routePath, routePath),
+            isNull(pages.deletedAt),
+          ),
+        )
+        .get())!;
     } else {
       const openRev = await db
         .select({ id: pageRevisions.id })
@@ -388,35 +455,38 @@ export function createDraftsRouter(db: CmsDatabase) {
       }
     }
 
-    const existingRevs = await db
-      .select({ revisionNumber: pageRevisions.revisionNumber })
-      .from(pageRevisions)
-      .where(eq(pageRevisions.pageId, page.id))
-      .all();
-    const nextRevNumber = existingRevs.reduce((max, r) => Math.max(max, r.revisionNumber), 0) + 1;
-
     const revisionId = generateUuidV7();
-    await db
-      .insert(pageRevisions)
-      .values({
-        id: revisionId,
-        pageId: page.id,
-        revisionNumber: nextRevNumber,
-        baseRevisionId: page.publishedRevisionId ?? null,
-        pageTemplateId: wmTpl.id,
-        templateOptionsJson: JSON.stringify({
-          webmasterArea: parsed.data.targetType,
-          payload,
-        }),
-        workflowStatus: 'draft',
-        version: 1,
-        title: parsed.data.title,
-        bodyMdx: parsed.data.bodyMdx,
-        createdBy: user.id,
-        createdAt: now,
-        updatedAt: now,
-      })
-      .run();
+    // Issue #40: MAX(revision_number) + INSERT da revisão de página sob
+    // `BEGIN IMMEDIATE` (serializado por withImmediateTransaction).
+    await withImmediateTransaction(db, async () => {
+      const existingRevs = await db
+        .select({ revisionNumber: pageRevisions.revisionNumber })
+        .from(pageRevisions)
+        .where(eq(pageRevisions.pageId, page.id))
+        .all();
+      const nextRevNumber = existingRevs.reduce((max, r) => Math.max(max, r.revisionNumber), 0) + 1;
+      await db
+        .insert(pageRevisions)
+        .values({
+          id: revisionId,
+          pageId: page.id,
+          revisionNumber: nextRevNumber,
+          baseRevisionId: page.publishedRevisionId ?? null,
+          pageTemplateId: wmTpl.id,
+          templateOptionsJson: JSON.stringify({
+            webmasterArea: parsed.data.targetType,
+            payload,
+          }),
+          workflowStatus: 'draft',
+          version: 1,
+          title: parsed.data.title,
+          bodyMdx: parsed.data.bodyMdx,
+          createdBy: user.id,
+          createdAt: now,
+          updatedAt: now,
+        })
+        .run();
+    });
 
     await recordRevisionEvent(db, {
       pageId: page.id,
