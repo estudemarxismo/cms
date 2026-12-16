@@ -229,7 +229,20 @@ deploy limpo (impasse com o `depends_on`). O payload do health raso anterior
 com a API degradada (503) o indicador do painel passa a "offline" — comportamento
 desejado, já que o CMS está de fato indisponível.
 
-**5. Auditoria imutável** (migração **`0006`**). `audit_logs` e `revision_events` passam
+**5. `/api/version`** (`apps/api/src/version.ts`, issue #64). Rota **pública** (sem
+Cloudflare Access, registrada ao lado de `/api/health`) que responde *qual commit
+está no ar*: `{version, commit, builtAt, env}`. `version` vem de `APP_VERSION`
+(fallback: `version` do `package.json`); `commit`/`builtAt` são injetados no **build
+Docker** via `APP_COMMIT_SHA`/`APP_BUILT_AT` (`Dockerfile` `ARG`/`ENV` +
+`docker-compose.yml` `build.args`) e viram **`null`** quando ausentes — **nunca
+inventados**. O SHA é sanitizado (hex de 7–40 → 7 primeiros, senão `null`) e `env`
+reflete `NODE_ENV` sanitizado (`production`/`development`). `Cache-Control: public,
+max-age=60` evita polling. O painel (`AppVersionFooter`) consome o endpoint **uma
+única vez no boot do shell** e esconde o rodapé em qualquer falha. Expor o SHA é
+decisão consciente: é dado de rastreabilidade (não segredo, sem PII) e acelera o
+diagnóstico pós-deploy.
+
+**6. Auditoria imutável** (migração **`0006`**). `audit_logs` e `revision_events` passam
 a rejeitar `UPDATE`/`DELETE` por 4 triggers `BEFORE UPDATE`/`BEFORE DELETE` com
 `RAISE(ABORT, …)`. O código já só fazia `INSERT`/`SELECT`, mas nada **impedia** que um
 `UPDATE`/`DELETE` futuro (cascade, script de manutenção, endpoint novo) reescrevesse o

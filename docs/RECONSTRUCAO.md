@@ -220,7 +220,7 @@ estudemarxismo-cms/
 
 ### API — mapa de rotas
 
-Montadas em `apps/api/src/app.ts`. Públicas: `GET /api/health` (`:75`), `GET /api/meta` (`:86`), `GET /api/auth/config` (`:112`), `POST /api/auth/logout` (`:141`), `POST /api/auth/dev-login` (`:161`, só dev), `POST /api/webhooks/github` (`:265`, autenticada por assinatura).
+Montadas em `apps/api/src/app.ts`. Públicas: `GET /api/health` (`:83`), `GET /api/version` (`:97`, metadados de build — issue #64), `GET /api/meta` (`:102`), `GET /api/auth/config` (`:128`), `POST /api/auth/logout` (`:157`), `POST /api/auth/dev-login` (`:177`, só dev), `POST /api/webhooks/github` (`:281`, autenticada por assinatura).
 
 Protegidas por JWT do Cloudflare Access + RBAC (middleware em `apps/api/src/app.ts:219`):
 

@@ -38,6 +38,7 @@ import { createSiteContentRouter } from './routes/site-content.js';
 import { createUsersRouter } from './routes/users.js';
 import { createWebhooksRouter } from './routes/webhooks.js';
 import type { AppEnv } from './types.js';
+import { buildVersionInfo } from './version.js';
 
 export interface CreateAppOptions {
   db?: CmsDatabase;
@@ -88,6 +89,14 @@ export function createApp(options: CreateAppOptions = {}) {
       siteRepoPath: options.siteRepo?.repoPath,
     });
     return c.json(report, healthHttpStatus(report));
+  });
+
+  // Issue #64: metadados de versão do build (qual commit está no ar). Público por
+  // design (SHA curto + instante de build — rastreabilidade, não segredo, sem PII),
+  // ao lado de `/api/health`. `Cache-Control` curto evita polling agressivo.
+  app.get('/api/version', (c) => {
+    c.header('Cache-Control', 'public, max-age=60');
+    return c.json(buildVersionInfo({ ...process.env, NODE_ENV: resolvedNodeEnv }));
   });
 
   app.get('/api/meta', async (c) => {

@@ -30,6 +30,32 @@ export interface SiteContentEntry extends SiteContentSummary {
   raw: string;
 }
 
+/** Metadados de build do CMS (`GET /api/version`, issue #64) — público. */
+export interface ApiVersionInfo {
+  version: string;
+  commit: string | null;
+  builtAt: string | null;
+  env: 'production' | 'development';
+}
+
+/**
+ * Busca a versão do CMS (`GET /api/version`, issue #64). **Não** usa `requestJson`
+ * de propósito: a rota é pública e uma falha (offline/5xx) não pode acionar
+ * `notifyAuthFailure` (que deslogaria o usuário por um erro de metadado acessório).
+ * Devolve `null` em qualquer falha — o rodapé apenas se esconde.
+ */
+export async function fetchApiVersion(): Promise<ApiVersionInfo | null> {
+  try {
+    const res = await fetch('/api/version');
+    if (!res.ok) return null;
+    const data = (await res.json().catch(() => null)) as ApiVersionInfo | null;
+    if (!data || typeof data.version !== 'string') return null;
+    return data;
+  } catch {
+    return null;
+  }
+}
+
 export class ApiError extends Error {
   readonly status: number;
   readonly code: string;

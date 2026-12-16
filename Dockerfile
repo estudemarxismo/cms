@@ -19,8 +19,18 @@ COPY apps/web ./apps/web
 RUN npm run build && npm prune --omit=dev
 
 FROM base AS runner
+# Issue #64: metadados de versão do build expostos por `GET /api/version`.
+# Chegam como `--build-arg` (o `docker-compose.yml` passa `APP_VERSION`,
+# `APP_COMMIT_SHA` e `APP_BUILT_AT`). Vazios quando não informados → a API
+# devolve `null` para `commit`/`builtAt` e o `version` do `package.json`.
+ARG APP_VERSION
+ARG APP_COMMIT_SHA
+ARG APP_BUILT_AT
 ENV NODE_ENV=production
 ENV PORT=3000
+ENV APP_VERSION=${APP_VERSION}
+ENV APP_COMMIT_SHA=${APP_COMMIT_SHA}
+ENV APP_BUILT_AT=${APP_BUILT_AT}
 WORKDIR /app
 
 RUN apk add --no-cache git

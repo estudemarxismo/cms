@@ -43,6 +43,7 @@ import {
   type UserRole,
 } from '@estudemarxismo/shared';
 import { DeferredBoundary } from './components/DeferredBoundary.js';
+import { AppVersionFooter } from './components/AppVersionFooter.js';
 import {
   FilterBar,
   FormField,
@@ -1583,6 +1584,8 @@ function AppShell() {
           </div>
         )}
       </main>
+
+      <AppVersionFooter />
 
       {historyTarget && (
         <DeferredBoundary label="o histórico editorial" fallbackClassName="fixed inset-0 z-50 items-center justify-center bg-black/35">

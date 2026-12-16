@@ -8,7 +8,16 @@
 # json-file com rotação evita que logs cresçam sem limite no disco da VPS.
 services:
   cms:
-    build: .
+    build:
+      context: .
+      # Issue #64: metadados de versão injetados no build e expostos por
+      # `GET /api/version`. Sem valor (deploy local) → `null` no commit/builtAt.
+      # Em CI/CD (Coolify etc.) passe as vars no ambiente do build:
+      #   APP_COMMIT_SHA=$(git rev-parse HEAD) APP_BUILT_AT=$(date -u +%Y-%m-%dT%H:%M:%SZ)
+      args:
+        APP_VERSION: ${APP_VERSION:-}
+        APP_COMMIT_SHA: ${APP_COMMIT_SHA:-}
+        APP_BUILT_AT: ${APP_BUILT_AT:-}
     container_name: estudemarxismo-cms
     restart: unless-stopped
     init: true
