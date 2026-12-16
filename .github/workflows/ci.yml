@@ -27,6 +27,11 @@ jobs:
       - name: Install dependencies
         run: npm ci
 
+      - name: Guard — versão idêntica do @estudemarxismo/shared nos consumidores
+        env:
+          SHARED_PIN_GUARD_TOKEN: ${{ secrets.SHARED_PIN_GUARD_TOKEN }}
+        run: node scripts/check-shared-pin.mjs
+
       - name: Lint
         run: npm run lint
 
