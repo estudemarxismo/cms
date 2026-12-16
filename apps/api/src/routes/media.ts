@@ -203,6 +203,38 @@ export function createMediaRouter(db: CmsDatabase, mediaDir: string) {
     const altRaw = Array.isArray(body.altText) ? body.altText[0] : body.altText;
     const altText = typeof altRaw === 'string' ? altRaw.trim().slice(0, 300) : '';
 
+    // Etapa 0.9 (#44) — Dimensões (opcionais no upload, validadas quando informadas).
+    // Imagens/GIFs sem dimensões são aceitas aqui, mas o PUBLISH as exige
+    // (`resolveRevisionMediaForPublish` → 400 MEDIA_VALIDATION_ERROR), evitando
+    // `<img>` sem width/height no site. O gate autoritativo é o publish.
+    const readDimension = (raw: string | File | (string | File)[] | undefined): number | null | 'invalid' => {
+      const value = Array.isArray(raw) ? raw[0] : raw;
+      if (typeof value !== 'string' || value.trim() === '') return null;
+      const parsed = Number(value);
+      if (!Number.isInteger(parsed) || parsed <= 0) return 'invalid';
+      return parsed;
+    };
+    const widthPx = readDimension(body.widthPx);
+    const heightPx = readDimension(body.heightPx);
+    if (widthPx === 'invalid' || heightPx === 'invalid') {
+      return c.json(
+        {
+          error: 'INVALID_DIMENSIONS',
+          message: 'As dimensões da imagem (widthPx/heightPx) devem ser números inteiros positivos.',
+        },
+        400,
+      );
+    }
+    if ((widthPx === null) !== (heightPx === null)) {
+      return c.json(
+        {
+          error: 'INVALID_DIMENSIONS',
+          message: 'Informe largura e altura juntas (widthPx e heightPx).',
+        },
+        400,
+      );
+    }
+
     const now = new Date();
     const nowIso = now.toISOString();
     const datePrefix = nowIso.slice(0, 10);
@@ -249,8 +281,8 @@ export function createMediaRouter(db: CmsDatabase, mediaDir: string) {
       originalName,
       mimeType: descriptor.mimeType,
       sizeBytes: buffer.byteLength,
-      widthPx: null,
-      heightPx: null,
+      widthPx,
+      heightPx,
       durationSec: null,
       defaultAltText: altText,
       storageProvider: 'local',

@@ -1,5 +1,14 @@
 import { execFile } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import {
+  copyFileSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, relative } from 'node:path';
 import { promisify } from 'node:util';
@@ -136,6 +145,13 @@ export interface CommitBranchOptions {
   authorName: string;
   authorEmail: string;
   runAstroCheck?: boolean;
+  /**
+   * Etapa 0.9 (#44): assets de mídia a materializar no worktree antes do commit.
+   * `relativePath` é o caminho dentro do site (ex.: `public/media/<sha>.<ext>`),
+   * `sourcePath` o caminho absoluto no armazenamento do CMS. Idempotente: se o
+   * arquivo já existir no worktree, não é recopiado.
+   */
+  assets?: Array<{ relativePath: string; sourcePath: string }>;
 }
 
 function collectFilesRecursive(dir: string, extensions: string[]): string[] {
@@ -298,11 +314,29 @@ export class SiteRepoService {
         mkdirSync(dirname(targetFullPath), { recursive: true });
         writeFileSync(targetFullPath, options.fileContent, 'utf-8');
 
+        // Etapa 0.9 (#44): materializa os assets de mídia no worktree.
+        // - Deduplica por caminho de destino: dois assets com o MESMO sha256/ext apontam
+        //   para o mesmo arquivo e são copiados uma única vez (idempotente).
+        // - Se o arquivo já existe (ex.: já mesclado em `main`), não recopia.
+        const pathsToAdd = [options.relativePath];
+        const stagedPaths = new Set<string>([options.relativePath]);
+        for (const asset of options.assets ?? []) {
+          const assetFullPath = join(worktreeDir, asset.relativePath);
+          if (!existsSync(assetFullPath)) {
+            mkdirSync(dirname(assetFullPath), { recursive: true });
+            copyFileSync(asset.sourcePath, assetFullPath);
+          }
+          if (!stagedPaths.has(asset.relativePath)) {
+            stagedPaths.add(asset.relativePath);
+            pathsToAdd.push(asset.relativePath);
+          }
+        }
+
         if (options.runAstroCheck) {
           await this.runAstroCheckIn(worktreeDir);
         }
 
-        await this.runGit(['add', options.relativePath], worktreeDir);
+        await this.runGit(['add', '--', ...pathsToAdd], worktreeDir);
         await this.runGit(
           [
             '-c',

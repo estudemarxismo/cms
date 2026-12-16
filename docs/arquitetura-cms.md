@@ -96,6 +96,38 @@ um **Webhook secret** (o mesmo valor de `GITHUB_WEBHOOK_SECRET` no `.env` do CMS
 eventos **Pull requests**. Enquanto o secret não existir, a rota responde 503 (com log claro) e o
 `sync-pr` manual segue funcionando.
 
+### Pipeline de mídia no publish (Etapa 0.9 / issue #44)
+
+Decisão do dono (Pedro, 16/12/2026 — ver `docs/adr/adr-0005-hospedagem-de-midia.md`): os assets
+referenciados por uma revisão são **commitados no repositório do site**; R2/CDN fica como evolução
+futura documentada.
+
+1. **Resolução e validação antes do Git.** `resolveRevisionMediaForPublish`
+   (`apps/api/src/services/media-publish.ts`) lê `revision_media` da revisão e valida, **antes de tocar o
+   repositório**: (a) o arquivo existe no armazenamento do CMS (`existsSync(storage_key)`); (b)
+   imagens/GIFs têm `widthPx`/`heightPx`. Falha → **HTTP 400 `MEDIA_VALIDATION_ERROR`** com `fieldErrors`,
+   sem abrir PR.
+2. **Cópia endereçada por conteúdo.** O asset é copiado para o worktree em
+   **`public/media/<sha256-12-hex>.<ext>`** (a Astro serve `public/` na raiz). Dois uploads idênticos
+   (mesmo `sha256`) → **mesmo arquivo**, copiado uma única vez (**dedupe idempotente**). O commit leva o
+   arquivo de conteúdo e os assets juntos (`commitAndPushBranch({ assets })` em
+   `apps/api/src/git/site-repo.ts`).
+3. **URL pública resolvida.** No publish grava-se `media_assets.public_url = /media/<sha256-12>.<ext>` e
+   `storage_provider = 'git_public'` (na transação `withTransaction`), e a rota expõe `publicUrl` na
+   listagem de `/api/media`. Auditado como `media.published`.
+4. **Reescrita das referências.** As referências internas `/api/media/files/<filename>` (frontmatter +
+   corpo MDX) são reescritas para `/media/<sha256-12>.<ext>` antes do commit — o site é estático e não
+   expõe a rota autenticada da API; sem a reescrita, o arquivo copiado ficaria órfão.
+5. **Upload.** `POST /api/media` aceita `widthPx`/`heightPx` opcionais (validados quando informados); o
+   **publish** é o gate autoritativo que os exige para imagens/GIFs.
+
+**Otimização de imagens (`sharp` → `.webp`/`.avif`) — avaliada, NÃO implementada nesta etapa:** hoje a
+mídia é publicada no formato original. Adotar transformação significa dependência nativa (`sharp`) no
+container do CMS, custo de CPU/tempo por publish e nome de arquivo derivado do **conteúdo gerado** (não do
+original). Vale quando o peso/entrega de imagem virar gargalo mensurável (LCP/Lighthouse ou orçamento de
+bytes) — alternativa mais barata a avaliar: transformar no edge/build do site em vez do CMS. Detalhes em
+`docs/adr/adr-0005-hospedagem-de-midia.md` §6.
+
 ---
 
 ## 4. Módulos do MVP

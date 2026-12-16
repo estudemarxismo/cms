@@ -11,6 +11,7 @@ import {
   contentItems,
   contentRevisions,
   editorialReviews,
+  mediaAssets,
   publishRequests,
 } from '../db/schema.js';
 import { generateUuidV7 } from '../db/uuid.js';
@@ -20,6 +21,12 @@ import { AstroCheckError, EDITORIAL_BRANCH_PREFIX, type SiteRepoService } from '
 import { findDraftRecordById, recordRevisionEvent } from '../services/content-repository.js';
 import { canPublishViaPullRequest } from '../services/editorial-workflow.js';
 import { validateDraftRecordGraphIntegrity } from '../services/graph-integrity.js';
+import {
+  buildMediaUrlMap,
+  MediaPublishError,
+  resolveRevisionMediaForPublish,
+  rewriteMediaReferences,
+} from '../services/media-publish.js';
 import type { AppEnv } from '../types.js';
 
 export interface PublishRouterOptions {
@@ -117,6 +124,33 @@ export function createPublishRouter(options: PublishRouterOptions) {
     const branchName = `editorial/${parsedType.data}-${record.draft.slug}`;
     const actor = c.get('user');
 
+    // Etapa 0.9 (#44) — Pipeline de mídia. Resolve os assets referenciados pela
+    // revisão (`revision_media`) e valida as pré-condições ANTES de tocar o Git:
+    // imagens/GIFs sem `widthPx`/`heightPx` e arquivos ausentes no armazenamento
+    // retornam 400 `MEDIA_VALIDATION_ERROR` com `fieldErrors`, sem abrir PR.
+    let mediaToPublish: Awaited<ReturnType<typeof resolveRevisionMediaForPublish>>;
+    try {
+      mediaToPublish = await resolveRevisionMediaForPublish(options.db, id);
+    } catch (err) {
+      if (err instanceof MediaPublishError) {
+        return c.json(
+          {
+            error: 'MEDIA_VALIDATION_ERROR',
+            message: err.message,
+            fieldErrors: err.fieldErrors,
+          },
+          400,
+        );
+      }
+      throw err;
+    }
+
+    // Reescreve as referências internas `/api/media/files/<filename>` (frontmatter +
+    // corpo MDX) para a URL pública servida pela Astro (`/media/<sha256-12>.<ext>`).
+    // Sem esta reescrita, o arquivo copiado para `public/media/` ficaria órfão — o
+    // site é estático e não possui a rota autenticada `/api/media/files/...`.
+    serialized.content = rewriteMediaReferences(serialized.content, buildMediaUrlMap(mediaToPublish));
+
     // Etapa 0.10 (#45): `astro check` LIGADO por padrão, antes de abrir/atualizar o PR.
     // Só desligamos com `runAstroCheck: false` explícito (env RUN_ASTRO_CHECK=false em dev).
     const runAstroCheck = options.runAstroCheck ?? true;
@@ -131,6 +165,10 @@ export function createPublishRouter(options: PublishRouterOptions) {
         authorName: actor.name,
         authorEmail: actor.email,
         runAstroCheck,
+        assets: mediaToPublish.map((asset) => ({
+          relativePath: asset.publicRelativePath,
+          sourcePath: asset.sourcePath,
+        })),
       }));
     } catch (err) {
       if (err instanceof AstroCheckError) {
@@ -191,6 +229,16 @@ export function createPublishRouter(options: PublishRouterOptions) {
         .where(eq(contentItems.id, record.item.id))
         .run();
 
+      // Etapa 0.9 (#44): grava a URL pública resolvida e marca o provedor de
+      // armazenamento como `git_public` (asset agora versionado no repo do site).
+      for (const asset of mediaToPublish) {
+        await options.db
+          .update(mediaAssets)
+          .set({ publicUrl: asset.publicUrl, storageProvider: 'git_public', updatedAt: now })
+          .where(eq(mediaAssets.id, asset.id))
+          .run();
+      }
+
       await options.db
         .insert(editorialReviews)
         .values({
@@ -248,6 +296,21 @@ export function createPublishRouter(options: PublishRouterOptions) {
           prUrl: pr.url,
         },
       });
+
+      if (mediaToPublish.length > 0) {
+        await recordAuditLog(options.db, {
+          actorId: actor.id,
+          actorEmail: actor.email,
+          action: 'media.published',
+          entityType: 'draft',
+          entityId: id,
+          metadata: {
+            count: mediaToPublish.length,
+            files: mediaToPublish.map((asset) => asset.publicUrl),
+            prNumber: pr.number,
+          },
+        });
+      }
     });
 
     return c.json({
@@ -256,6 +319,10 @@ export function createPublishRouter(options: PublishRouterOptions) {
       relativePath,
       commitSha,
       pr,
+      media: mediaToPublish.map((asset) => ({
+        id: asset.id,
+        publicUrl: asset.publicUrl,
+      })),
     });
   });
 

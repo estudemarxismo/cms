@@ -31,6 +31,7 @@ Os documentos em `docs/` descrevem o **estado atual** (arquitetura, DER, identid
 | [adr-0002](./adr-0002-transacoes-atomicas-escrita.md) | Transações atômicas (`withTransaction`) nos fluxos multi-escrita da API | Proposto | 16/12/2026 |
 | [adr-0003](./adr-0003-modelo-deploy-github-actions.md) | GitHub Actions como modelo único de deploy do site | Aprovado (16/12/2026) | 16/12/2026 |
 | [adr-0004](./adr-0004-dominio-webmaster-workflow-editorial.md) | Domínio Webmaster no workflow editorial — fluxo de 2 alvos + autopublicação auditada | Aprovado (16/12/2026 — decisão do dono) | 16/12/2026 |
+| [adr-0005](./adr-0005-hospedagem-de-midia.md) | Hospedagem de mídia — assets commitados no repositório do site (R2/CDN como evolução) | Aprovado (16/12/2026 — decisão do dono) | 16/12/2026 |
 
 ## Como criar um ADR
 
