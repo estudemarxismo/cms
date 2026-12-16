@@ -781,9 +781,10 @@ erDiagram
         TEXT id PK "UUIDv7"
         TEXT content_revision_id FK "NULL -> content_revisions.id (XOR)"
         TEXT page_revision_id FK "NULL -> page_revisions.id (XOR)"
-        TEXT reviewer_id FK "-> users.id"
+        TEXT reviewer_id FK "-> users.id (autor, so no papel webmaster se self-review)"
         TEXT decision "approved | changes_requested | commented"
-        TEXT summary_note "Motivo da recusa ou parecer"
+        TEXT summary_note "Motivo da recusa ou parecer (obrigatorio se is_self_review)"
+        TEXT is_self_review "0 | 1 | ADR-0004: revisor == autor, so webmaster"
         TEXT checklist_json "NULL | JSON validado"
         TEXT deleted_at "Soft Delete"
         TEXT deleted_by FK "NULL -> users.id"
@@ -814,7 +815,7 @@ erDiagram
         TEXT content_revision_id FK "NULL -> content_revisions.id"
         TEXT page_revision_id FK "NULL -> page_revisions.id"
         TEXT actor_id FK "-> users.id"
-        TEXT event_type "created|edited|submitted|changes_requested|approved|pr_opened|published|archived|soft_deleted|restored"
+        TEXT event_type "created|edited|submitted|changes_requested|self_reviewed|approved|pr_opened|published|archived|soft_deleted|restored"
         TEXT from_status "NULL"
         TEXT to_status "NULL"
         TEXT note "NULL"
@@ -826,7 +827,8 @@ erDiagram
         TEXT scope "content | page | navigation | footer | categories | faq"
         TEXT content_revision_id FK "NULL -> content_revisions.id"
         TEXT page_revision_id FK "NULL -> page_revisions.id"
-        TEXT requested_by FK "-> users.id"
+        TEXT requested_by FK "-> users.id (== reviewer se autopublicacao)"
+        TEXT is_self_published "0 | 1 | ADR-0004: publisher == reviewer"
         TEXT branch_name "editorial/... ou webmaster/..."
         TEXT commit_sha "NULL | 40 hex"
         INTEGER pr_number "NULL"
@@ -1020,3 +1022,6 @@ erDiagram
 | **2** | Separar `Pages` de `Content` + introduzir `page_templates` (com slots/blocos) e `content_templates` | **Incorporado nesta v2** (DER 2 + DER 4 + Arc FK no DER 5) — *aguardando seu "OK" final no DER v2* |
 | **3** | Área do Webmaster (Cabeçalho, Rodapé, Categorias, FAQ) com edição direta normalizada + PR | **Aprovado** |
 | **4** | Suporte nativo multi-provedor em `media_assets` (`local`, `cloudflare_r2`, `git_public`, `sha256`) | **Aprovado** |
+| **5** | Domínio do Webmaster no workflow editorial: fluxo de 2 alvos para **todos** os papéis + **autopublicação auditada** do Webmaster (self-review registrado no `audit_log`) | **Aprovado** (ver **ADR-0004**) |
+
+> **Nota de decisão — ADR-0004 (domínio Webmaster no workflow editorial, 16/12/2026):** o Webmaster **submete via PR como os demais papéis**; a única exceção é a **autopublicação após revisão própria registrada no `audit_log`** (*4-olhos documentado*). Reflexos nas 4 tabelas do workflow (§6.6): `editorial_reviews` ganha **`is_self_review`** (`CHECK IN (0,1)`; `reviewer_id` = autor **só** quando `roles.code = 'webmaster'`; `summary_note` obrigatório no self-review); `review_comments` admite comentários de self-review; `revision_events.event_type` ganha o valor **`self_reviewed`**; `publish_requests` ganha **`is_self_published`** (torna explícito `publisher == reviewer`). Corolário: `audit_logs` registra `editorial.self_review` e `<entity>.published`. A máquina de estados (`#39`) bloqueia publicar sem revisão registrada. **Detalhamento completo no `docs/adr/adr-0004-dominio-webmaster-workflow-editorial.md`.**
