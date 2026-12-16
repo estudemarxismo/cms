@@ -27,6 +27,7 @@ import {
   type CategoryRow,
 } from '../db/schema.js';
 import { generateUuidV7 } from '../db/uuid.js';
+import { parsePagination } from '../http/pagination.js';
 import type { AppEnv } from '../types.js';
 
 function mapCategory(row: CategoryRow): CatalogCategory {
@@ -83,12 +84,19 @@ export function createCatalogRouter(db: CmsDatabase) {
   // ---------------------------------------------------------------------------
   router.get('/categories', async (c) => {
     const includeDeleted = c.req.query('includeDeleted') === 'true';
+    const { limit, offset } = parsePagination(c);
     const base = db.select().from(categories);
     const rows = includeDeleted
-      ? await base.orderBy(asc(categories.position), asc(categories.code)).all()
+      ? await base
+          .orderBy(asc(categories.position), asc(categories.code))
+          .limit(limit)
+          .offset(offset)
+          .all()
       : await base
           .where(isNull(categories.deletedAt))
           .orderBy(asc(categories.position), asc(categories.code))
+          .limit(limit)
+          .offset(offset)
           .all();
     return c.json({ categories: rows.map(mapCategory) });
   });
@@ -264,10 +272,16 @@ export function createCatalogRouter(db: CmsDatabase) {
   // ---------------------------------------------------------------------------
   router.get('/authors', async (c) => {
     const includeDeleted = c.req.query('includeDeleted') === 'true';
+    const { limit, offset } = parsePagination(c);
     const base = db.select().from(authors);
     const rows = includeDeleted
-      ? await base.orderBy(asc(authors.name)).all()
-      : await base.where(isNull(authors.deletedAt)).orderBy(asc(authors.name)).all();
+      ? await base.orderBy(asc(authors.name)).limit(limit).offset(offset).all()
+      : await base
+          .where(isNull(authors.deletedAt))
+          .orderBy(asc(authors.name))
+          .limit(limit)
+          .offset(offset)
+          .all();
     return c.json({ authors: rows.map(mapAuthor) });
   });
 
@@ -377,21 +391,27 @@ export function createCatalogRouter(db: CmsDatabase) {
   // Contribuidores & Fontes
   // ---------------------------------------------------------------------------
   router.get('/contributors', async (c) => {
+    const { limit, offset } = parsePagination(c);
     const rows = await db
       .select()
       .from(contributors)
       .where(isNull(contributors.deletedAt))
       .orderBy(asc(contributors.name))
+      .limit(limit)
+      .offset(offset)
       .all();
     return c.json({ contributors: rows });
   });
 
   router.get('/sources', async (c) => {
+    const { limit, offset } = parsePagination(c);
     const rows = await db
       .select()
       .from(sources)
       .where(isNull(sources.deletedAt))
       .orderBy(asc(sources.name))
+      .limit(limit)
+      .offset(offset)
       .all();
     return c.json({ sources: rows });
   });
@@ -402,12 +422,15 @@ export function createCatalogRouter(db: CmsDatabase) {
   router.get('/templates', async (c) => {
     const contentTypeParam = c.req.query('contentType');
     const includeInternal = c.req.query('includeInternal') === 'true';
+    const { limit, offset } = parsePagination(c);
 
     let contentTplRows = await db
       .select()
       .from(contentTemplates)
       .where(and(eq(contentTemplates.isActive, true), isNull(contentTemplates.deletedAt)))
       .orderBy(asc(contentTemplates.contentType), asc(contentTemplates.name))
+      .limit(limit)
+      .offset(offset)
       .all();
 
     if (contentTypeParam) {
@@ -423,6 +446,8 @@ export function createCatalogRouter(db: CmsDatabase) {
       .from(pageTemplates)
       .where(and(eq(pageTemplates.isActive, true), isNull(pageTemplates.deletedAt)))
       .orderBy(asc(pageTemplates.name))
+      .limit(limit)
+      .offset(offset)
       .all();
 
     const filteredPageTpls = includeInternal

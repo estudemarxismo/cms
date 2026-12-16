@@ -21,6 +21,7 @@ import {
   users,
 } from '../db/schema.js';
 import { generateUuidV7 } from '../db/uuid.js';
+import { parsePagination } from '../http/pagination.js';
 import { mapRevisionEventToHistory, recordRevisionEvent } from '../services/content-repository.js';
 import {
   isWorkflowTransitionAllowed,
@@ -241,6 +242,7 @@ export function createPagesRouter(db: CmsDatabase) {
   router.get('/', async (c) => {
     const onlyDeleted = c.req.query('onlyDeleted') === 'true';
     const includeDeleted = c.req.query('includeDeleted') === 'true';
+    const { limit, offset } = parsePagination(c);
 
     // Oculta páginas internas /_webmaster/* da listagem pública de páginas do portal
     const base = db.select().from(pages);
@@ -251,7 +253,8 @@ export function createPagesRouter(db: CmsDatabase) {
         : await base.where(isNull(pages.deletedAt)).orderBy(asc(pages.routePath)).all();
 
     const portalPages = rows.filter((p) => !p.routePath.startsWith('/_webmaster/'));
-    const hydrated = await Promise.all(portalPages.map((p) => hydratePageDetail(db, p.id)));
+    const page = portalPages.slice(offset, offset + limit);
+    const hydrated = await Promise.all(page.map((p) => hydratePageDetail(db, p.id)));
     return c.json({ pages: hydrated.filter(Boolean) });
   });
 

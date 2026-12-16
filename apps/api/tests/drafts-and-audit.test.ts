@@ -1,7 +1,10 @@
 import { describe, expect, it } from 'vitest';
+import { eq } from 'drizzle-orm';
 import type { AuditLog, Draft, User } from '@estudemarxismo/shared';
 import { createApp } from '../src/app.js';
 import { createDatabase } from '../src/db/client.js';
+import { contentRevisions } from '../src/db/schema.js';
+import { parsePagination } from '../src/http/pagination.js';
 
 function createMockAuthApp() {
   const { db, close } = createDatabase(':memory:', {
@@ -408,5 +411,87 @@ describe('Fase 1.2 — SQLite/Drizzle: usuários, rascunhos, revisões e auditor
     } finally {
       close();
     }
+  });
+
+  // Issue #70 (Fase 6) — payload enxuto + paginação das listas.
+  it('lista enxuta (sem bodyMdx) e paginação limit/offset por updatedAt', async () => {
+    const { db, close, req } = createMockAuthApp();
+    try {
+      const createdIds: string[] = [];
+      for (let i = 0; i < 5; i++) {
+        const res = await req('/api/drafts', 'webmaster@estudemarxismo.test', {
+          method: 'POST',
+          body: {
+            targetType: 'textos',
+            slug: `perf-${i}`,
+            title: `Perf ${i}`,
+            bodyMdx: `# Corpo ${i}`,
+          },
+        });
+        expect(res.status).toBe(201);
+        createdIds.push(((await res.json()) as { draft: Draft }).draft.id);
+      }
+
+      // updated_at determinístico e distinto para ordenação estável entre páginas
+      for (let i = 0; i < createdIds.length; i++) {
+        await db
+          .update(contentRevisions)
+          .set({ updatedAt: `2026-02-${String(i + 1).padStart(2, '0')}T00:00:00.000Z` })
+          .where(eq(contentRevisions.id, createdIds[i]))
+          .run();
+      }
+
+      const page1Res = await req('/api/drafts?limit=3', 'webmaster@estudemarxismo.test');
+      const page1 = (await page1Res.json()) as { drafts: Record<string, unknown>[] };
+      expect(page1.drafts).toHaveLength(3);
+      // Listagem NÃO expõe o corpo MDX (payload enxuto).
+      for (const item of page1.drafts) {
+        expect('bodyMdx' in item).toBe(false);
+      }
+
+      const page2 = (await (
+        await req('/api/drafts?limit=3&offset=3', 'webmaster@estudemarxismo.test')
+      ).json()) as { drafts: { id: string }[] };
+      expect(page2.drafts).toHaveLength(2);
+
+      const ids1 = page1.drafts.map((d) => d.id as string);
+      const page2Ids = page2.drafts.map((d) => d.id);
+      expect(ids1.some((id) => page2Ids.includes(id))).toBe(false);
+      expect(new Set([...ids1, ...page2Ids]).size).toBe(5);
+
+      // GET por id mantém o corpo completo.
+      const detailRes = await req(`/api/drafts/${ids1[0]}`, 'webmaster@estudemarxismo.test');
+      const detail = (await detailRes.json()) as { draft: Draft };
+      expect(detail.draft.bodyMdx).toContain('Corpo');
+
+      // `limit` acima do teto é clampado (não quebra) e devolve tudo disponível.
+      const clamped = (await (
+        await req('/api/drafts?limit=9999', 'webmaster@estudemarxismo.test')
+      ).json()) as { drafts: unknown[] };
+      expect(clamped.drafts).toHaveLength(5);
+    } finally {
+      close();
+    }
+  });
+
+  // Issue #70 — parsing de paginação (unitário).
+  describe('parsePagination (#70)', () => {
+    const fakeContext = (query: Record<string, string>) =>
+      ({
+        req: { query: (key: string) => query[key] },
+      }) as never;
+
+    it('aplica defaults 100/0 e clampa limit em 1..500', () => {
+      expect(parsePagination(fakeContext({}))).toEqual({ limit: 100, offset: 0 });
+      expect(parsePagination(fakeContext({ limit: '0' }))).toEqual({ limit: 1, offset: 0 });
+      expect(parsePagination(fakeContext({ limit: '-5' }))).toEqual({ limit: 1, offset: 0 });
+      expect(parsePagination(fakeContext({ limit: '9999' }))).toEqual({ limit: 500, offset: 0 });
+      expect(parsePagination(fakeContext({ limit: 'abc' }))).toEqual({ limit: 100, offset: 0 });
+      expect(parsePagination(fakeContext({ limit: '20', offset: '40' }))).toEqual({
+        limit: 20,
+        offset: 40,
+      });
+      expect(parsePagination(fakeContext({ offset: '-3' }))).toEqual({ limit: 100, offset: 0 });
+    });
   });
 });

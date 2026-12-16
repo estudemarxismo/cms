@@ -4,6 +4,7 @@ import type { AuditLog } from '@estudemarxismo/shared';
 import { requireRole } from '../auth/middleware.js';
 import type { CmsDatabase } from '../db/client.js';
 import { auditLogs, type AuditLogRow } from '../db/schema.js';
+import { parsePagination } from '../http/pagination.js';
 import type { AppEnv } from '../types.js';
 
 function mapAuditRow(row: AuditLogRow): AuditLog {
@@ -45,8 +46,7 @@ export function createAuditRouter(db: CmsDatabase) {
   router.get('/', async (c) => {
     const entityType = c.req.query('entityType');
     const entityId = c.req.query('entityId');
-    const rawLimit = Number(c.req.query('limit') ?? 50);
-    const limit = Number.isFinite(rawLimit) ? Math.min(Math.max(Math.trunc(rawLimit), 1), 200) : 50;
+    const { limit, offset } = parsePagination(c);
 
     const conditions: SQL[] = [];
     if (entityType) conditions.push(eq(auditLogs.entityType, entityType));
@@ -59,8 +59,9 @@ export function createAuditRouter(db: CmsDatabase) {
             .where(and(...conditions))
             .orderBy(desc(auditLogs.createdAt))
             .limit(limit)
+            .offset(offset)
             .all()
-        : await query.orderBy(desc(auditLogs.createdAt)).limit(limit).all();
+        : await query.orderBy(desc(auditLogs.createdAt)).limit(limit).offset(offset).all();
 
     return c.json({ logs: rows.map(mapAuditRow) });
   });

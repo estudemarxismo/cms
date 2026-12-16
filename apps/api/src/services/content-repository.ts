@@ -13,6 +13,7 @@ import {
   type ReviewComment,
 } from '@estudemarxismo/shared';
 import { withTransaction, type CmsDatabase } from '../db/client.js';
+import { DEFAULT_LIMIT, type Pagination } from '../http/pagination.js';
 import {
   authors,
   categories,
@@ -1818,12 +1819,25 @@ export async function findDraftRecordById(
 }
 
 /**
- * Lista rascunhos aplicando filtros (autor, status, tipo, lixeira), combinando
- * as revisões de conteúdo e as páginas do webmaster.
+ * Item de rascunho **enxuto** para as LISTAGENS (Issue #70 / Fase 6): idêntico a
+ * `Draft`, porém **sem `bodyMdx`** — o corpo MDX (potencialmente grande) só é
+ * servido no detalhe (`GET /api/drafts/:id`). Reduz o payload das listas sem
+ * alterar os demais campos consumidos pela UI (título, status, autor, `payload`).
+ */
+export type DraftListItem = Omit<Draft, 'bodyMdx'>;
+
+/**
+ * Lista rascunhos aplicando filtros (autor, status, tipo, lixeira) e paginação,
+ * combinando as revisões de conteúdo e as páginas do webmaster.
+ *
+ * A paginação (`limit`/`offset`) é aplicada **antes** da hidratação: no máximo
+ * `offset + limit` ids são buscados em cada origem, para não hidratar a base
+ * inteira. O item retornado é `DraftListItem` (sem `bodyMdx`).
  *
  * @param db Banco do CMS.
  * @param filters Filtros de listagem.
- * @returns `Draft` já hidratados, do mais recente para o mais antigo por `updatedAt`.
+ * @param pagination `limit`/`offset` normalizados (default `100`/`0`).
+ * @returns `DraftListItem[]`, do mais recente ao mais antigo por `updatedAt`.
  */
 /* eslint-disable-next-line complexity -- legado (complexidade 23 > 20): refatoração pendente (#71). */
 export async function listDraftsFiltered(
@@ -1835,8 +1849,10 @@ export async function listDraftsFiltered(
     onlyDeleted?: boolean;
     includeDeleted?: boolean;
   },
-): Promise<Draft[]> {
-  const results: Draft[] = [];
+  pagination: Pagination = { limit: DEFAULT_LIMIT, offset: 0 },
+): Promise<DraftListItem[]> {
+  const results: DraftListItem[] = [];
+  const windowSize = pagination.offset + pagination.limit;
 
   const shouldQueryContent = !filters.targetType || isContentType(filters.targetType);
   const shouldQueryWebmasterPages = !filters.targetType || !isContentType(filters.targetType);
@@ -1858,14 +1874,18 @@ export async function listDraftsFiltered(
 
     const ids = (
       conds.length > 0
-        ? await base.where(and(...conds)).orderBy(desc(contentRevisions.updatedAt)).all()
-        : await base.orderBy(desc(contentRevisions.updatedAt)).all()
+        ? await base
+            .where(and(...conds))
+            .orderBy(desc(contentRevisions.updatedAt))
+            .limit(windowSize)
+            .all()
+        : await base.orderBy(desc(contentRevisions.updatedAt)).limit(windowSize).all()
     ).map((r) => r.id);
 
     const hydrated = await hydrateContentRevisionsAsDrafts(db, ids);
     for (const id of ids) {
       const item = hydrated.get(id);
-      if (item) results.push(item);
+      if (item) results.push(stripDraftBody(item));
     }
   }
 
@@ -1889,6 +1909,7 @@ export async function listDraftsFiltered(
           .from(pageRevisions)
           .where(and(...conds))
           .orderBy(desc(pageRevisions.updatedAt))
+          .limit(windowSize)
           .all()
       ).map((r) => r.id);
 
@@ -1897,10 +1918,19 @@ export async function listDraftsFiltered(
         const item = hydrated.get(id);
         if (!item) continue;
         if (filters.targetType && item.targetType !== filters.targetType) continue;
-        results.push(item);
+        results.push(stripDraftBody(item));
       }
     }
   }
 
-  return results.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
+  return results
+    .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
+    .slice(pagination.offset, pagination.offset + pagination.limit);
+}
+
+/** Remove `bodyMdx` de um `Draft` hidratado, devolvendo o item enxuto de listagem. */
+function stripDraftBody(draft: Draft): DraftListItem {
+  const { bodyMdx: _bodyMdx, ...rest } = draft;
+  void _bodyMdx;
+  return rest;
 }

@@ -102,6 +102,17 @@ CMS estiver em beta — ver
   `noUncheckedIndexedAccess`/`exactOptionalPropertyTypes`/`noPropertyAccessFromIndexSignature`
   ficaram em backlog (> 30 erros). Dois testes com `findByRole` receberam `timeout` explícito
   e pararam de oscilar sob carga paralela.
+- **Performance de queries nas listas** (Fase 6 / #70): perfiladas com `EXPLAIN QUERY
+  PLAN` sobre fixtures ~realistas (500 drafts, 2.000 `audit_logs`, 300 páginas + 60
+  estruturais) via `scripts/perf-profile-queries.ts` — método e antes/depois em
+  `docs/performance-queries.md`. A nova migração **`0008_perf_indexes`** adiciona 7
+  índices aditivos que eliminaram os `SCAN TABLE` sem índice das listas
+  (rascunhos, rascunhos do webmaster, páginas e catálogos). As **listagens passam a ser
+  enxutas**: `GET /api/drafts` deixa de devolver `bodyMdx` por item (novo tipo
+  `DraftListItem`; o corpo segue em `GET /api/drafts/:id`). E as quatro listas
+  (`/api/drafts`, `/api/pages`, `/api/audit-logs`, `/api/catalog/*`) passam a usar a
+  **paginação padronizada `limit`/`offset`** (helper `apps/api/src/http/pagination.ts`;
+  `limit` default 100 em `1..500`, `offset` default 0).
 
 ### Docs
 

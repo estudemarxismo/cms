@@ -9,7 +9,7 @@ import {
   type ContentType,
   type Draft,
 } from '@estudemarxismo/shared';
-import { ApiError, cmsApi, type SiteContentEntry, type SiteContentSummary } from '../lib/api.js';
+import { ApiError, cmsApi, type DraftListItem, type SiteContentEntry, type SiteContentSummary } from '../lib/api.js';
 import { FilterBar, InlineConfirm } from './forms/index.js';
 import { useToast } from './ToastProvider.js';
 
@@ -24,7 +24,7 @@ const TYPE_LABELS: Record<ContentType, string> = {
 interface SiteCatalogViewProps {
   canSync: boolean;
   canArchive: boolean;
-  onDraftCreated: (draft: Draft) => void;
+  onDraftCreated: (draft: DraftListItem) => void;
   onOpenCatalogEntry?: (entry: SiteContentEntry) => void;
 }
 
@@ -89,7 +89,7 @@ export function SiteCatalogView({
     }
   }
 
-  async function findExistingOpenDraft(type: ContentType, slug: string): Promise<Draft | null> {
+  async function findExistingOpenDraft(type: ContentType, slug: string): Promise<DraftListItem | null> {
     try {
       const res = await cmsApi.listDrafts({ targetType: type });
       return (

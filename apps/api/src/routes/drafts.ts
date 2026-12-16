@@ -29,6 +29,7 @@ import {
   type ReviewCommentRow,
 } from '../db/schema.js';
 import { generateUuidV7 } from '../db/uuid.js';
+import { parsePagination } from '../http/pagination.js';
 import { canEditRevision, canTransitionStatus } from '../services/editorial-workflow.js';
 import { validateDraftRecordGraphIntegrity } from '../services/graph-integrity.js';
 import {
@@ -139,13 +140,17 @@ export function createDraftsRouter(db: CmsDatabase) {
       targetType = parsedType.data;
     }
 
-    const drafts = await listDraftsFiltered(db, {
-      authorId: user.role === 'escritor' || mineParam === 'true' ? user.id : undefined,
-      status,
-      targetType,
-      onlyDeleted: onlyDeletedParam === 'true',
-      includeDeleted: includeDeletedParam === 'true',
-    });
+    const drafts = await listDraftsFiltered(
+      db,
+      {
+        authorId: user.role === 'escritor' || mineParam === 'true' ? user.id : undefined,
+        status,
+        targetType,
+        onlyDeleted: onlyDeletedParam === 'true',
+        includeDeleted: includeDeletedParam === 'true',
+      },
+      parsePagination(c),
+    );
 
     return c.json({ drafts });
   });

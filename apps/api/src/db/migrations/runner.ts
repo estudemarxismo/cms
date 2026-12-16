@@ -6,6 +6,7 @@ import { migration0004RevisionTrackStepsUniqueOrder } from './0004_revision_trac
 import { migration0005DropRolePermissions } from './0005_drop_role_permissions.js';
 import { migration0006ImmutableAuditTables } from './0006_immutable_audit_tables.js';
 import { migration0007DropDeadUsersLastLoginAt } from './0007_drop_dead_users_last_login_at.js';
+import { migration0008PerfIndexes } from './0008_perf_indexes.js';
 import {
   computeLegacyMigrationChecksum,
   computeMigrationChecksum,
@@ -21,6 +22,7 @@ export const ALL_MIGRATIONS: readonly MigrationDefinition[] = [
   migration0005DropRolePermissions,
   migration0006ImmutableAuditTables,
   migration0007DropDeadUsersLastLoginAt,
+  migration0008PerfIndexes,
 ];
 
 function hasTable(sqlite: DatabaseSync, tableName: string): boolean {

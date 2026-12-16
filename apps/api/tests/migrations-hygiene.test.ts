@@ -7,6 +7,7 @@ import { createDatabase } from '../src/db/client.js';
 import { migration0004RevisionTrackStepsUniqueOrder } from '../src/db/migrations/0004_revision_track_steps_unique_order.js';
 import { migration0005DropRolePermissions } from '../src/db/migrations/0005_drop_role_permissions.js';
 import { migration0007DropDeadUsersLastLoginAt } from '../src/db/migrations/0007_drop_dead_users_last_login_at.js';
+import { migration0008PerfIndexes } from '../src/db/migrations/0008_perf_indexes.js';
 import { ALL_MIGRATIONS, runMigrations } from '../src/db/migrations/runner.js';
 import {
   computeLegacyMigrationChecksum,
@@ -276,6 +277,52 @@ describe('Fase 4.8 (#58) — Higiene técnica do migrator', () => {
         expect(() => migration0007DropDeadUsersLastLoginAt.up(db)).not.toThrow();
       } finally {
         db.close();
+      }
+    });
+  });
+
+  describe('migração 0008 — índices de performance das listas (#70)', () => {
+    const EXPECTED_INDEXES = [
+      'idx_content_revisions_updated_at',
+      'idx_page_revisions_template_updated_at',
+      'idx_pages_route_path',
+      'idx_pages_updated_at',
+      'idx_categories_position',
+      'idx_authors_name',
+      'idx_content_templates_type_name',
+    ];
+
+    it('cria os índices numa base nova (aplicada pelo runner)', () => {
+      const dbPath = newTempDbPath('cms-perf-idx-');
+      const ctx = createDatabase(dbPath);
+      try {
+        const present = (
+          ctx.sqlite
+            .prepare("SELECT name FROM sqlite_master WHERE type = 'index'")
+            .all() as { name: string }[]
+        ).map((r) => r.name);
+        for (const name of EXPECTED_INDEXES) {
+          expect(present).toContain(name);
+        }
+        const versions = (
+          ctx.sqlite.prepare('SELECT version FROM schema_migrations ORDER BY version').all() as {
+            version: string;
+          }[]
+        ).map((m) => m.version);
+        expect(versions).toContain('0008');
+      } finally {
+        ctx.close();
+      }
+    });
+
+    it('a 0008 é idempotente (re-executar não lança)', () => {
+      const dbPath = newTempDbPath('cms-perf-idx-idem-');
+      const ctx = createDatabase(dbPath);
+      try {
+        expect(() => migration0008PerfIndexes.up(ctx.sqlite)).not.toThrow();
+        expect(() => migration0008PerfIndexes.up(ctx.sqlite)).not.toThrow();
+      } finally {
+        ctx.close();
       }
     });
   });

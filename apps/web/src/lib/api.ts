@@ -17,7 +17,11 @@ import type {
 } from '@estudemarxismo/shared';
 import { detectMediaDescriptor } from '@estudemarxismo/shared';
 
-/** Resumo de um item de conteúdo do site (`GET /api/site/content/:type`). */
+/** Item de rascunho **enxuto** das listagens (`GET /api/drafts`): sem `bodyMdx`. */
+export type DraftListItem = Omit<Draft, 'bodyMdx'>;
+
+/**
+ * Resumo de um item de conteúdo do site (`GET /api/site/content/:type`). */
 export interface SiteContentSummary {
   type: ContentType;
   slug: string;
@@ -286,7 +290,7 @@ export const cmsApi = {
     if (params?.onlyDeleted) qs.set('onlyDeleted', 'true');
     if (params?.includeDeleted) qs.set('includeDeleted', 'true');
     const suffix = qs.toString() ? `?${qs.toString()}` : '';
-    return requestJson<{ drafts: Draft[] }>(`/api/drafts${suffix}`);
+    return requestJson<{ drafts: DraftListItem[] }>(`/api/drafts${suffix}`);
   },
   getDraft: (id: string) =>
     requestJson<{ draft: Draft; comments: ReviewComment[] }>(`/api/drafts/${id}`),

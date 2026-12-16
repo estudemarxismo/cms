@@ -52,7 +52,7 @@ import {
   buildDescribedBy,
 } from './components/forms/index.js';
 import { ToastProvider, useToast } from './components/ToastProvider.js';
-import { ApiError, cmsApi, onAuthFailure } from './lib/api.js';
+import { ApiError, cmsApi, onAuthFailure, type DraftListItem } from './lib/api.js';
 import { isPrimaryActionShortcut } from './lib/shortcuts.js';
 
 // Fase 4.7 (#57) — code-splitting do chunk inicial (entry).
@@ -147,7 +147,7 @@ function AppShell() {
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
 
   // Estado do dashboard editorial
-  const [drafts, setDrafts] = useState<Draft[]>([]);
+  const [drafts, setDrafts] = useState<DraftListItem[]>([]);
   const [loadingDrafts, setLoadingDrafts] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
   const [typeFilter, setTypeFilter] = useState<string>('all');
@@ -258,11 +258,30 @@ function AppShell() {
       });
   }, [loadAuthConfig, redirectToLogin]);
 
-  function openPersistedDraft(draft: Draft, tab: 'editor' | 'metadata' = 'editor') {
-    setActiveDraftIsVirtual(false);
-    setEditorSessionKey(draft.id);
+  function openPersistedDraft(item: DraftListItem, tab: 'editor' | 'metadata' = 'editor') {
     setEditorInitialTab(tab);
-    setActiveDraft(draft);
+    // A listagem (`GET /api/drafts`) é enxuta e NÃO traz `bodyMdx` (Issue #70):
+    // ao abrir um item vindo da lista, busca o detalhe completo por id. Itens
+    // recém-criados/atualizados já carregam `bodyMdx` e abrem sem round-trip.
+    if (typeof (item as Partial<Draft>).bodyMdx === 'string') {
+      setActiveDraftIsVirtual(false);
+      setEditorSessionKey(item.id);
+      setActiveDraft(item as Draft);
+      return;
+    }
+    void cmsApi
+      .getDraft(item.id)
+      .then(({ draft }) => {
+        setActiveDraftIsVirtual(false);
+        setEditorSessionKey(draft.id);
+        setActiveDraft(draft);
+      })
+      .catch((err: unknown) => {
+        notify({
+          message: err instanceof Error ? err.message : 'Falha ao abrir o rascunho.',
+          tone: 'error',
+        });
+      });
   }
 
   function navigateWithEditorGuard(label: string, action: () => void) {
@@ -388,7 +407,7 @@ function AppShell() {
   }
 
   async function handleListStatusAction(
-    draft: Draft,
+    draft: DraftListItem,
     nextStatus: EditorialStatus,
     successMessage: string,
     comment?: string,
@@ -438,7 +457,7 @@ function AppShell() {
     }
   }
 
-  async function handleListDeleteDraft(draft: Draft) {
+  async function handleListDeleteDraft(draft: DraftListItem) {
     setBusyDraftId(draft.id);
     setDashboardError(null);
     try {
@@ -458,7 +477,7 @@ function AppShell() {
     }
   }
 
-  async function handleListRestoreDeletedDraft(draft: Draft) {
+  async function handleListRestoreDeletedDraft(draft: DraftListItem) {
     setBusyDraftId(draft.id);
     setDashboardError(null);
     try {

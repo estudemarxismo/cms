@@ -198,7 +198,7 @@ interface PendingExternalLeave {
 interface TextAnalysisEditorProps {
   draft: Draft;
   currentUser: User;
-  existingDrafts?: Draft[];
+  existingDrafts?: Pick<Draft, 'payload'>[];
   isVirtualDraft?: boolean;
   virtualOrigin?: 'catalog' | 'new';
   initialTab?: WorkspaceTab;

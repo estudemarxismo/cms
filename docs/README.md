@@ -11,6 +11,7 @@ Este diretório reúne as definições globais consolidadas de arquitetura, mode
 | [auditoria-ux-formularios.md](./auditoria-ux-formularios.md) | Auditoria de UX de formulários, acessibilidade, validação e especificação dos lotes P0/P1/P2. |
 | [padroes-componentes-e-decisoes.md](./padroes-componentes-e-decisoes.md) | Inventário de `components/forms/*` e decisões consolidadas de criação, salvamento, teclado (`Esc`), autenticação (`#31`, `#34`, `#35`) e **política de TypeScript/gates de qualidade** (`#71`). |
 | [loc.md](./loc.md) | **Relatório informativo de LOC** por área e extensão, gerado por `scripts/loc-report.mjs` (`npm run loc:report`, `#71`). Sem gate. |
+| [performance-queries.md](./performance-queries.md) | **Performance de queries nas listas** (`#70`): método (`EXPLAIN QUERY PLAN` com fixtures), antes/depois por consulta, índices da migração `0008_perf_indexes`, payload enxuto (`DraftListItem`) e paginação `limit`/`offset`. |
 | [RECONSTRUCAO.md](./RECONSTRUCAO.md) | Guia de reconstrução do CMS **do zero ao deploy**: pré-requisitos, setup local, tabela de envs, estrutura, fluxo Git/PR, autenticação, deploy e troubleshooting. |
 
 ## Runbooks (operação)
