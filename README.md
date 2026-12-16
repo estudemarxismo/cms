@@ -6,7 +6,7 @@ Painel editorial e administrativo sob medida para o portal [`estudemarxismo/site
 
 - **Frontend (`apps/web`):** React 19 + Vite + Tailwind CSS v4 (identidade visual *Atlas Dialético*).
 - **Backend (`apps/api`):** Node.js 24 + Hono + SQLite (rascunhos, fila de revisão, RBAC e logs) + motor Git/Zod.
-- **Contratos (`@estudemarxismo/shared`):** pacote publicado no GitHub Packages (repositório [`estudemarxismo/schemas`](https://github.com/estudemarxismo/schemas), pin exato `1.0.0`) — schemas Zod, papéis (`escritor`, `revisor`, `webmaster`), tipos de conteúdo e áreas do Webmaster (`header`, `footer`, `navigation`, `categories`, `faq`).
+- **Contratos (`@estudemarxismo/shared`):** pacote publicado no GitHub Packages (repositório [`estudemarxismo/schemas`](https://github.com/estudemarxismo/schemas), pin exato `1.0.1`) — schemas Zod, papéis (`escritor`, `revisor`, `webmaster`), tipos de conteúdo e áreas do Webmaster (`header`, `footer`, `navigation`, `categories`, `faq`).
 - **Infraestrutura (`docker-compose.yml`):** container `cms` + `cloudflared` (Cloudflare Tunnel sem portas abertas na VPS Oracle), protegido por **Cloudflare Access (Zero Trust)**.
 
 ## Status das Fases
@@ -15,7 +15,7 @@ Painel editorial e administrativo sob medida para o portal [`estudemarxismo/site
 - **Fase 1 — Auth, SQLite & Motor Git/Zod:** concluída:
   - Autenticação via `Cf-Access-Jwt-Assertion` (JWKS com `jose`) + RBAC (`escritor`, `revisor`, `webmaster`).
   - Banco SQLite (`node:sqlite` + `drizzle-orm/sqlite-proxy`) com tabelas `users`, `drafts`, `review_comments` e `audit_logs`.
-  - Contratos Zod compartilhados com `estudemarxismo/site` via pacote `@estudemarxismo/shared@1.0.0` (fonte única em `estudemarxismo/schemas`).
+  - Contratos Zod compartilhados com `estudemarxismo/site` via pacote `@estudemarxismo/shared@1.0.1` (fonte única em `estudemarxismo/schemas`).
   - Clone local gerenciado (`SiteRepoService`), serialização `.mdx`/`.json`, trabalho isolado em `git worktree` e abertura/sincronização de Pull Requests via GitHub App (`/api/site/*`, `/api/drafts/:id/publish`, `/api/drafts/:id/sync-pr`).
 
 ## Desenvolvimento local
