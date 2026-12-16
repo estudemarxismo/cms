@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { lazy, useCallback, useEffect, useState } from 'react';
 import {
   Archive,
   ArchiveRestore,
@@ -42,8 +42,7 @@ import {
   type MeResponse,
   type UserRole,
 } from '@estudemarxismo/shared';
-import { DraftHistoryTimeline } from './components/DraftHistoryTimeline.js';
-import { FilesView } from './components/FilesView.js';
+import { DeferredBoundary } from './components/DeferredBoundary.js';
 import {
   FilterBar,
   FormField,
@@ -51,12 +50,30 @@ import {
   RejectReasonPanel,
   buildDescribedBy,
 } from './components/forms/index.js';
-import { SiteCatalogView } from './components/SiteCatalogView.js';
-import { TextAnalysisEditor } from './components/TextAnalysisEditor.js';
 import { ToastProvider, useToast } from './components/ToastProvider.js';
-import { UsersView } from './components/UsersView.js';
 import { ApiError, cmsApi, onAuthFailure } from './lib/api.js';
 import { isPrimaryActionShortcut } from './lib/shortcuts.js';
+
+// Fase 4.7 (#57) — code-splitting do chunk inicial (entry).
+// As telas e editores pesados saem do bundle carregado na primeira pintura e passam
+// a ser buscados sob demanda (`import()` dinâmico + `React.lazy`). O comportamento é
+// idêntico: muda apenas o instante em que o módulo é baixado — o editor rico (tiptap)
+// só chega à rede quando o usuário abre um conteúdo.
+const TextAnalysisEditor = lazy(() =>
+  import('./components/TextAnalysisEditor.js').then((m) => ({ default: m.TextAnalysisEditor })),
+);
+const SiteCatalogView = lazy(() =>
+  import('./components/SiteCatalogView.js').then((m) => ({ default: m.SiteCatalogView })),
+);
+const FilesView = lazy(() =>
+  import('./components/FilesView.js').then((m) => ({ default: m.FilesView })),
+);
+const UsersView = lazy(() =>
+  import('./components/UsersView.js').then((m) => ({ default: m.UsersView })),
+);
+const DraftHistoryTimeline = lazy(() =>
+  import('./components/DraftHistoryTimeline.js').then((m) => ({ default: m.DraftHistoryTimeline })),
+);
 
 type ActiveSection = 'drafts' | 'catalog' | 'files' | 'review' | 'webmaster' | 'users';
 
@@ -912,95 +929,103 @@ function AppShell() {
         }`}
       >
         {activeDraft ? (
-          <TextAnalysisEditor
-            key={editorSessionKey || activeDraft.id}
-            draft={activeDraft}
-            currentUser={user}
-            existingDrafts={drafts}
-            isVirtualDraft={activeDraftIsVirtual}
-            virtualOrigin={activeDraftVirtualOrigin}
-            initialTab={editorInitialTab}
-            onDirtyChange={setEditorDirty}
-            pendingExternalLeave={
-              pendingEditorLeave
-                ? {
-                    label: pendingEditorLeave.label,
-                    onConfirm: () => {
-                      const next = pendingEditorLeave.action;
-                      setPendingEditorLeave(null);
-                      next();
-                    },
-                    onCancel: () => setPendingEditorLeave(null),
-                  }
-                : null
-            }
-            onBack={() => {
-              closeActiveDraft();
-              void loadDrafts();
-            }}
-            onDraftUpdated={(updated) => {
-              setActiveDraft(updated);
-              setDrafts((prev) =>
-                prev.some((d) => d.id === updated.id)
-                  ? prev.map((d) => (d.id === updated.id ? updated : d))
-                  : [updated, ...prev],
-              );
-            }}
-            onVirtualDraftPromoted={(created) => {
-              setActiveDraftIsVirtual(false);
-              setActiveDraft(created);
-              setDrafts((prev) =>
-                prev.some((d) => d.id === created.id)
-                  ? prev.map((d) => (d.id === created.id ? created : d))
-                  : [created, ...prev],
-              );
-            }}
-            onDraftDeleted={(deletedId) => {
-              setDrafts((prev) => prev.filter((d) => d.id !== deletedId));
-              closeActiveDraft();
-            }}
-          />
+          <DeferredBoundary label="o editor de conteúdo">
+            <TextAnalysisEditor
+              key={editorSessionKey || activeDraft.id}
+              draft={activeDraft}
+              currentUser={user}
+              existingDrafts={drafts}
+              isVirtualDraft={activeDraftIsVirtual}
+              virtualOrigin={activeDraftVirtualOrigin}
+              initialTab={editorInitialTab}
+              onDirtyChange={setEditorDirty}
+              pendingExternalLeave={
+                pendingEditorLeave
+                  ? {
+                      label: pendingEditorLeave.label,
+                      onConfirm: () => {
+                        const next = pendingEditorLeave.action;
+                        setPendingEditorLeave(null);
+                        next();
+                      },
+                      onCancel: () => setPendingEditorLeave(null),
+                    }
+                  : null
+              }
+              onBack={() => {
+                closeActiveDraft();
+                void loadDrafts();
+              }}
+              onDraftUpdated={(updated) => {
+                setActiveDraft(updated);
+                setDrafts((prev) =>
+                  prev.some((d) => d.id === updated.id)
+                    ? prev.map((d) => (d.id === updated.id ? updated : d))
+                    : [updated, ...prev],
+                );
+              }}
+              onVirtualDraftPromoted={(created) => {
+                setActiveDraftIsVirtual(false);
+                setActiveDraft(created);
+                setDrafts((prev) =>
+                  prev.some((d) => d.id === created.id)
+                    ? prev.map((d) => (d.id === created.id ? created : d))
+                    : [created, ...prev],
+                );
+              }}
+              onDraftDeleted={(deletedId) => {
+                setDrafts((prev) => prev.filter((d) => d.id !== deletedId));
+                closeActiveDraft();
+              }}
+            />
+          </DeferredBoundary>
         ) : activeSection === 'users' && permissions.canManageUsers ? (
-          <UsersView currentUser={user} />
+          <DeferredBoundary label="a equipe">
+            <UsersView currentUser={user} />
+          </DeferredBoundary>
         ) : activeSection === 'files' ? (
-          <FilesView currentUser={user} />
+          <DeferredBoundary label="os arquivos">
+            <FilesView currentUser={user} />
+          </DeferredBoundary>
         ) : activeSection === 'catalog' ? (
-          <SiteCatalogView
-            canSync={permissions.canReview}
-            canArchive={permissions.canReview}
-            onOpenCatalogEntry={(entry) => {
-              const now = new Date().toISOString();
-              const virtualKey = `virtual:${entry.type}:${entry.slug}`;
-              setActiveDraftIsVirtual(true);
-              setActiveDraftVirtualOrigin('catalog');
-              setEditorSessionKey(virtualKey);
-              setEditorInitialTab('editor');
-              setActiveDraft({
-                id: virtualKey,
-                targetType: entry.type,
-                slug: entry.slug,
-                title: entry.title,
-                payload: { ...entry.data },
-                bodyMdx: entry.bodyMdx,
-                status: 'draft',
-                authorId: user.id,
-                authorName: user.name,
-                reviewerId: null,
-                prNumber: null,
-                prUrl: null,
-                createdAt: now,
-                updatedAt: now,
-              });
-            }}
-            onDraftCreated={(created) => {
-              setDrafts((prev) =>
-                prev.some((d) => d.id === created.id)
-                  ? prev.map((d) => (d.id === created.id ? created : d))
-                  : [created, ...prev],
-              );
-              openPersistedDraft(created, 'editor');
-            }}
-          />
+          <DeferredBoundary label="o acervo publicado">
+            <SiteCatalogView
+              canSync={permissions.canReview}
+              canArchive={permissions.canReview}
+              onOpenCatalogEntry={(entry) => {
+                const now = new Date().toISOString();
+                const virtualKey = `virtual:${entry.type}:${entry.slug}`;
+                setActiveDraftIsVirtual(true);
+                setActiveDraftVirtualOrigin('catalog');
+                setEditorSessionKey(virtualKey);
+                setEditorInitialTab('editor');
+                setActiveDraft({
+                  id: virtualKey,
+                  targetType: entry.type,
+                  slug: entry.slug,
+                  title: entry.title,
+                  payload: { ...entry.data },
+                  bodyMdx: entry.bodyMdx,
+                  status: 'draft',
+                  authorId: user.id,
+                  authorName: user.name,
+                  reviewerId: null,
+                  prNumber: null,
+                  prUrl: null,
+                  createdAt: now,
+                  updatedAt: now,
+                });
+              }}
+              onDraftCreated={(created) => {
+                setDrafts((prev) =>
+                  prev.some((d) => d.id === created.id)
+                    ? prev.map((d) => (d.id === created.id ? created : d))
+                    : [created, ...prev],
+                );
+                openPersistedDraft(created, 'editor');
+              }}
+            />
+          </DeferredBoundary>
         ) : activeSection === 'webmaster' && permissions.canManageWebmaster ? (
           <section className="cms-card p-6">
             <div className="mb-5 border-b border-[var(--border-hairline)] pb-4">
@@ -1560,11 +1585,13 @@ function AppShell() {
       </main>
 
       {historyTarget && (
-        <DraftHistoryTimeline
-          draftId={historyTarget.id}
-          draftTitle={historyTarget.title}
-          onClose={() => setHistoryTarget(null)}
-        />
+        <DeferredBoundary label="o histórico editorial" fallbackClassName="fixed inset-0 z-50 items-center justify-center bg-black/35">
+          <DraftHistoryTimeline
+            draftId={historyTarget.id}
+            draftTitle={historyTarget.title}
+            onClose={() => setHistoryTarget(null)}
+          />
+        </DeferredBoundary>
       )}
     </div>
   );

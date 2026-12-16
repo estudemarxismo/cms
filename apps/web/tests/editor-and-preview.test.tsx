@@ -185,6 +185,12 @@ describe('Conceito 3 (Issues #8, #9, #19 e #20) — Estúdio Modular 50/50, Abas
       </ToastProvider>,
     );
 
+    // Fase 4.7 (#57): o editor rico (tiptap) e o preview MDX chegam sob demanda
+    // (`React.lazy` + `DeferredBoundary`) — espera os chunks resolverem antes das
+    // asserções síncronas deste caso.
+    await screen.findByRole('textbox', { name: 'Editor rico do conteúdo' });
+    await screen.findByTestId('mdx-preview-surface');
+
     // 1. Aba padrão "Editor & Preview" exibe Título + Editor Rico na esquerda e Live Preview na direita (sem metadados poluindo)
     expect(screen.getByRole('tab', { name: /Editor & Preview/i })).toHaveAttribute(
       'aria-selected',
@@ -379,7 +385,8 @@ describe('Conceito 3 (Issues #8, #9, #19 e #20) — Estúdio Modular 50/50, Abas
     // 7. Aba Conexões do Grafo exibe o Grafo visual interativo (#21)
     fireEvent.click(screen.getByRole('tab', { name: /Conexões do Grafo/i }));
     expect(screen.getByTestId('graph-panel')).toBeInTheDocument();
-    expect(screen.getByTestId('connections-graph-visual')).toBeInTheDocument();
+    // Fase 4.7 (#57): o grafo visual vive em um chunk carregado sob demanda.
+    expect(await screen.findByTestId('connections-graph-visual')).toBeInTheDocument();
 
     // 8. Pílula Zod mostra pendência; enviar redireciona para Ficha & Metadados com blocos recolhíveis e lista de autores (#27)
     expect(screen.getByTestId('zod-schema-pill')).toHaveTextContent(/1 pendência/i);
@@ -747,6 +754,9 @@ describe('Conceito 3 (Issues #8, #9, #19 e #20) — Estúdio Modular 50/50, Abas
 
     const { unmount } = render(<VirtualHarness />);
 
+    // Fase 4.7 (#57): o editor rico é carregado sob demanda — aguarda o chunk.
+    await screen.findByRole('textbox', { name: 'Editor rico do conteúdo' });
+
     // 1. Sem alterações: badge "Acervo Publicado", Salvar rascunho e Enviar desabilitados, Histórico oculto
     expect(screen.getByText('Acervo Publicado')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Salvar rascunho' })).toBeDisabled();
@@ -786,6 +796,7 @@ describe('Conceito 3 (Issues #8, #9, #19 e #20) — Estúdio Modular 50/50, Abas
     unmount();
     backSpy.mockClear();
     render(<VirtualHarness />);
+    await screen.findByRole('textbox', { name: 'Editor rico do conteúdo' });
     fireEvent.change(screen.getByLabelText('Título'), {
       target: { value: 'A Guerra Civil na França (Revisada)' },
     });
@@ -803,7 +814,7 @@ describe('Conceito 3 (Issues #8, #9, #19 e #20) — Estúdio Modular 50/50, Abas
     expect(screen.queryByTestId('editor-discard-panel')).not.toBeInTheDocument();
   });
 
-  it('pede confirmação ao fechar rascunho persistido com alterações não salvas (#31)', () => {
+  it('pede confirmação ao fechar rascunho persistido com alterações não salvas (#31)', async () => {
     const backSpy = vi.fn();
 
     vi.stubGlobal(
@@ -832,6 +843,9 @@ describe('Conceito 3 (Issues #8, #9, #19 e #20) — Estúdio Modular 50/50, Abas
         />
       </ToastProvider>,
     );
+
+    // Fase 4.7 (#57): aguarda o chunk do editor rico (campo "Título" vive nele).
+    await screen.findByRole('textbox', { name: 'Editor rico do conteúdo' });
 
     fireEvent.change(screen.getByLabelText('Título'), {
       target: { value: 'Título modificado sem salvar' },

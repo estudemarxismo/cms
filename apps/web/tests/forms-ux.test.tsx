@@ -420,6 +420,9 @@ describe('Fase 2.6 (#34) — UX de Formulários, Validação Progressiva e Compo
       </ToastProvider>,
     );
 
+    // Fase 4.7 (#57): os helpers do editor rico vivem no chunk carregado sob demanda.
+    await screen.findByRole('textbox', { name: 'Editor rico do conteúdo' });
+
     // + Link: URL insegura exibe erro inline em vez de falhar silenciosamente; Escape fecha e limpa campos ao reabrir
     fireEvent.click(screen.getByRole('button', { name: 'Link' }));
     const linkInput = screen.getByLabelText('URL do link') as HTMLInputElement;

@@ -16,6 +16,7 @@ Sempre reutilize os primitivos exportados em `apps/web/src/components/forms/inde
 - **`InlineConfirm`**: confirmação inline padronizada para ações destrutivas ou descarte de alterações, com fechamento via `Escape`.
 - **`RejectReasonPanel`**: painel inline padronizado para justificativa de rejeição editorial.
 - **`FilterBar`**: barra de filtros e busca reutilizável nas listagens (*Meus Rascunhos*, *Acervo do Site*, *Arquivos*, *Usuários*).
+- **`DeferredBoundary`** (`apps/web/src/components/DeferredBoundary.tsx`, não vive em `forms/`): boundary único de carregamento sob demanda (`React.lazy` + `Suspense`) com fallback acessível (`role="status"` + `aria-live="polite"`, spinner decorativo). **Regra:** todo módulo pesado que não é necessário na primeira pintura entra por `lazy` + `DeferredBoundary` — nunca por `import` estático (ver ADR-0006 e § Política de bundle em `docs/arquitetura-cms.md`).
 
 ## 2. Regras de Fluxo de Criação, Edição e Salvamento
 

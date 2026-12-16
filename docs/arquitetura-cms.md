@@ -281,6 +281,53 @@ regra (`e2e/paths.ts`); a issue #55 estendeu-a a **toda** a suíte unit/componen
 (API + web). O teste de factories ainda afirma que nenhum e-mail emitido contém o
 domínio real.
 
+### Política de bundle do CMS web — code-splitting e orçamento no CI (Fase 4.7 / issue #57)
+
+**Problema.** O `apps/web` saía como **um único chunk** de `995,77 kB` (gzip
+`292,10 kB`): shell, listagem, telas de seção **e** o editor rico (tiptap) iam juntos no
+caminho crítico da primeira pintura, mesmo para quem só ia abrir a lista de rascunhos.
+
+**Solução (medida, não estimada).**
+
+1. **Carga sob demanda (`React.lazy` + `Suspense`)** para tudo que não é necessário na
+   primeira pintura:
+   - `App.tsx`: `TextAnalysisEditor`, `SiteCatalogView`, `FilesView`, `UsersView`,
+     `DraftHistoryTimeline`;
+   - `TextAnalysisEditor.tsx`: `RichMdxEditor` (tiptap), `MdxPreview`, `ConnectionsGraph`,
+     `DraftHistoryTimeline` — o editor rico só chega à rede quando a aba é exibida.
+   O boundary único é `components/DeferredBoundary.tsx` (`role="status"`,
+   `aria-live="polite"`, fallback ocupando a mesma região do layout — sem salto visual).
+   Nenhuma lógica de produto mudou: só o instante do download.
+2. **Vendors isolados** por `build.rolldownOptions.output.codeSplitting.groups`
+   (`apps/web/vite.config.ts`): `react-vendor` (react/react-dom/scheduler), `tiptap`
+   (`@tiptap/*`) e `lucide-react`. Ganho de cache (bump de app não invalida o vendor e
+   vice-versa); custo medido de ~8,3 kB no payload inicial.
+3. **Gate no CI**: `npm run check:bundle` → `scripts/check-bundle-budget.mjs` falha se o
+   **payload inicial** (entry + chunks importados estaticamente, somados recursivamente
+   a partir do `<script type="module">` do `dist/index.html`) passar dos limites. É um
+   passo próprio do job `quality`, depois do `Build`.
+
+**Números reais (16/12/2026 — Node 24, Vite 8/Rolldown, `npm run build`).**
+
+| Momento | Payload inicial (JS bruto) | gzip | Maior chunk lazy |
+| :--- | :--- | :--- | :--- |
+| Antes (#57) — chunk único | 995,77 kB | 292,10 kB | — |
+| Após `React.lazy` das telas/editor (passo 1) | 403,64 kB | 119,37 kB | 554,67 kB (`TextAnalysisEditor`) |
+| Após lazy interno + `codeSplitting` (passos 1+2) | **411,91 kB** | **121,41 kB** | 417,81 kB (`tiptap`) |
+
+**Limites (contrato de time).** Definidos a partir do medido pós-split, arredondados
+para cima com ~10% de margem (tolera ruído de minificador/dependência menor, mas pega
+regressão estrutural — ex.: alguém voltar a importar o tiptap estaticamente):
+
+| Métrica do payload inicial | Medido | Limite |
+| :--- | :--- | :--- |
+| JS bruto | 411,91 kB | **450 kB** |
+| JS gzip | 121,41 kB | **140 kB** |
+
+Alterar os limites exige atualizar o cabeçalho de `scripts/check-bundle-budget.mjs`,
+esta seção e a linha do `CHANGELOG.md`, com justificativa. O CSS (`60,56 kB`) é
+reportado pelo script, mas não entra no gate (segue o pipeline do Tailwind).
+
 ---
 
 ## 4. Módulos do MVP

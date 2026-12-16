@@ -39,6 +39,13 @@ CMS estiver em beta — ver
 - chore(deps): bump `@hono/node-server` 1.19.19 → 1.19.20 (pin exato) — corrige
   *Host header spoofing* percent-encoded sob proxy (GHSA-9p9w-j23h-x3px) e o
   bypass de middleware em dot-segments, relevantes atrás do `cloudflared`.
+- **Bundle do CMS web** (Fase 4.7 / #57): as telas de seção e os editores pesados
+  passaram a ser carregados sob demanda (`React.lazy` + `Suspense` via
+  `DeferredBoundary`) e os vendors grandes foram isolados em chunks próprios
+  (`react-vendor`, `tiptap`, `lucide-react`). O payload inicial (JS síncrono) caiu de
+  **995,77 kB para 411,91 kB** (gzip 292,10 kB → 121,41 kB) e ganhou gate no CI:
+  `npm run check:bundle` (`scripts/check-bundle-budget.mjs`) falha se passar de
+  450 kB brutos / 140 kB gzip. Comportamento da interface inalterado.
 
 ### Fixed
 

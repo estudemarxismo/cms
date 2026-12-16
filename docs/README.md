@@ -22,6 +22,7 @@ Toda **decisão global** de arquitetura, modelagem de dados, UX/UI ou padrão de
 | [adr/TEMPLATE.md](./adr/TEMPLATE.md) | Formato padrão de um ADR (Status, Data, Contexto, Decisão, Alternativas, Consequências, Riscos). |
 | [adr/adr-0001-extracao-shared.md](./adr/adr-0001-extracao-shared.md) | ADR-0001 — Extração de `@estudemarxismo/shared` para o repositório `estudemarxismo/schemas` (**Aprovado**, 16/12/2026). |
 | [adr/adr-0002-transacoes-atomicas-escrita.md](./adr/adr-0002-transacoes-atomicas-escrita.md) | ADR-0002 — Transações atômicas (`withTransaction`) nos fluxos multi-escrita da API: helper único, aninhamento por `AsyncLocalStorage` + fila in-process, rede fora do `BEGIN` (**Proposto**, 16/12/2026). |
+| [adr/adr-0006-code-splitting-bundle-budget.md](./adr/adr-0006-code-splitting-bundle-budget.md) | ADR-0006 — Code-splitting e orçamento de bundle do CMS web: `React.lazy` + `DeferredBoundary`, grupos de vendor e gate `npm run check:bundle` (450 kB brutos / 140 kB gzip) no job `quality` (**Proposto**, 16/12/2026, issue #57). |
 
 ## Política de Changelog e Releases
 

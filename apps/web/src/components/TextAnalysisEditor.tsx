@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react';
+import { lazy, useEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react';
 import {
   AlertCircle,
   Archive,
@@ -46,8 +46,7 @@ import { ApiError, cmsApi, type SiteContentSummary } from '../lib/api.js';
 import { extractMdxImports, recombineMdxImports } from '../lib/mdx-imports.js';
 import { isPrimaryActionShortcut } from '../lib/shortcuts.js';
 import { AuthorsListField } from './AuthorsListField.js';
-import { ConnectionsGraph } from './ConnectionsGraph.js';
-import { DraftHistoryTimeline } from './DraftHistoryTimeline.js';
+import { DeferredBoundary } from './DeferredBoundary.js';
 import {
   AutocompleteInput,
   FormField,
@@ -62,9 +61,25 @@ import {
   type SegmentedOption,
   type ValidationSummaryItem,
 } from './forms/index.js';
-import { MdxPreview } from './MdxPreview.js';
-import { RichMdxEditor } from './RichMdxEditor.js';
 import { useToast } from './ToastProvider.js';
+
+// Fase 4.7 (#57) — dentro do editor, os blocos pesados também entram sob demanda:
+// o tiptap (`RichMdxEditor`), o compilador/preview MDX (`MdxPreview`), o grafo de
+// conexões e a linha do tempo do histórico só são baixados quando a aba/bloco
+// correspondente é efetivamente exibido. Fora isso, carregar um rascunho não custa
+// nenhum byte de editor rico.
+const RichMdxEditor = lazy(() =>
+  import('./RichMdxEditor.js').then((m) => ({ default: m.RichMdxEditor })),
+);
+const MdxPreview = lazy(() =>
+  import('./MdxPreview.js').then((m) => ({ default: m.MdxPreview })),
+);
+const ConnectionsGraph = lazy(() =>
+  import('./ConnectionsGraph.js').then((m) => ({ default: m.ConnectionsGraph })),
+);
+const DraftHistoryTimeline = lazy(() =>
+  import('./DraftHistoryTimeline.js').then((m) => ({ default: m.DraftHistoryTimeline })),
+);
 
 function slugify(input: string): string {
   return input
@@ -1533,44 +1548,48 @@ export function TextAnalysisEditor({
             }`}
           >
             <div data-testid="editor-main-column" className="min-h-[38rem] min-w-0">
-              <RichMdxEditor
-                title={titulo}
-                onTitleChange={setTitulo}
-                onTitleBlur={() => markTouched('titulo')}
-                titleError={isFieldErrorVisible('titulo') ? fieldErrors.titulo?.[0] : undefined}
-                value={editableBody}
-                onChange={setEditableBody}
-                disabled={isLockedForWriter}
-                glossaryItems={glossaryItems}
-                preservedImportCount={recombinedImportsPreview.length}
-                saveMessage={saveMessage}
-                saveError={saveState === 'error'}
-                onPrimaryShortcut={() => {
-                  if (
-                    !rejectPanelOpen &&
-                    !confirmingDelete &&
-                    availableActions.canEdit &&
-                    !submittingAction
-                  ) {
-                    void persistNow(true);
-                  }
-                }}
-              />
+              <DeferredBoundary label="o editor rico">
+                <RichMdxEditor
+                  title={titulo}
+                  onTitleChange={setTitulo}
+                  onTitleBlur={() => markTouched('titulo')}
+                  titleError={isFieldErrorVisible('titulo') ? fieldErrors.titulo?.[0] : undefined}
+                  value={editableBody}
+                  onChange={setEditableBody}
+                  disabled={isLockedForWriter}
+                  glossaryItems={glossaryItems}
+                  preservedImportCount={recombinedImportsPreview.length}
+                  saveMessage={saveMessage}
+                  saveError={saveState === 'error'}
+                  onPrimaryShortcut={() => {
+                    if (
+                      !rejectPanelOpen &&
+                      !confirmingDelete &&
+                      availableActions.canEdit &&
+                      !submittingAction
+                    ) {
+                      void persistNow(true);
+                    }
+                  }}
+                />
+              </DeferredBoundary>
             </div>
 
             {showPreviewSplit && (
               <div className="min-h-[38rem] min-w-0">
-                <MdxPreview
-                  title={titulo}
-                  author={formattedAutor}
-                  year={Number.isFinite(parsedAno) ? parsedAno : 0}
-                  category={categoria}
-                  level={nivel}
-                  readingTimeMin={Number.isFinite(parsedTempoLeitura) ? parsedTempoLeitura : 0}
-                  summary={resumo}
-                  bodyMdx={editableBody}
-                  glossaryItems={glossaryItems}
-                />
+                <DeferredBoundary label="o preview ao vivo">
+                  <MdxPreview
+                    title={titulo}
+                    author={formattedAutor}
+                    year={Number.isFinite(parsedAno) ? parsedAno : 0}
+                    category={categoria}
+                    level={nivel}
+                    readingTimeMin={Number.isFinite(parsedTempoLeitura) ? parsedTempoLeitura : 0}
+                    summary={resumo}
+                    bodyMdx={editableBody}
+                    glossaryItems={glossaryItems}
+                  />
+                </DeferredBoundary>
               </div>
             )}
           </div>
@@ -2161,21 +2180,23 @@ export function TextAnalysisEditor({
           data-testid="graph-panel"
           className="mx-auto max-w-5xl space-y-5"
         >
-          <ConnectionsGraph
-            centerTitle={titulo || draft.title}
-            centerSlug={slug || draft.slug}
-            concepts={conceitosChave}
-            relatedWorks={relacionados}
-            glossaryItems={glossaryItems}
-            worksItems={worksItems}
-            disabled={isLockedForWriter}
-            onRemoveConcept={(target) =>
-              setConceitosChave((prev) => prev.filter((item) => item !== target))
-            }
-            onRemoveWork={(target) =>
-              setRelacionados((prev) => prev.filter((item) => item !== target))
-            }
-          />
+          <DeferredBoundary label="o grafo de conexões">
+            <ConnectionsGraph
+              centerTitle={titulo || draft.title}
+              centerSlug={slug || draft.slug}
+              concepts={conceitosChave}
+              relatedWorks={relacionados}
+              glossaryItems={glossaryItems}
+              worksItems={worksItems}
+              disabled={isLockedForWriter}
+              onRemoveConcept={(target) =>
+                setConceitosChave((prev) => prev.filter((item) => item !== target))
+              }
+              onRemoveWork={(target) =>
+                setRelacionados((prev) => prev.filter((item) => item !== target))
+              }
+            />
+          </DeferredBoundary>
 
           <div className="grid gap-5 md:grid-cols-2">
             <section className="cms-card p-6">
@@ -2281,27 +2302,31 @@ export function TextAnalysisEditor({
           </div>
 
           <div className="min-h-[36rem] min-w-0">
-            <MdxPreview
-              title={titulo}
-              author={formattedAutor}
-              year={Number.isFinite(parsedAno) ? parsedAno : 0}
-              category={categoria}
-              level={nivel}
-              readingTimeMin={Number.isFinite(parsedTempoLeitura) ? parsedTempoLeitura : 0}
-              summary={resumo}
-              bodyMdx={editableBody}
-              glossaryItems={glossaryItems}
-            />
+            <DeferredBoundary label="o preview">
+              <MdxPreview
+                title={titulo}
+                author={formattedAutor}
+                year={Number.isFinite(parsedAno) ? parsedAno : 0}
+                category={categoria}
+                level={nivel}
+                readingTimeMin={Number.isFinite(parsedTempoLeitura) ? parsedTempoLeitura : 0}
+                summary={resumo}
+                bodyMdx={editableBody}
+                glossaryItems={glossaryItems}
+              />
+            </DeferredBoundary>
           </div>
         </div>
       )}
 
       {historyOpen && (
-        <DraftHistoryTimeline
-          draftId={draft.id}
-          draftTitle={titulo || draft.title}
-          onClose={() => setHistoryOpen(false)}
-        />
+        <DeferredBoundary label="o histórico editorial">
+          <DraftHistoryTimeline
+            draftId={draft.id}
+            draftTitle={titulo || draft.title}
+            onClose={() => setHistoryOpen(false)}
+          />
+        </DeferredBoundary>
       )}
     </div>
   );
