@@ -23,7 +23,7 @@ import {
  *  + endpoint `POST /api/drafts/:id/validate-graph` devolve o mesmo payload.
  */
 
-const WEBMASTER = 'webmaster@estudemarxismo.com.br';
+const WEBMASTER = 'webmaster@estudemarxismo.test';
 
 function createHarness() {
   const { db, close } = createDatabase(':memory:', {

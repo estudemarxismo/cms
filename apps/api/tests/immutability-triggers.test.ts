@@ -54,7 +54,7 @@ describe('Fase 4.6 (#56) — triggers de imutabilidade (migração 0006)', () =>
 
   it('rejeita UPDATE e DELETE em `audit_logs` (ABORT)', () => {
     const ctx = createDatabase(newTempDbPath('cms-immutable-audit-'), {
-      initialWebmasterEmail: 'webmaster@estudemarxismo.com.br',
+      initialWebmasterEmail: 'webmaster@estudemarxismo.test',
     });
     try {
       // O bootstrap do webmaster já deixou uma linha em audit_logs.
@@ -86,7 +86,7 @@ describe('Fase 4.6 (#56) — triggers de imutabilidade (migração 0006)', () =>
 
   it('rejeita UPDATE e DELETE em `revision_events` (ABORT)', () => {
     const ctx = createDatabase(newTempDbPath('cms-immutable-events-'), {
-      initialWebmasterEmail: 'webmaster@estudemarxismo.com.br',
+      initialWebmasterEmail: 'webmaster@estudemarxismo.test',
     });
     try {
       const actor = ctx.sqlite.prepare('SELECT id FROM users LIMIT 1').get() as { id: string };
@@ -127,7 +127,7 @@ describe('Fase 4.6 (#56) — triggers de imutabilidade (migração 0006)', () =>
 
   it('mantém INSERT liberado (append-only, não read-only)', () => {
     const ctx = createDatabase(newTempDbPath('cms-immutable-insert-'), {
-      initialWebmasterEmail: 'webmaster@estudemarxismo.com.br',
+      initialWebmasterEmail: 'webmaster@estudemarxismo.test',
     });
     try {
       const insertAudit = ctx.sqlite.prepare(
@@ -171,7 +171,7 @@ describe('Fase 4.6 (#56) — triggers de imutabilidade (migração 0006)', () =>
     // cobre o backfill completo); aqui basta provar que a 0006 entra na mesma passada e
     // que as triggers valem no banco resultante.
     const dbPath = newTempDbPath('cms-immutable-legacy-');
-    const created = createDatabase(dbPath, { initialWebmasterEmail: 'wm@estudemarxismo.com.br' });
+    const created = createDatabase(dbPath, { initialWebmasterEmail: 'wm@estudemarxismo.test' });
     created.close();
 
     // Reabre simulando um banco pré-0006: remove a migração e as triggers.

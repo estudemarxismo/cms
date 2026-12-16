@@ -12,9 +12,9 @@ import type { SiteRepoService } from '../src/git/site-repo.js';
  * - `/api/pages/:id/status` passa a usar a mesma máquina de transições.
  */
 
-const WEBMASTER = 'webmaster@estudemarxismo.com.br';
-const REVISOR = 'revisor@estudemarxismo.com.br';
-const ESCRITOR = 'escritor@estudemarxismo.com.br';
+const WEBMASTER = 'webmaster@estudemarxismo.test';
+const REVISOR = 'revisor@estudemarxismo.test';
+const ESCRITOR = 'escritor@estudemarxismo.test';
 
 function createHarness() {
   const { db, close } = createDatabase(':memory:', {

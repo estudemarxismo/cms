@@ -14,19 +14,19 @@ describe('Guard de boot — NODE_ENV/DEV_AUTH_EMAIL (issue #46)', () => {
 
   it('permite quando NODE_ENV=development mesmo com DEV_AUTH_EMAIL definido', () => {
     expect(
-      evaluateProductionBoot({ nodeEnv: 'development', devAuthEmail: 'dev@estudemarxismo.com.br' })
+      evaluateProductionBoot({ nodeEnv: 'development', devAuthEmail: 'dev@estudemarxismo.test' })
         .ok,
     ).toBe(true);
   });
 
   it('permite quando DEV_AUTH_EMAIL está definido mas NODE_ENV não é produção', () => {
-    expect(evaluateProductionBoot({ devAuthEmail: 'dev@estudemarxismo.com.br' }).ok).toBe(true);
+    expect(evaluateProductionBoot({ devAuthEmail: 'dev@estudemarxismo.test' }).ok).toBe(true);
   });
 
   it('recusa quando NODE_ENV=production e DEV_AUTH_EMAIL está definido', () => {
     const decision = evaluateProductionBoot({
       nodeEnv: 'production',
-      devAuthEmail: 'dev@estudemarxismo.com.br',
+      devAuthEmail: 'dev@estudemarxismo.test',
     });
     expect(decision.ok).toBe(false);
     expect(decision.message).toContain('DEV_AUTH_EMAIL');
@@ -37,7 +37,7 @@ describe('Guard de boot — NODE_ENV/DEV_AUTH_EMAIL (issue #46)', () => {
     const exit = vi.fn();
 
     enforceProductionBoot(
-      { nodeEnv: 'production', devAuthEmail: 'dev@estudemarxismo.com.br' },
+      { nodeEnv: 'production', devAuthEmail: 'dev@estudemarxismo.test' },
       { log, exit },
     );
 
@@ -51,7 +51,7 @@ describe('Guard de boot — NODE_ENV/DEV_AUTH_EMAIL (issue #46)', () => {
     const exit = vi.fn();
 
     enforceProductionBoot({ nodeEnv: 'production' }, { log, exit });
-    enforceProductionBoot({ nodeEnv: 'development', devAuthEmail: 'dev@x.com' }, { log, exit });
+    enforceProductionBoot({ nodeEnv: 'development', devAuthEmail: 'dev@estudemarxismo.test' }, { log, exit });
 
     expect(exit).not.toHaveBeenCalled();
     expect(log).not.toHaveBeenCalled();

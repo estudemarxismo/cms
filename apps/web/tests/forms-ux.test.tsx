@@ -51,7 +51,7 @@ function mockJson(body: unknown, status = 200) {
 
 const writer: User = {
   id: 'u-1',
-  email: 'escritor@estudemarxismo.com.br',
+  email: 'escritor@estudemarxismo.test',
   name: 'Escritor Teste',
   role: 'escritor',
   active: true,
@@ -61,7 +61,7 @@ const writer: User = {
 
 const webmaster: User = {
   id: 'u-wm',
-  email: 'webmaster@estudemarxismo.com.br',
+  email: 'webmaster@estudemarxismo.test',
   name: 'Webmaster Inicial',
   role: 'webmaster',
   active: true,

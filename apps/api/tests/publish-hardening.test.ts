@@ -28,7 +28,7 @@ import { verifyGitHubSignature } from '../src/routes/webhooks.js';
  */
 
 const WEBHOOK_SECRET = 'test-webhook-secret-1234567890';
-const WEBMASTER = 'webmaster@estudemarxismo.com.br';
+const WEBMASTER = 'webmaster@estudemarxismo.test';
 
 interface FakeSiteRepoSpies {
   commitAndPushBranch: ReturnType<typeof vi.fn>;
@@ -69,7 +69,7 @@ function createBareFixture() {
   execFileSync('git', ['add', '.'], { cwd: seedDir });
   execFileSync(
     'git',
-    ['-c', 'user.name=Seed', '-c', 'user.email=seed@estudemarxismo.com.br', 'commit', '-m', 'seed'],
+    ['-c', 'user.name=Seed', '-c', 'user.email=seed@estudemarxismo.test', 'commit', '-m', 'seed'],
     { cwd: seedDir },
   );
   execFileSync('git', ['remote', 'add', 'origin', bareDir], { cwd: seedDir });
@@ -222,7 +222,7 @@ describe('#45 — timeout do astro check', () => {
         fileContent: '---\ntermo: Astro\n---\n\nCorpo.\n',
         commitMessage: 'test: astro check',
         authorName: 'Pedro',
-        authorEmail: 'pedro@estudemarxismo.com.br',
+        authorEmail: 'pedro@estudemarxismo.test',
       };
 
       // Desligado: não chama o runner e o push é concluído.

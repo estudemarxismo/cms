@@ -20,14 +20,14 @@ describe('API /api/media — Upload, listagem, streaming seguro e exclusão de a
     tempDirs.push(mediaDir);
 
     const { db, close } = createDatabase(':memory:', {
-      initialWebmasterEmail: 'wm@estudemarxismo.com.br',
+      initialWebmasterEmail: 'wm@estudemarxismo.test',
       initialWebmasterName: 'Webmaster',
     });
 
     const app = createApp({
       db,
       nodeEnv: 'development',
-      devAuthEmail: 'wm@estudemarxismo.com.br',
+      devAuthEmail: 'wm@estudemarxismo.test',
       mediaDir,
     });
 

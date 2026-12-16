@@ -17,7 +17,7 @@ import {
   resolveOrCreateTargetContentItem,
 } from '../src/services/content-repository.js';
 
-const WEBMASTER_EMAIL = 'webmaster@estudemarxismo.com.br';
+const WEBMASTER_EMAIL = 'webmaster@estudemarxismo.test';
 
 function createTestDb() {
   return createDatabase(':memory:', {

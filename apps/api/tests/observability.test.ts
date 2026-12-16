@@ -32,7 +32,7 @@ import { createRequestObservability } from '../src/observability/middleware.js';
 import { REQUEST_ID_HEADER, resolveRequestId } from '../src/observability/request-id.js';
 import type { AppEnv } from '../src/types.js';
 
-const WEBMASTER_EMAIL = 'webmaster@estudemarxismo.com.br';
+const WEBMASTER_EMAIL = 'webmaster@estudemarxismo.test';
 
 type LogLine = Record<string, unknown>;
 
@@ -110,7 +110,7 @@ describe('Fase 4.6 (#56) — logger estruturado', () => {
   });
 
   it('mascara e-mail (PII) preservando o domínio', () => {
-    expect(maskEmail('pedro@estudemarxismo.com.br')).toBe('p***@estudemarxismo.com.br');
+    expect(maskEmail('pedro@estudemarxismo.test')).toBe('p***@estudemarxismo.test');
     expect(maskEmail('sem-arroba')).toBe('***');
   });
 
@@ -170,10 +170,10 @@ describe('Fase 4.6 (#56) — linha de log por request', () => {
     const { logger, lines } = createCaptureLogger();
     const app = createApp({ logger });
 
-    await app.request('/api/auth/dev-login?email=pedro@estudemarxismo.com.br', {
+    await app.request('/api/auth/dev-login?email=pedro@estudemarxismo.test', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ email: 'pedro@estudemarxismo.com.br' }),
+      body: JSON.stringify({ email: 'pedro@estudemarxismo.test' }),
     });
 
     const [line] = requestLines(lines);
@@ -270,7 +270,7 @@ describe('Fase 4.6 (#56) — error boundary', () => {
         code: 'CONTENT_VALIDATION_ERROR',
         error: 'ContentValidationError',
       });
-      expect(errorLine?.actorEmail).toBe('w***@estudemarxismo.com.br');
+      expect(errorLine?.actorEmail).toBe('w***@estudemarxismo.test');
       expect(JSON.stringify(lines)).not.toContain(`"${WEBMASTER_EMAIL}"`);
     } finally {
       ctx.close();

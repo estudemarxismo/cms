@@ -35,7 +35,7 @@ function createBareSiteRepoFixture() {
   execFileSync('git', ['add', '.'], { cwd: seedDir });
   execFileSync(
     'git',
-    ['-c', 'user.name=Seed', '-c', 'user.email=seed@estudemarxismo.com.br', 'commit', '-m', 'seed'],
+    ['-c', 'user.name=Seed', '-c', 'user.email=seed@estudemarxismo.test', 'commit', '-m', 'seed'],
     { cwd: seedDir },
   );
   execFileSync('git', ['remote', 'add', 'origin', bareDir], { cwd: seedDir });
@@ -52,7 +52,7 @@ function setup() {
   tempDirs.push(mediaDir);
 
   const { db, close } = createDatabase(':memory:', {
-    initialWebmasterEmail: 'webmaster@estudemarxismo.com.br',
+    initialWebmasterEmail: 'webmaster@estudemarxismo.test',
     initialWebmasterName: 'Pedro Webmaster',
   });
 
@@ -105,7 +105,7 @@ async function uploadImage(
     form.append('widthPx', String(opts.dims.width));
     form.append('heightPx', String(opts.dims.height));
   }
-  const res = await req('/api/media', 'webmaster@estudemarxismo.com.br', 'POST', form);
+  const res = await req('/api/media', 'webmaster@estudemarxismo.test', 'POST', form);
   expect(res.status).toBe(201);
   const { asset } = (await res.json()) as {
     asset: { id: string; filename: string; sha256: string; publicUrl: string | null };
@@ -137,7 +137,7 @@ describe('Etapa 0.9 (#44) — Pipeline de mídia no publish', () => {
       expect(publicName).toBe(`${first.sha256.slice(0, 12)}.png`);
 
       // 2. Rascunho referenciando as DUAS mídias no corpo MDX.
-      const createRes = await req('/api/drafts', 'webmaster@estudemarxismo.com.br', 'POST', {
+      const createRes = await req('/api/drafts', 'webmaster@estudemarxismo.test', 'POST', {
         targetType: 'glossario',
         slug: 'midia-pipeline',
         title: 'Mídia Pipeline',
@@ -147,12 +147,12 @@ describe('Etapa 0.9 (#44) — Pipeline de mídia no publish', () => {
       expect(createRes.status).toBe(201);
       const { draft } = (await createRes.json()) as { draft: Draft };
 
-      await req(`/api/drafts/${draft.id}/status`, 'webmaster@estudemarxismo.com.br', 'POST', {
+      await req(`/api/drafts/${draft.id}/status`, 'webmaster@estudemarxismo.test', 'POST', {
         status: 'in_review',
       });
 
       // 3. Publica (abre PR / cria branch no bare repo).
-      const pubRes = await req(`/api/drafts/${draft.id}/publish`, 'webmaster@estudemarxismo.com.br', 'POST');
+      const pubRes = await req(`/api/drafts/${draft.id}/publish`, 'webmaster@estudemarxismo.test', 'POST');
       expect(pubRes.status).toBe(200);
       const pubJson = (await pubRes.json()) as {
         branchName: string;
@@ -190,7 +190,7 @@ describe('Etapa 0.9 (#44) — Pipeline de mídia no publish', () => {
       expect(committedMdx).not.toContain('/api/media/files/');
 
       // 7. publicUrl gravada na listagem da API (ambos os assets → mesma URL).
-      const listRes = await req('/api/media', 'webmaster@estudemarxismo.com.br');
+      const listRes = await req('/api/media', 'webmaster@estudemarxismo.test');
       const { assets } = (await listRes.json()) as { assets: { id: string; publicUrl: string | null }[] };
       const byId = new Map(assets.map((a) => [a.id, a.publicUrl]));
       expect(byId.get(first.id)).toBe(`/media/${publicName}`);
@@ -206,7 +206,7 @@ describe('Etapa 0.9 (#44) — Pipeline de mídia no publish', () => {
     try {
       const asset = await uploadImage(req, { name: 'sem-dimensoes.png' }); // sem dims
 
-      const createRes = await req('/api/drafts', 'webmaster@estudemarxismo.com.br', 'POST', {
+      const createRes = await req('/api/drafts', 'webmaster@estudemarxismo.test', 'POST', {
         targetType: 'glossario',
         slug: 'midia-sem-dimensoes',
         title: 'Mídia sem dimensões',
@@ -215,11 +215,11 @@ describe('Etapa 0.9 (#44) — Pipeline de mídia no publish', () => {
       });
       expect(createRes.status).toBe(201);
       const { draft } = (await createRes.json()) as { draft: Draft };
-      await req(`/api/drafts/${draft.id}/status`, 'webmaster@estudemarxismo.com.br', 'POST', {
+      await req(`/api/drafts/${draft.id}/status`, 'webmaster@estudemarxismo.test', 'POST', {
         status: 'in_review',
       });
 
-      const pubRes = await req(`/api/drafts/${draft.id}/publish`, 'webmaster@estudemarxismo.com.br', 'POST');
+      const pubRes = await req(`/api/drafts/${draft.id}/publish`, 'webmaster@estudemarxismo.test', 'POST');
       expect(pubRes.status).toBe(400);
       const pubJson = (await pubRes.json()) as { error: string; fieldErrors: Record<string, string[]> };
       expect(pubJson.error).toBe('MEDIA_VALIDATION_ERROR');
@@ -242,7 +242,7 @@ describe('Etapa 0.9 (#44) — Pipeline de mídia no publish', () => {
       form.append('file', new File([PNG_BYTES], 'bad.png', { type: 'image/png' }));
       form.append('widthPx', '-10');
       form.append('heightPx', '200');
-      const res = await req('/api/media', 'webmaster@estudemarxismo.com.br', 'POST', form);
+      const res = await req('/api/media', 'webmaster@estudemarxismo.test', 'POST', form);
       expect(res.status).toBe(400);
       const data = (await res.json()) as { error: string };
       expect(data.error).toBe('INVALID_DIMENSIONS');

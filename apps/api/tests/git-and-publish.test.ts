@@ -9,6 +9,9 @@ import { createApp } from '../src/app.js';
 import { createDatabase } from '../src/db/client.js';
 import { createGitHubAppClient, type GitHubPublisherClient } from '../src/git/github-app.js';
 import { SiteRepoService } from '../src/git/site-repo.js';
+import { TEST_EMAILS, makeUser, testEmail, resetFactories } from './factories/index.js';
+
+const SEED_GIT_EMAIL = testEmail('seed');
 
 function createBareSiteRepoFixture() {
   const root = mkdtempSync(join(tmpdir(), 'estudemarxismo-fixture-'));
@@ -49,7 +52,7 @@ Um espectro ronda a Europa.
   execFileSync('git', ['add', '.'], { cwd: seedDir });
   execFileSync(
     'git',
-    ['-c', 'user.name=Seed', '-c', 'user.email=seed@estudemarxismo.com.br', 'commit', '-m', 'seed'],
+    ['-c', 'user.name=Seed', '-c', `user.email=${SEED_GIT_EMAIL}`, 'commit', '-m', 'seed'],
     { cwd: seedDir },
   );
   execFileSync('git', ['remote', 'add', 'origin', bareDir], { cwd: seedDir });
@@ -66,8 +69,15 @@ Um espectro ronda a Europa.
 describe('Fase 1.3 & 1.4 — Clone Git local, validação Zod, GitHub App e abertura de PR', () => {
   it('sincroniza clone local, lista acervo, valida Zod, commita branch em worktree e abre PR', async () => {
     const fixture = createBareSiteRepoFixture();
+    resetFactories();
+    const writer = makeUser({
+      id: 'user-writer',
+      role: 'escritor',
+      email: TEST_EMAILS.escritor,
+      name: 'Escritor Teste',
+    });
     const { db, close } = createDatabase(':memory:', {
-      initialWebmasterEmail: 'webmaster@estudemarxismo.com.br',
+      initialWebmasterEmail: TEST_EMAILS.webmaster,
       initialWebmasterName: 'Pedro Webmaster',
     });
 
@@ -118,23 +128,23 @@ describe('Fase 1.3 & 1.4 — Clone Git local, validação Zod, GitHub App e aber
       // Cadastra escritor
       expect(
         (
-          await req('/api/users', 'webmaster@estudemarxismo.com.br', 'POST', {
-            email: 'escritor@estudemarxismo.com.br',
-            name: 'Escritor Teste',
-            role: 'escritor',
+          await req('/api/users', TEST_EMAILS.webmaster, 'POST', {
+            email: writer.email,
+            name: writer.name,
+            role: writer.roleCode,
           })
         ).status,
       ).toBe(201);
 
       // 1. Sync do clone local
-      const syncRes = await req('/api/site/sync', 'webmaster@estudemarxismo.com.br', 'POST');
+      const syncRes = await req('/api/site/sync', TEST_EMAILS.webmaster, 'POST');
       expect(syncRes.status).toBe(200);
       const syncJson = (await syncRes.json()) as { synced: boolean; headSha: string };
       expect(syncJson.synced).toBe(true);
       expect(syncJson.headSha).toHaveLength(40);
 
       // 2. Leitura do acervo publicado
-      const listRes = await req('/api/site/content/textos', 'escritor@estudemarxismo.com.br');
+      const listRes = await req('/api/site/content/textos', TEST_EMAILS.escritor);
       expect(listRes.status).toBe(200);
       const listJson = (await listRes.json()) as { items: { slug: string; title: string }[] };
       expect(listJson.items).toHaveLength(1);
@@ -143,7 +153,7 @@ describe('Fase 1.3 & 1.4 — Clone Git local, validação Zod, GitHub App e aber
 
       const entryRes = await req(
         '/api/site/content/textos/manifesto',
-        'escritor@estudemarxismo.com.br',
+        TEST_EMAILS.escritor,
       );
       expect(entryRes.status).toBe(200);
       const entryJson = (await entryRes.json()) as { entry: { bodyMdx: string } };
@@ -152,14 +162,14 @@ describe('Fase 1.3 & 1.4 — Clone Git local, validação Zod, GitHub App e aber
       // 3. Validação Zod de payload inválido retorna 400 com erros por campo
       const invalidVal = await req(
         '/api/site/validate/glossario',
-        'escritor@estudemarxismo.com.br',
+        TEST_EMAILS.escritor,
         'POST',
         { termo: 'A' },
       );
       expect(invalidVal.status).toBe(400);
 
       // 4. Escritor cria rascunho de glossário válido
-      const createDraftRes = await req('/api/drafts', 'escritor@estudemarxismo.com.br', 'POST', {
+      const createDraftRes = await req('/api/drafts', TEST_EMAILS.escritor, 'POST', {
         targetType: 'glossario',
         slug: 'mais-valia',
         title: 'Mais-valia',
@@ -179,14 +189,14 @@ describe('Fase 1.3 & 1.4 — Clone Git local, validação Zod, GitHub App e aber
 
       // Escritor não pode publicar PR (403)
       expect(
-        (await req(`/api/drafts/${draft.id}/publish`, 'escritor@estudemarxismo.com.br', 'POST'))
+        (await req(`/api/drafts/${draft.id}/publish`, TEST_EMAILS.escritor, 'POST'))
           .status,
       ).toBe(403);
 
       // 5. Publicação via PR exige `in_review` (Issue #39): webmaster envia para revisão primeiro
       const submitForReview = await req(
         `/api/drafts/${draft.id}/status`,
-        'webmaster@estudemarxismo.com.br',
+        TEST_EMAILS.webmaster,
         'POST',
         { status: 'in_review' },
       );
@@ -195,7 +205,7 @@ describe('Fase 1.3 & 1.4 — Clone Git local, validação Zod, GitHub App e aber
       // 6. Webmaster publica -> cria branch no bare repo + chama GitHub App PR
       const pubRes = await req(
         `/api/drafts/${draft.id}/publish`,
-        'webmaster@estudemarxismo.com.br',
+        TEST_EMAILS.webmaster,
         'POST',
       );
       expect(pubRes.status).toBe(200);
@@ -226,7 +236,7 @@ describe('Fase 1.3 & 1.4 — Clone Git local, validação Zod, GitHub App e aber
       // 6. Sync de PR mergeado muda o rascunho automaticamente para published
       const syncPrRes = await req(
         `/api/drafts/${draft.id}/sync-pr`,
-        'webmaster@estudemarxismo.com.br',
+        TEST_EMAILS.webmaster,
         'POST',
       );
       expect(syncPrRes.status).toBe(200);

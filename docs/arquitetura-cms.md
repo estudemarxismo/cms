@@ -239,6 +239,50 @@ histórico — ato deliberado e auditável no DDL.
 
 ---
 
+### Política de cobertura e higiene de fixtures (Fase 4.5 / issue #55)
+
+**1. Coverage gate.** O script `npm run test:coverage` (`vitest run --coverage`) roda a
+mesma suíte com o provider **v8** (`@vitest/coverage-v8`, **pinado** na mesma versão do
+Vitest — `4.1.12`), gera `text-summary` no log e `lcov` em `coverage/` (gitignored), e
+**falha o build** se a cobertura cair abaixo dos thresholds. A cobertura cobre apenas o
+código de produção (`include: apps/*/src/**`); os testes (`apps/*/tests/**`) e `dist/`
+ficam fora por construção, e o stub exclusivo de E2E
+(`apps/api/src/git/e2e-mock-github.ts`) é o único mock explicitamente excluído.
+
+**Metodologia (medir → arredondar para baixo):** os thresholds foram definidos **no
+nível medido arredondado para baixo**, para o gate nascer verde e travar regressão a
+partir do baseline real — em vez de um alvo arbitrário que já começa vermelho.
+
+| Métrica | Medido (16/12/2026) | Threshold (floor) |
+| :--- | :--- | :--- |
+| Statements | 72,79% | **72** |
+| Branches | 61,99% | **61** |
+| Functions | 66,95% | **66** |
+| Lines | 75,27% | **75** |
+
+**2. CI.** O job `quality` do `.github/workflows/ci.yml` passou a rodar
+`npm run test:coverage` (no lugar de `npm test`) e publica `coverage/lcov.info` como
+artifact (`coverage-lcov`, `if: always()`), então o gate de cobertura e o código de teste
+andam juntos no mesmo passo.
+
+**3. Fixtures determinísticas** (`apps/api/tests/factories/`). Builders puros para
+`user` (com papel/RBAC), `author`, `contributor`, `mediaAsset`, `contentItem`,
+`contentRevision`, detalhes de revisão e o composto `makeRevisionWithChildren` (item +
+revisão + filhos com FKs consistentes). Contrato **inegociável de determinismo:** nenhum
+`Date.now()`/`new Date()`/`Math.random()` — timestamps fixos (`FIXED_NOW`) e IDs
+sequenciais (`nextId`, reiniciáveis por `resetFactories`). O teste
+`apps/api/tests/factories.test.ts` prova o determinismo e semeia as fixtures no schema
+real (pega violação de FK/CHECK).
+
+**4. Higiene de fixtures (LGPD — inegociável).** **Proibido e-mail/domínio real em
+fixture ou dado de teste.** Todo dado sintético usa o TLD reservado (RFC 2606)
+`estudemarxismo.test` — nunca o domínio real do projeto. O ambiente E2E já seguia essa
+regra (`e2e/paths.ts`); a issue #55 estendeu-a a **toda** a suíte unit/componente
+(API + web). O teste de factories ainda afirma que nenhum e-mail emitido contém o
+domínio real.
+
+---
+
 ## 4. Módulos do MVP
 
 ### A. Área Editorial (Escritores e Editores)

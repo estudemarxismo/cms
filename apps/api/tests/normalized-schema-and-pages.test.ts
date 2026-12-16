@@ -23,7 +23,7 @@ describe('Fase 2.5.2 (#29) — Modelagem Relacional BCNF/4FN (47 tabelas), Templ
     const dbPath = join(dir, 'cms.db');
 
     const ctx1 = createDatabase(dbPath, {
-      initialWebmasterEmail: 'wm@estudemarxismo.com.br',
+      initialWebmasterEmail: 'wm@estudemarxismo.test',
       initialWebmasterName: 'Pedro Webmaster',
     });
 
@@ -68,7 +68,7 @@ describe('Fase 2.5.2 (#29) — Modelagem Relacional BCNF/4FN (47 tabelas), Templ
       }).toThrow();
 
       // Verifica trigger de compatibilidade de template (template de trilha em texto clássico deve falhar)
-      const wm = ctx1.sqlite.prepare("SELECT id FROM users WHERE email = 'wm@estudemarxismo.com.br'").get() as {
+      const wm = ctx1.sqlite.prepare("SELECT id FROM users WHERE email = 'wm@estudemarxismo.test'").get() as {
         id: string;
       };
       const cat = ctx1.sqlite.prepare("SELECT id FROM categories WHERE slug = 'economia-politica'").get() as {
@@ -153,14 +153,14 @@ describe('Fase 2.5.2 (#29) — Modelagem Relacional BCNF/4FN (47 tabelas), Templ
     tempDirs.push(mediaDir);
 
     const { db, close } = createDatabase(':memory:', {
-      initialWebmasterEmail: 'wm@estudemarxismo.com.br',
+      initialWebmasterEmail: 'wm@estudemarxismo.test',
       initialWebmasterName: 'Pedro Webmaster',
     });
 
     const app = createApp({
       db,
       nodeEnv: 'development',
-      devAuthEmail: 'wm@estudemarxismo.com.br',
+      devAuthEmail: 'wm@estudemarxismo.test',
       mediaDir,
     });
 
@@ -402,10 +402,10 @@ describe('Fase 2.5.2 (#29) — Modelagem Relacional BCNF/4FN (47 tabelas), Templ
     const t2 = '2026-12-10T11:00:00.000Z';
     legacy
       .prepare('INSERT INTO users VALUES (?, ?, ?, ?, 1, ?, ?)')
-      .run('user-wm-legacy', 'wm@estudemarxismo.com.br', 'Pedro Legacy', 'webmaster', t1, t1);
+      .run('user-wm-legacy', 'wm@estudemarxismo.test', 'Pedro Legacy', 'webmaster', t1, t1);
     legacy
       .prepare('INSERT INTO users VALUES (?, ?, ?, ?, 1, ?, ?)')
-      .run('user-wr-legacy', 'clara@estudemarxismo.com.br', 'Clara Legacy', 'escritor', t1, t1);
+      .run('user-wr-legacy', 'clara@estudemarxismo.test', 'Clara Legacy', 'escritor', t1, t1);
 
     legacy
       .prepare(
@@ -469,7 +469,7 @@ describe('Fase 2.5.2 (#29) — Modelagem Relacional BCNF/4FN (47 tabelas), Templ
 
     legacy
       .prepare('INSERT INTO audit_logs VALUES (?, ?, ?, ?, ?, ?, ?, ?)')
-      .run('audit-legacy-1', 'user-wr-legacy', 'clara@estudemarxismo.com.br', 'draft.created', 'draft', 'draft-legacy-1', '{}', t1);
+      .run('audit-legacy-1', 'user-wr-legacy', 'clara@estudemarxismo.test', 'draft.created', 'draft', 'draft-legacy-1', '{}', t1);
 
     legacy
       .prepare('INSERT INTO media_assets VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, NULL, ?)')
@@ -500,7 +500,7 @@ describe('Fase 2.5.2 (#29) — Modelagem Relacional BCNF/4FN (47 tabelas), Templ
       const app = createApp({
         db: migrated.db,
         nodeEnv: 'development',
-        devAuthEmail: 'wm@estudemarxismo.com.br',
+        devAuthEmail: 'wm@estudemarxismo.test',
         mediaDir: dir,
       });
 

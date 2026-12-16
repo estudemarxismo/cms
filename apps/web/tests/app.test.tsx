@@ -73,7 +73,7 @@ describe('Fase 2.1, #19 e #20 (Conceito 3) — Navegação superior, RBAC, filtr
   it('oculta seções restritas na barra superior para escritor e aplica filtros de busca/tipo', async () => {
     const escritor: User = {
       id: 'u-1',
-      email: 'escritor@estudemarxismo.com.br',
+      email: 'escritor@estudemarxismo.test',
       name: 'Clara Escritora',
       role: 'escritor',
       active: true,
@@ -144,7 +144,7 @@ describe('Fase 2.1, #19 e #20 (Conceito 3) — Navegação superior, RBAC, filtr
                 label: 'Conteúdo editado',
                 actorId: 'u-1',
                 actorName: 'Clara Escritora',
-                actorEmail: 'escritor@estudemarxismo.com.br',
+                actorEmail: 'escritor@estudemarxismo.test',
                 createdAt: '2026-12-15T10:30:00Z',
               },
               {
@@ -154,7 +154,7 @@ describe('Fase 2.1, #19 e #20 (Conceito 3) — Navegação superior, RBAC, filtr
                 label: 'Rascunho criado',
                 actorId: 'u-1',
                 actorName: 'Clara Escritora',
-                actorEmail: 'escritor@estudemarxismo.com.br',
+                actorEmail: 'escritor@estudemarxismo.test',
                 createdAt: '2026-12-15T09:00:00Z',
               },
             ],
@@ -233,7 +233,7 @@ describe('Fase 2.1, #19 e #20 (Conceito 3) — Navegação superior, RBAC, filtr
   it('exibe confirmação de ações de equipe via Toast e permite clonar acervo para o Estúdio', async () => {
     const webmaster: User = {
       id: 'u-wm',
-      email: 'wm@estudemarxismo.com.br',
+      email: 'wm@estudemarxismo.test',
       name: 'Pedro Webmaster',
       role: 'webmaster',
       active: true,
@@ -280,7 +280,7 @@ describe('Fase 2.1, #19 e #20 (Conceito 3) — Navegação superior, RBAC, filtr
             {
               user: {
                 id: 'u-new',
-                email: 'novo@estudemarxismo.com.br',
+                email: 'novo@estudemarxismo.test',
                 name: 'Novo Editor',
                 role: 'revisor',
                 active: true,
@@ -352,7 +352,7 @@ describe('Fase 2.1, #19 e #20 (Conceito 3) — Navegação superior, RBAC, filtr
     fireEvent.click(within(nav).getByRole('button', { name: 'Equipe' }));
     await waitFor(() => expect(screen.getByText('Equipe cadastrada')).toBeInTheDocument());
     fireEvent.change(screen.getByLabelText('E-mail'), {
-      target: { value: 'novo@estudemarxismo.com.br' },
+      target: { value: 'novo@estudemarxismo.test' },
     });
     fireEvent.change(screen.getByLabelText('Nome'), { target: { value: 'Novo Editor' } });
     fireEvent.click(
@@ -361,12 +361,12 @@ describe('Fase 2.1, #19 e #20 (Conceito 3) — Navegação superior, RBAC, filtr
       }),
     );
     fireEvent.click(screen.getByRole('button', { name: 'Adicionar usuário' }));
-    await waitFor(() => expect(screen.getByText('novo@estudemarxismo.com.br')).toBeInTheDocument());
+    await waitFor(() => expect(screen.getByText('novo@estudemarxismo.test')).toBeInTheDocument());
 
     const toastRegion = screen.getByRole('region', { name: 'Notificações' });
     expect(
       within(toastRegion).getByText(
-        /Usuário novo@estudemarxismo.com.br cadastrado como Revisor \/ Editor/i,
+        /Usuário novo@estudemarxismo.test cadastrado como Revisor \/ Editor/i,
       ),
     ).toBeInTheDocument();
 
@@ -396,7 +396,7 @@ describe('Fase 2.1, #19 e #20 (Conceito 3) — Navegação superior, RBAC, filtr
   it('executa ações rápidas na lista de rascunhos (aprovar, arquivar e excluir com confirmação inline) (#22)', async () => {
     const reviewer: User = {
       id: 'u-rev',
-      email: 'revisor@estudemarxismo.com.br',
+      email: 'revisor@estudemarxismo.test',
       name: 'Rosa Revisora',
       role: 'revisor',
       active: true,
@@ -526,7 +526,7 @@ describe('Fase 2.1, #19 e #20 (Conceito 3) — Navegação superior, RBAC, filtr
   it('permite ao editor recusar com motivo na listagem e exibe a orientação no status Ajustes solicitados (#23)', async () => {
     const reviewer: User = {
       id: 'u-rev',
-      email: 'revisor@estudemarxismo.com.br',
+      email: 'revisor@estudemarxismo.test',
       name: 'Rosa Revisora',
       role: 'revisor',
       active: true,
@@ -625,7 +625,7 @@ describe('Fase 2.1, #19 e #20 (Conceito 3) — Navegação superior, RBAC, filtr
   it('permite sair pelo botão Sair no cabeçalho e entrar como outro papel em modo desenvolvimento (#26)', async () => {
     const webmaster: User = {
       id: 'u-wm',
-      email: 'wm@estudemarxismo.com.br',
+      email: 'wm@estudemarxismo.test',
       name: 'Pedro Webmaster',
       role: 'webmaster',
       active: true,
@@ -635,7 +635,7 @@ describe('Fase 2.1, #19 e #20 (Conceito 3) — Navegação superior, RBAC, filtr
 
     const escritor: User = {
       id: 'u-esc',
-      email: 'clara@estudemarxismo.com.br',
+      email: 'clara@estudemarxismo.test',
       name: 'Clara Escritora',
       role: 'escritor',
       active: true,
@@ -691,7 +691,7 @@ describe('Fase 2.1, #19 e #20 (Conceito 3) — Navegação superior, RBAC, filtr
   it('abre item do Acervo sem criar rascunho imediato e reutiliza rascunho aberto existente (#31)', async () => {
     const escritor: User = {
       id: 'u-esc',
-      email: 'clara@estudemarxismo.com.br',
+      email: 'clara@estudemarxismo.test',
       name: 'Clara Escritora',
       role: 'escritor',
       active: true,
@@ -823,7 +823,7 @@ describe('Fase 2.1, #19 e #20 (Conceito 3) — Navegação superior, RBAC, filtr
     window.history.replaceState(null, '', '/');
     const webmaster: User = {
       id: 'u-wm',
-      email: 'webmaster@estudemarxismo.com.br',
+      email: 'webmaster@estudemarxismo.test',
       name: 'Webmaster Inicial',
       role: 'webmaster',
       active: true,

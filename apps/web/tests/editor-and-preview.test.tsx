@@ -42,7 +42,7 @@ afterEach(() => {
 
 const writer: User = {
   id: 'u-1',
-  email: 'escritor@estudemarxismo.com.br',
+  email: 'escritor@estudemarxismo.test',
   name: 'Escritor Teste',
   role: 'escritor',
   active: true,
@@ -420,7 +420,7 @@ describe('Conceito 3 (Issues #8, #9, #19 e #20) — Estúdio Modular 50/50, Abas
   it('exibe botões contextuais de Aprovar, Arquivar, Restaurar e Excluir no editor conforme papel/status (#22)', async () => {
     const reviewer: User = {
       id: 'u-rev',
-      email: 'revisor@estudemarxismo.com.br',
+      email: 'revisor@estudemarxismo.test',
       name: 'Revisor Editorial',
       role: 'revisor',
       active: true,
@@ -536,7 +536,7 @@ describe('Conceito 3 (Issues #8, #9, #19 e #20) — Estúdio Modular 50/50, Abas
   it('permite ao editor recusar com motivo no editor e exibe banner de orientação ao escritor (#23)', async () => {
     const reviewer: User = {
       id: 'u-rev',
-      email: 'revisor@estudemarxismo.com.br',
+      email: 'revisor@estudemarxismo.test',
       name: 'Rosa Revisora',
       role: 'revisor',
       active: true,

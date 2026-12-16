@@ -17,8 +17,9 @@ import {
   revisionTextDetails,
   sources,
 } from '../src/db/schema.js';
+import { TEST_EMAILS, makeAuthor } from './factories/index.js';
 
-const WEBMASTER_EMAIL = 'webmaster@estudemarxismo.com.br';
+const WEBMASTER_EMAIL = TEST_EMAILS.webmaster;
 
 function createTestDb() {
   return createDatabase(':memory:', {
@@ -90,13 +91,11 @@ describe('Etapa 0.3 (#38) — withTransaction: helper, aninhamento e isolamento'
   it('(a) uso aninhado participa da transação externa; erro no meio → ROLLBACK total e conexão reutilizável', async () => {
     const { db, close } = createTestDb();
     try {
-      const now = new Date().toISOString();
-
       await expect(
         withTransaction(db, async () => {
           await db
             .insert(authors)
-            .values({ id: 'autor-externo', slug: 'autor-externo', name: 'Externo', createdAt: now, updatedAt: now })
+            .values(makeAuthor({ id: 'autor-externo', slug: 'autor-externo', name: 'Externo' }))
             .run();
 
           // Aninhado: NÃO abre um segundo BEGIN (não lança "cannot start a transaction
@@ -104,7 +103,7 @@ describe('Etapa 0.3 (#38) — withTransaction: helper, aninhamento e isolamento'
           await withTransaction(db, async () => {
             await db
               .insert(authors)
-              .values({ id: 'autor-interno', slug: 'autor-interno', name: 'Interno', createdAt: now, updatedAt: now })
+              .values(makeAuthor({ id: 'autor-interno', slug: 'autor-interno', name: 'Interno' }))
               .run();
           });
 
@@ -125,7 +124,7 @@ describe('Etapa 0.3 (#38) — withTransaction: helper, aninhamento e isolamento'
       await withTransaction(db, async () => {
         await db
           .insert(authors)
-          .values({ id: 'autor-pos-rollback', slug: 'autor-pos-rollback', name: 'Depois', createdAt: now, updatedAt: now })
+          .values(makeAuthor({ id: 'autor-pos-rollback', slug: 'autor-pos-rollback', name: 'Depois' }))
           .run();
       });
       expect(
@@ -139,8 +138,6 @@ describe('Etapa 0.3 (#38) — withTransaction: helper, aninhamento e isolamento'
   it('(b) transações concorrentes de limites distintos NÃO compartilham o mesmo BEGIN (AsyncLocalStorage)', async () => {
     const { db, close } = createTestDb();
     try {
-      const now = new Date().toISOString();
-
       // A primeira transação abre o BEGIN, insere e SÓ DEPOIS falha. A segunda é
       // enfileirada e roda no próprio contexto assíncrono. Se o isolamento por
       // AsyncLocalStorage não existisse (contador global), a 2ª "entraria" na 1ª e
@@ -148,7 +145,7 @@ describe('Etapa 0.3 (#38) — withTransaction: helper, aninhamento e isolamento'
       const failing = withTransaction(db, async () => {
         await db
           .insert(authors)
-          .values({ id: 'autor-aborta', slug: 'autor-aborta', name: 'Aborta', createdAt: now, updatedAt: now })
+          .values(makeAuthor({ id: 'autor-aborta', slug: 'autor-aborta', name: 'Aborta' }))
           .run();
         await new Promise((resolve) => setTimeout(resolve, 25));
         throw new Error('rollback da transação A');
@@ -157,7 +154,7 @@ describe('Etapa 0.3 (#38) — withTransaction: helper, aninhamento e isolamento'
       const succeeding = withTransaction(db, async () => {
         await db
           .insert(authors)
-          .values({ id: 'autor-sobrevive', slug: 'autor-sobrevive', name: 'Sobrevive', createdAt: now, updatedAt: now })
+          .values(makeAuthor({ id: 'autor-sobrevive', slug: 'autor-sobrevive', name: 'Sobrevive' }))
           .run();
       });
 

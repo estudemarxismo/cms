@@ -11,7 +11,7 @@ const AUD = 'aud-estudemarxismo-cms-test';
 async function setupSignedTestApp() {
   const { publicKey, privateKey } = await generateKeyPair('RS256');
   const { db, close } = createDatabase(':memory:', {
-    initialWebmasterEmail: 'webmaster@estudemarxismo.com.br',
+    initialWebmasterEmail: 'webmaster@estudemarxismo.test',
     initialWebmasterName: 'Pedro Webmaster',
   });
 
@@ -25,7 +25,7 @@ async function setupSignedTestApp() {
     db,
     verifier,
     nodeEnv: 'production',
-    devAuthEmail: 'webmaster@estudemarxismo.com.br', // deve ser ignorado em production
+    devAuthEmail: 'webmaster@estudemarxismo.test', // deve ser ignorado em production
   });
 
   async function signToken(
@@ -61,13 +61,13 @@ describe('Fase 1.1 — Autenticação Cloudflare Access (JWT/JWKS) e RBAC', () =
   it('autentica webmaster com JWT válido e retorna permissões em GET /api/me', async () => {
     const { app, close, signToken } = await setupSignedTestApp();
     try {
-      const token = await signToken('webmaster@estudemarxismo.com.br');
+      const token = await signToken('webmaster@estudemarxismo.test');
       const res = await app.request('/api/me', {
         headers: { 'Cf-Access-Jwt-Assertion': token },
       });
       expect(res.status).toBe(200);
       const parsed = MeResponseSchema.parse(await res.json());
-      expect(parsed.user.email).toBe('webmaster@estudemarxismo.com.br');
+      expect(parsed.user.email).toBe('webmaster@estudemarxismo.test');
       expect(parsed.user.role).toBe('webmaster');
       expect(parsed.permissions.canManageUsers).toBe(true);
       expect(parsed.permissions.canManageWebmaster).toBe(true);
@@ -79,9 +79,9 @@ describe('Fase 1.1 — Autenticação Cloudflare Access (JWT/JWKS) e RBAC', () =
   it('rejeita token expirado, audiência incorreta e emissor inválido com 401', async () => {
     const { app, close, signToken } = await setupSignedTestApp();
     try {
-      const expired = await signToken('webmaster@estudemarxismo.com.br', { exp: '-1m' });
-      const wrongAud = await signToken('webmaster@estudemarxismo.com.br', { aud: 'outro-aud' });
-      const wrongIss = await signToken('webmaster@estudemarxismo.com.br', {
+      const expired = await signToken('webmaster@estudemarxismo.test', { exp: '-1m' });
+      const wrongAud = await signToken('webmaster@estudemarxismo.test', { aud: 'outro-aud' });
+      const wrongIss = await signToken('webmaster@estudemarxismo.test', {
         iss: 'https://outro.cloudflareaccess.com',
       });
 
@@ -99,14 +99,14 @@ describe('Fase 1.1 — Autenticação Cloudflare Access (JWT/JWKS) e RBAC', () =
   it('retorna 403 para e-mail autenticado no Access mas não cadastrado ou desativado no SQLite', async () => {
     const { app, close, signToken } = await setupSignedTestApp();
     try {
-      const unknownToken = await signToken('desconhecido@estudemarxismo.com.br');
+      const unknownToken = await signToken('desconhecido@estudemarxismo.test');
       const resUnknown = await app.request('/api/me', {
         headers: { 'Cf-Access-Jwt-Assertion': unknownToken },
       });
       expect(resUnknown.status).toBe(403);
 
       // Cadastra escritor e depois desativa
-      const wmToken = await signToken('webmaster@estudemarxismo.com.br');
+      const wmToken = await signToken('webmaster@estudemarxismo.test');
       const createRes = await app.request('/api/users', {
         method: 'POST',
         headers: {
@@ -114,7 +114,7 @@ describe('Fase 1.1 — Autenticação Cloudflare Access (JWT/JWKS) e RBAC', () =
           'Content-Type': 'application/json',
         },
         body: JSON.stringify({
-          email: 'inativo@estudemarxismo.com.br',
+          email: 'inativo@estudemarxismo.test',
           name: 'Escritor Inativo',
           role: 'escritor',
           active: false,
@@ -122,7 +122,7 @@ describe('Fase 1.1 — Autenticação Cloudflare Access (JWT/JWKS) e RBAC', () =
       });
       expect(createRes.status).toBe(201);
 
-      const inactiveToken = await signToken('inativo@estudemarxismo.com.br');
+      const inactiveToken = await signToken('inativo@estudemarxismo.test');
       const resInactive = await app.request('/api/me', {
         headers: { 'Cf-Access-Jwt-Assertion': inactiveToken },
       });
@@ -134,18 +134,18 @@ describe('Fase 1.1 — Autenticação Cloudflare Access (JWT/JWKS) e RBAC', () =
 
   it('permite DEV_AUTH_EMAIL apenas em NODE_ENV=development', async () => {
     const { db, close } = createDatabase(':memory:', {
-      initialWebmasterEmail: 'dev@estudemarxismo.com.br',
+      initialWebmasterEmail: 'dev@estudemarxismo.test',
     });
     try {
       const app = createApp({
         db,
         nodeEnv: 'development',
-        devAuthEmail: 'dev@estudemarxismo.com.br',
+        devAuthEmail: 'dev@estudemarxismo.test',
       });
       const res = await app.request('/api/me');
       expect(res.status).toBe(200);
       const parsed = MeResponseSchema.parse(await res.json());
-      expect(parsed.user.email).toBe('dev@estudemarxismo.com.br');
+      expect(parsed.user.email).toBe('dev@estudemarxismo.test');
     } finally {
       close();
     }
@@ -164,12 +164,12 @@ describe('Fase 1.1 — Autenticação Cloudflare Access (JWT/JWKS) e RBAC', () =
       const devLoginRes = await app.request('/api/auth/dev-login', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ email: 'webmaster@estudemarxismo.com.br' }),
+        body: JSON.stringify({ email: 'webmaster@estudemarxismo.test' }),
       });
       expect(devLoginRes.status).toBe(404);
 
       const forgedCookieRes = await app.request('/api/me', {
-        headers: { Cookie: 'cms_dev_email=webmaster@estudemarxismo.com.br' },
+        headers: { Cookie: 'cms_dev_email=webmaster@estudemarxismo.test' },
       });
       expect(forgedCookieRes.status).toBe(401);
 
@@ -187,14 +187,14 @@ describe('Fase 1.1 — Autenticação Cloudflare Access (JWT/JWKS) e RBAC', () =
 
   it('permite sair e trocar de usuário/papel via cookie em NODE_ENV=development (#26)', async () => {
     const { db, close } = createDatabase(':memory:', {
-      initialWebmasterEmail: 'wm@estudemarxismo.com.br',
+      initialWebmasterEmail: 'wm@estudemarxismo.test',
       initialWebmasterName: 'Pedro Webmaster',
     });
     try {
       const app = createApp({
         db,
         nodeEnv: 'development',
-        devAuthEmail: 'wm@estudemarxismo.com.br',
+        devAuthEmail: 'wm@estudemarxismo.test',
       });
 
       // Cadastra uma escritora ativa
@@ -202,7 +202,7 @@ describe('Fase 1.1 — Autenticação Cloudflare Access (JWT/JWKS) e RBAC', () =
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          email: 'clara@estudemarxismo.com.br',
+          email: 'clara@estudemarxismo.test',
           name: 'Clara Escritora',
           role: 'escritor',
         }),
@@ -228,15 +228,15 @@ describe('Fase 1.1 — Autenticação Cloudflare Access (JWT/JWKS) e RBAC', () =
       };
       expect(cfg.mode).toBe('development');
       expect(cfg.devUsers.map((u) => u.email)).toEqual([
-        'wm@estudemarxismo.com.br',
-        'clara@estudemarxismo.com.br',
+        'wm@estudemarxismo.test',
+        'clara@estudemarxismo.test',
       ]);
 
       // Login como escritora troca a sessão sem reiniciar a API
       const loginRes = await app.request('/api/auth/dev-login', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ email: 'clara@estudemarxismo.com.br' }),
+        body: JSON.stringify({ email: 'clara@estudemarxismo.test' }),
       });
       expect(loginRes.status).toBe(200);
       const loginCookie = loginRes.headers.get('set-cookie')?.split(';')[0] ?? '';
@@ -246,7 +246,7 @@ describe('Fase 1.1 — Autenticação Cloudflare Access (JWT/JWKS) e RBAC', () =
       });
       expect(writerMeRes.status).toBe(200);
       const writerMe = MeResponseSchema.parse(await writerMeRes.json());
-      expect(writerMe.user.email).toBe('clara@estudemarxismo.com.br');
+      expect(writerMe.user.email).toBe('clara@estudemarxismo.test');
       expect(writerMe.user.role).toBe('escritor');
       expect(writerMe.permissions.canManageUsers).toBe(false);
     } finally {
