@@ -25,6 +25,7 @@ Comparando os prints atuais do CMS com os padrões de publicação e edição mo
 | **Keystatic / Payload CMS** | *Estúdio modular Git-Backed* | Menu no **topo horizontal** (zero perda de largura lateral), separação do editor em **abas do documento** (*Editor & Preview* \| *Metadados* \| *Grafo* \| *Diff GitHub*) para manter **50/50** sempre generoso. |
 
 ### Quatro pilares ergonômicos validados pela pesquisa
+
 - **Divulgação Progressiva (*Progressive Disclosure*):** esconder formulários densos e fluxos técnicos atrás de gavetas (*drawers*), abas ou *pills* até o momento de revisar/publicar.
 - **Modo Foco vs. Split View:** escritor escolhe entre tela 100% focada no texto ou leitura lado a lado, sem ser punido por 3 colunas apertadas.
 - **Comandos Contextuais (`/` + Bubble Menu):** inserir `<Termo>`, nota ou texto bilíngue sem tirar as mãos do teclado nem procurar botões em barras extensas.
@@ -45,6 +46,7 @@ Comparando os prints atuais do CMS com os padrões de publicação e edição mo
 ````
 
 ### Conceito 1 — Mesa Editorial Silenciosa
+
 > *Inspiração: Ghost · Craft.do · iA Writer*
 
 - **Ideia central:** priorizar radicalmente a leitura e a escrita sem ruído visual.
@@ -55,6 +57,7 @@ Comparando os prints atuais do CMS com os padrões de publicação e edição mo
 ---
 
 ### Conceito 2 — Estúdio Tipográfico Suíço (Linear-style)
+
 > *Inspiração: Linear · Sanity Studio · Atlas Dialético v2.2.1*
 
 - **Ideia central:** contraste nítido entre infraestrutura e conteúdo, velocidade extrema via teclado e estética fiel às linhas capilares do site.
@@ -65,6 +68,7 @@ Comparando os prints atuais do CMS com os padrões de publicação e edição mo
 ---
 
 ### Conceito 3 — Estúdio Modular Git-Backed
+
 > *Inspiração: Keystatic · Payload CMS*
 
 - **Ideia central:** eliminar de vez a disputa por largura horizontal e deixar explícito o fluxo editorial até o Pull Request no GitHub.
@@ -75,6 +79,7 @@ Comparando os prints atuais do CMS com os padrões de publicação e edição mo
 ---
 
 ### Conceito 4 — Canvas Vivo & Propriedades Notion
+
 > *Inspiração: Notion · Sanity Presentation · Substack*
 
 - **Ideia central:** o escritor já trabalha dentro da própria aparência do artigo publicado, com propriedades leves no cabeçalho do documento.
@@ -95,7 +100,9 @@ Comparando os prints atuais do CMS com os padrões de publicação e edição mo
 | Facilidade para Webmaster / Quizzes / Timeline | ★★★☆☆ | ★★★★★ | ★★★★★ | ★★★☆☆ |
 
 ### Recomendação prática (melhor combinação dos 4 mundos)
+
 Se você quiser unir os pontos fortes sem cair nos extremos:
+
 - **Base estrutural do Conceito 2 (Estúdio Suíço) ou 3 (Modular Git-Backed)** — sidebar escura fina/recolhível (ou menu superior limpo) + estética **Atlas Dialético** (`#FAF6EF`, `#100F0A`, `#C41E3A`, `Fraunces` + `Source Serif 4` + `IBM Plex Sans`, sem "caixas dentro de caixas").
 - **Ergonomia de escrita do Conceito 1 / 4** — papel editorial centralizado, barra mínima ou **Bubble Menu + Comandos `/`** (`+ Termo`, `+ Nota`, `+ Texto Paralelo`) e **Propriedades rápidas no topo ou Gaveta deslizante/Abas** para Metadados sem espremer o texto.
 - **Revisão & PR inspirada no Conceito 3** — aba limpa separada para *Preview Fiel (Desktop/Mobile + 3 Temas)* e *Diff GitHub* para revisores.

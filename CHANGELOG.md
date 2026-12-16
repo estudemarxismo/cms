@@ -7,7 +7,7 @@ O formato segue o **[Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/)*
 CMS estiver em beta — ver
 [`docs/README.md`](docs/README.md#política-de-changelog-e-releases)).
 
-**Como ler este arquivo**
+## Como ler este arquivo
 
 - Cada marco histórico é rastreável ao histórico do Git (`git log`); os hashes curtos
   entre parênteses apontam para os commits correspondentes em
@@ -88,9 +88,29 @@ CMS estiver em beta — ver
   `apps/api/src` ou `apps/web/src/lib` ficar sem TSDoc/JSDoc. Não entra no `eslint`
   (gate global é a #71); roda isolado no CI/local. Comportamento inalterado.
 
+- **Gates de qualidade no CI** (Fase 6 / #71): o job `quality` passou a rodar, além de
+  lint/typecheck/test/build, o **coverage gate** (`npm run test:coverage`, thresholds
+  `72/61/66/75`), o **gate de TSDoc** (`npm run check:exports-doc`, #66), o **lint de
+  Markdown** (`npm run lint:md` = `npx -y markdownlint-cli2@0.24.2`, config
+  `.markdownlint-cli2.jsonc`) e o **relatório informativo de LOC** (`npm run loc:report`
+  → `docs/loc.md`, sem gate). O lint ganhou a regra **`complexity`** (`warn` 15 global;
+  `error` 20 em `apps/api/src/routes|services`), com as funções legadas que já excediam 20
+  marcadas por `eslint-disable-next-line` e referenciando a #71 — o gate trava **novas**
+  violações sem exigir refatoração imediata. `tsconfig.base.json` recebeu reforços de
+  `strict` de custo zero (`noImplicitOverride`, `noFallthroughCasesInSwitch`,
+  `noImplicitReturns`, `noUnusedLocals`, `noUnusedParameters`, `allowUnreachableCode:false`);
+  `noUncheckedIndexedAccess`/`exactOptionalPropertyTypes`/`noPropertyAccessFromIndexSignature`
+  ficaram em backlog (> 30 erros). Dois testes com `findByRole` receberam `timeout` explícito
+  e pararam de oscilar sob carga paralela.
+
 ### Docs
 
 <!-- Documentação (código, docs/ e afins). -->
+
+- **Política de TypeScript e gates de qualidade** (Fase 6 / #71): nova seção **§4** em
+  `docs/padroes-componentes-e-decisoes.md` documenta a política de `strict` (aplicada e em
+  backlog), a regra de complexidade incremental, os thresholds de cobertura e os gates de
+  Markdown/LOC. Relatório informativo de LOC gerado em `docs/loc.md`.
 
 - **TSDoc em 100% dos exports públicos** (Fase 6 / #66): todos os **268 exports**
   públicos de `apps/api/src/**` (rotas, services, camada Git, observabilidade, DB,
@@ -117,7 +137,7 @@ CMS estiver em beta — ver
 - **Código morto** (Fase 6 / #68): função `resolveMediaByFilenames`
   (`apps/api/src/services/media-publish.ts`, sem consumidores), 15 aliases de tipo
   `*Row` não utilizados em `apps/api/src/db/schema.ts`, e o tipo `MediaAssetInsert`
-  + factory `makeMediaAsset` (`apps/api/tests/factories/index.ts`), sem nenhum uso
+  - factory `makeMediaAsset` (`apps/api/tests/factories/index.ts`), sem nenhum uso
   em testes/e2e. Detritos `apps/api/apps/*` já não existiam no repositório
   (cobertos por `.gitignore`).
 
@@ -135,9 +155,11 @@ CMS estiver em beta — ver
 Semente do monorepo: workspaces, empacotamento Docker e CI. (3 commits)
 
 #### Added
+
 - Fundação do monorepo CMS (workspaces `apps/api` + `apps/web`), `Dockerfile`, `docker-compose.yml` com serviço `cloudflared` e CI inicial (`a612fc5`).
 
 #### Fixed
+
 - CI compila `@estudemarxismo/shared` antes de `typecheck` e `test` (`19d8214`).
 - `Dockerfile` garante `devDependencies` no build e adiciona `.dockerignore` (`cdaa70e`).
 
@@ -148,6 +170,7 @@ Semente do monorepo: workspaces, empacotamento Docker e CI. (3 commits)
 Autenticação, banco relacional e motor de publicação via Pull Request. (2 commits)
 
 #### Added
+
 - Autenticação via Cloudflare Access JWT/JWKS (`jose`) com RBAC (`escritor`, `revisor`, `webmaster`) e banco SQLite (`node:sqlite` + `drizzle-orm/sqlite-proxy`) (#3, #4) (`574ed7a`).
 - Sincronização dos schemas Zod com o `site`, clone Git local gerenciado (`SiteRepoService`) e motor de abertura/sincronização de Pull Requests via GitHub App (#5, #6) (`ceb2505`).
 
@@ -158,12 +181,14 @@ Autenticação, banco relacional e motor de publicação via Pull Request. (2 co
 Interface editorial, modelagem relacional e padronização de UX. (5 commits)
 
 #### Added
+
 - Estúdio Modular (Conceito 3), editor rico MDX, upload de mídia, fila de revisão, soft delete e histórico de versões (`76e544a`).
 - Modelagem relacional normalizada (3FN/BCNF/4FN) e migrações versionadas do banco (#29) (`b0c842e`).
 - Criação preguiçosa (*lazy draft*) ao alterar um item e botão Fechar com aviso de descarte (#31) (`c4c7726`).
 - Padronização dos formulários, criação unificada de conteúdo (`+ Novo Conteúdo`) e bloqueio de rotas sem autenticação (#34, #35) (`b110067`).
 
 #### Changed
+
 - Definições globais de arquitetura, DER, UX/UI e padrões de componentes persistidas em `docs/` (#34) (`b826c57`).
 
 ---
@@ -175,6 +200,7 @@ Correções estruturais e decisões de arquitetura (ADRs) após a auditoria do S
 compose, deploy e webhook. (16 commits)
 
 #### Added
+
 - Validação referencial do grafo de conhecimento no publish + endpoint para o editor (Etapa 0.8 / #43) (`57bc061`).
 - Compose de produção endurecido e guard de boot `NODE_ENV`/`DEV_AUTH_EMAIL` (#46) (`69efaf5`).
 - Motor de publicação endurecido: `astro check` obrigatório, webhook `merge`→`published`, mutex por `repoPath` e *prune* de `editorial/*` (Etapa 0.10 / #45) (`fbd682b`).
@@ -182,6 +208,7 @@ compose, deploy e webhook. (16 commits)
 - Uploader de mídia envia `widthPx`/`heightPx` via `ImageBitmap` com fallback (#44) (`2bbc683`).
 
 #### Changed
+
 - Migração do Zod para `4.6.7` e persistência do ADR-0001 (extração do `shared`) (#60) (`42ca736`).
 - Transações atômicas (`withTransaction`) em todos os fluxos multi-escrita + ADR-0002 (Etapa 0.3 / #38) (`8cca37b`).
 - Consumo de `@estudemarxismo/shared@1.0.0` do GitHub Packages e remoção de `packages/shared` (#62) (`da5bccc`).
@@ -191,15 +218,18 @@ compose, deploy e webhook. (16 commits)
 - README com o pin de `@estudemarxismo/shared` atualizado para `1.0.1` (#58) (`790d453`).
 
 #### Fixed
+
 - Máquina de estados inviolável no publish e bloqueio de edição de revisões publicadas (Etapa 0.4 / #39) (`bf7720a`).
 - `resolveOrCreate` idempotente e `revision_number` sem race (Etapa 0.5 / #40) (`8dc12f5`).
 - Checksum de migração por conteúdo com auto-heal, `UNIQUE(revision_id, step_order)` e `normalizeContentSlug` multi-locale (#58) (`47bae54`).
 
 #### Security
+
 - Guard de versão idêntica do `@estudemarxismo/shared` entre os consumidores no CI (#63) (`0098266`).
 - Token do GitHub fora da URL e *prune* de caminhos `editorial/*` no publish (#45) (`fbd682b`).
 
 #### Removed
+
 - Tabela `role_permissions` (substituída pelo RBAC estático) (#58) (`47bae54`).
 - Pacote local `packages/shared` (fonte única migrada para `estudemarxismo/schemas`) (#62) (`da5bccc`).
 
@@ -210,15 +240,18 @@ compose, deploy e webhook. (16 commits)
 Endurecimento operacional: observabilidade, testes E2E e política de cobertura. (5 commits)
 
 #### Added
+
 - Suíte E2E Playwright do fluxo editorial com GitHub mockado + CI no padrão do `site` (audit, SHA pins, concurrency) (#53) (`9e79334`).
 - Observabilidade: logs estruturados com `request-id`, error boundary auditado no Hono e `/api/health` profundo (Fase 4.6 / #56) (`4dd4c2d`).
 - Coverage gate v8 com thresholds do baseline e factories determinísticas (#55) (`76aa84a`).
 
 #### Fixed
+
 - Asserção de toast ancorada em texto+tom (`data-toast-tone`) evita flake posicional (#53) (`8379259`).
 - Estabilização dos timeouts da suíte (15s global para integração git/FS, 20s no editor) e filtro de ruído de log (#56) (`0b86b4a`).
 
 #### Security
+
 - Triggers imutáveis (append-only) em `audit_logs`/`revision_events` (#56) (`4dd4c2d`).
 - Higiene LGPD das fixtures de teste (#55) (`76aa84a`).
 

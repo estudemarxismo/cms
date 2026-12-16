@@ -150,6 +150,7 @@ export function createDraftsRouter(db: CmsDatabase) {
     return c.json({ drafts });
   });
 
+  /* eslint-disable-next-line complexity -- legado (complexidade 21 > 20): refatoração pendente (#71). */
   router.post('/', async (c) => {
     const user = c.get('user');
     const raw = await c.req.json().catch(() => null);
@@ -612,6 +613,7 @@ export function createDraftsRouter(db: CmsDatabase) {
     return c.json(report);
   });
 
+  /* eslint-disable-next-line complexity -- legado (complexidade 23 > 20): refatoração pendente (#71). */
   router.patch('/:id', async (c) => {
     const user = c.get('user');
     const id = c.req.param('id');
@@ -741,6 +743,7 @@ export function createDraftsRouter(db: CmsDatabase) {
 
       // Etapa 0.3 (#38): todas as escritas do PATCH (content_item, content_revision,
       // filhos 4FN, evento de revisão e auditoria) em UMA transação.
+      /* eslint-disable-next-line complexity -- legado (complexidade 22 > 20): refatoração pendente (#71). */
       return await withTransaction(db, async () => {
         if (parsed.data.slug && parsed.data.slug !== record.item.slug) {
           await db
@@ -973,6 +976,7 @@ export function createDraftsRouter(db: CmsDatabase) {
     // Etapa 0.3 (#38): transição de status + editorial_reviews + publish_requests +
     // comentário + evento de revisão + auditoria em UMA transação. Nenhum efeito
     // externo (rede/Git) ocorre neste fluxo.
+    /* eslint-disable-next-line complexity -- legado (complexidade 37 > 20): refatoração pendente (#71). */
     return await withTransaction(db, async () => {
       if (record.kind === 'content') {
         await db

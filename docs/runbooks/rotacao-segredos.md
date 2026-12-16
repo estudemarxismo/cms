@@ -61,9 +61,11 @@ App). Fase 6 / issue **#67**. Complementa [`github-app.md`](./github-app.md) (Ap
 1. **No GitHub:** *App → Private keys → Generate a private key* (o App mantém a antiga até você
    removê-la — aproveite para rotação sem downtime, `github-app.md` §1.7).
 2. Converta a `.pem` para base64 sem quebras:
+
    ```bash
    base64 -w0 < nova-chave.pem
    ```
+
 3. Atualize `GITHUB_APP_PRIVATE_KEY_BASE64` (**Environment Variables no Coolify** / `.env`) e
    **redeploy/restart**.
 4. **Verifique** (§ Verificação pós-rotação): publique um rascunho de teste ou force a

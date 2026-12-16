@@ -5,6 +5,7 @@
 repositório (`README.md:14`, `docker-compose.yml:9`). Fase 6 / issue **#67**.
 
 > **Atenção — não confundir os dois deploys.**
+>
 > - **Este runbook** cobre o **CMS** (painel), deployado por **Coolify** (build da imagem
 >   `Dockerfile` + runtime `docker-compose.yml`).
 > - O **site** (`estudemarxismo.com.br`) é um portal **estático** e usa outra rota: **GitHub
@@ -35,11 +36,14 @@ imagem do `Dockerfile`** e trocar o container.
 ### 1.1 Preparar o release
 
 1. Garanta que o `main` está verde no CI (job `quality` + `e2e`):
+
    ```bash
    gh run list -R estudemarxismo/cms --branch main --limit 5
    ```
+
 2. (Opcional, releases versionadas) corte uma tag `v0.y.z` pelo workflow de release — isso
    consolida o `CHANGELOG.md` (`docs/README.md:34`):
+
    ```bash
    gh workflow run cut-release.yml -f bump=patch
    ```
@@ -55,6 +59,7 @@ imagem do `Dockerfile`** e trocar o container.
 > **Metadados de versão no build.** `/api/version` lê `APP_VERSION` / `APP_COMMIT_SHA` /
 > `APP_BUILT_AT`, injetados como **build args** (`Dockerfile:26`,
 > `docker-compose.yml:17`). Para o commit aparecer no painel:
+>
 > - **No painel (Coolify):** em **Environment Variables**, crie `APP_COMMIT_SHA` com o valor
 >   `$SOURCE_COMMIT` (variável predefinida do Coolify) e defina **Build time** = *Available
 >   during build*; em **Advanced > Build > Source commit availability**, marque *Available

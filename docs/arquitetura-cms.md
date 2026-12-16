@@ -28,6 +28,7 @@ flowchart LR
 ```
 
 ### Stack Técnica
+
 - **Frontend:** React 19 + Vite + Tailwind CSS v4 (design system **Atlas Dialético**).
 - **Backend:** Node.js 24 LTS + **Hono** (ou Fastify) + **Zod** (reutilizando os contratos de `src/lib/content-schemas.ts` do `site`).
 - **Banco local na VPS:** **SQLite** com **Drizzle ORM** (armazenando apenas rascunhos, fila de revisão, usuários/papéis, comentários de revisão e trilha de auditoria).
@@ -47,11 +48,13 @@ flowchart LR
 | **`webmaster`** | Tudo acima + edição da estrutura do site (cabeçalho, rodapé, menus, categorias, FAQ e páginas institucionais) + gestão de usuários/papéis. |
 
 ### Ciclo de vida de um conteúdo
+
 1. **Rascunho (`draft`)** — salvo apenas no SQLite da VPS (sem sujar o histórico do Git).
 2. **Em revisão (`in_review`)** — revisor visualiza o *Live Preview* fiel e o diff contra `main`.
 3. **Aprovado (`pr_open` / `published`)** — backend cria branch `editorial/<tipo>-<slug>`, gera os arquivos `.mdx`/`.json`, valida com Zod/`astro check` e abre Pull Request (ou realiza merge direto, se configurado para o papel) em `estudemarxismo/site`, acionando o CI + Deploy automático.
 
 ### Gate de integridade do Grafo de Conhecimento (Etapa 0.8 / issue #43)
+
 Antes de criar branch/PR no `site`, o backend roda o validador referencial do grafo
 (`apps/api/src/services/graph-integrity.ts`) sobre o catálogo do SQLite + a revisão em edição.
 As mesmas 4 regras do build do site (`site/src/lib/content-graph.ts` → `assertValidKnowledgeGraph`)
@@ -383,6 +386,7 @@ Pular pontualmente com `git commit --no-verify` ou `HUSKY=0`. O hook gerado em `
 ## 4. Módulos do MVP
 
 ### A. Área Editorial (Escritores e Editores)
+
 1. **Textos Clássicos & Análises (`textos` / `analises`):**
    - Editor de frontmatter tipado (título, autor, ano, categoria, nível, leitura estimada, conceitos-chave, referências).
    - Editor MDX com barra de atalhos para componentes do projeto (ex.: `<TextoParalelo original="..." />` para o toggle *Exibir Original*) e seletor de termos do glossário.
@@ -395,6 +399,7 @@ Pular pontualmente com `git commit --no-verify` ou `HUSKY=0`. O hook gerado em `
    - Gestor de marcos históricos com ano/período, categoria, síntese visual e vínculos com obras/conceitos.
 
 ### B. Área do Webmaster (Estrutura do Site)
+
 1. **Cabeçalho (`SiteHeader`) e Menus de Navegação:** editor visual conectado a `src/data/navigation.ts` e `src/components/SiteHeader.astro` (itens principais, submenus, ordem, rótulos e botão CTA inicial).
 2. **Rodapé (`SiteFooter`):** editor das colunas/grupos de links (`Estudar`, `Explorar`, `Projeto`, etc.), textos institucionais, links de contribuição/licença e selo/descrição em `src/components/SiteFooter.astro` (eventualmente extraindo os grupos de links para um arquivo estruturado de dados para edição segura sem quebrar JSX/Astro).
 3. **Categorias e Metadados:** gestão de `CATEGORY_META`, descrições e cores/tokens semânticos.
@@ -425,6 +430,7 @@ Pular pontualmente com `git commit --no-verify` ou `HUSKY=0`. O hook gerado em `
 ---
 
 ## 6. Pré-requisitos na VPS Oracle (para quando formos subir)
+
 - Docker + Docker Compose instalados na VPS.
 - Token do **Cloudflare Tunnel** criado em Zero Trust → Networks → Tunnels.
 - **GitHub App** criado na organização `estudemarxismo` (ou Fine-grained PAT) para `estudemarxismo/site`.

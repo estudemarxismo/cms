@@ -73,6 +73,7 @@ Em vez de uma única tabela `templates` misturando dois domínios com regras inc
 ### 3.3. Como evitar duplicação no Workflow (Revisão, Comentários, Histórico e PRs)?
 
 Comparamos duas opções para conectar `content_revisions` e `page_revisions` ao fluxo editorial:
+
 - **Descartada (Herança multinível `documents → content_items → content_revisions → details`):** obrigaria 4 JOINs até para listar textos e deixaria o Drizzle ORM excessivamente verboso.
 - **Adotada (Padrão *Arc* — FKs exclusivas com `CHECK`):** `editorial_reviews`, `review_comments`, `revision_events` e `publish_requests` mantêm duas FKs reais (`content_revision_id` e `page_revision_id`) com restrição `CHECK ((content_revision_id IS NOT NULL) + (page_revision_id IS NOT NULL) = 1)` (ou `<= 1` em `publish_requests` para suportar também PRs de menus/rodapé/categorias/FAQ). Isso garante **integridade referencial física (sem FKs polimórficas soltas)** com hierarquia rasa de no máximo 2 níveis!
 - **Bônus nos Menus (`navigation_items`):** um item de cabeçalho ou rodapé pode apontar via FK opcional para `target_page_id` ou `target_content_item_id` (além de `href` livre/externo), permitindo alertar automaticamente o Webmaster caso uma página vinculada a um menu seja arquivada ou mude de rota!
@@ -942,6 +943,7 @@ erDiagram
 ## 7. Índices Estratégicos, Triggers e Invariantes de Integridade
 
 1. **Unicidade de conteúdo e páginas ativas por idioma (compatível com Soft Delete):**
+
    ```sql
    CREATE UNIQUE INDEX uq_content_items_active_slug
      ON content_items (content_type, language_code, slug)
@@ -951,7 +953,9 @@ erDiagram
      ON pages (language_code, route_path)
      WHERE deleted_at IS NULL;
    ```
+
 2. **Exatamente 1 revisão ativa aberta por obra e por página (Decisão #1 aprovada):**
+
    ```sql
    CREATE UNIQUE INDEX uq_content_revisions_one_open
      ON content_revisions (content_item_id)
@@ -963,7 +967,9 @@ erDiagram
      WHERE workflow_status IN ('draft', 'in_review', 'changes_requested', 'pr_open')
        AND deleted_at IS NULL;
    ```
+
 3. **Integridade de Templates (BCNF):**
+
    ```sql
    CREATE UNIQUE INDEX uq_content_templates_default_per_type
      ON content_templates (content_type)
@@ -976,8 +982,10 @@ erDiagram
    CREATE UNIQUE INDEX uq_page_template_slots_key
      ON page_template_slots (page_template_id, slot_key);
    ```
+
    - **Trigger `trg_content_revisions_template_match`:** bloqueia `INSERT`/`UPDATE` em `content_revisions` se `content_template_id` pertencer a um `content_type` diferente de `content_items.content_type`.
 4. **Integridade de Quiz e Grafo (BCNF):**
+
    ```sql
    CREATE UNIQUE INDEX uq_quiz_one_correct_option
      ON track_quiz_options (quiz_id)
@@ -987,6 +995,7 @@ erDiagram
      ON revision_relations (source_revision_id)
      WHERE relation_type = 'next_topic';
    ```
+
 5. **Padrão Arc (FKs exclusivas) no Workflow:**
    - Em `editorial_reviews` e `review_comments`: `CHECK ((content_revision_id IS NOT NULL) + (page_revision_id IS NOT NULL) = 1)`.
    - Em `revision_events`: `CHECK ((content_item_id IS NOT NULL) + (page_id IS NOT NULL) = 1)`.

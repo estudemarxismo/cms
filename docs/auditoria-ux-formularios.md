@@ -11,11 +11,13 @@
 Síntese baseada em evidências de **Nielsen Norman Group (NN/g)**, **Baymard Institute**, **GOV.UK Design System**, **W3C WAI / WCAG 2.2** e **Modern Web Guidance**.
 
 ### 1. Arquitetura, Layout e *Progressive Disclosure*
+
 - **Coluna única como padrão de varredura (NN/g, Baymard, Modern Web Guidance):** evita movimento ocular em zigue-zague e campos pulados. Duas colunas só se justificam para campos curtos fortemente pareados que formam uma unidade lógica (ex.: `Ano original` + `Tempo de leitura`, ou `Nome` + `Slug` dentro de uma mesma linha de autor).
 - **Agrupamento semântico (`<fieldset>` + `<legend>`):** grupos de campos relacionados devem ter título claro e espaçamento entre grupos maior do que o espaçamento entre rótulo e input (**Lei da Proximidade de Gestalt**).
 - ***Progressive disclosure*:** ocultar ou recolher configurações avançadas/secundárias (ex.: proveniência detalhada, código MDX bruto) mantendo campos essenciais imediatamente acessíveis; nunca deixar opções invisíveis quando há erro dentro de uma seção recolhida (seção com erro deve abrir automaticamente).
 
 ### 2. Rotulagem, Ajuda Contextual e Placeholders
+
 - **Rótulo visível e persistente acima do campo (NN/g, GOV.UK):** nunca usar `placeholder` como substituto de `<label>` — placeholders somem ao digitar, geram sobrecarga de memória, confundem-se com texto preenchido e quase sempre falham contraste.
 - **Texto de ajuda (*hint*) acima do input (GOV.UK, Modern Web Guidance):** instruções críticas (formato esperado, limite de caracteres, condicionalidade) devem ficar em texto persistente **logo abaixo do label e acima do input**, garantindo que popovers de autocomplete e teclados móveis não cubram a orientação, e vinculadas via `aria-describedby`.
 - **Obrigatório vs. Opcional explícito:** manter uma convenção única em todo o sistema (ex.: marcar claramente campos obrigatórios com indicador visual + `required`/`aria-required`, ou marcar explicitamente todos os opcionais — nunca misturar os dois critérios sem padrão).
@@ -43,6 +45,7 @@ Síntese baseada em evidências de **Nielsen Norman Group (NN/g)**, **Baymard In
 - **Mensagens acionáveis + vínculo programático:** cada erro deve dizer *o que falta* e *como corrigir*, aparecer junto ao campo com ícone + texto (nunca depender apenas de cor) e entrar em `aria-describedby` **apenas enquanto visível**, além de `aria-invalid="true"`.
 
 ### 5. Ergonomia de Inputs, Acessibilidade (WCAG 2.2) e Prevenção de Perda
+
 - **Contraste não-textual ≥ 3:1 (WCAG 2.2 SC 1.4.11):** bordas de inputs, checkboxes e selects precisam atingir no mínimo **3:1** contra o fundo para serem distinguíveis por pessoas com baixa visão ou monitores de baixo contraste.
 - **Evitar `type="number"` para anos/códigos/quantidades simples:** `type="number"` altera valores acidentalmente com o scroll do mouse e retorna `0` ao limpar campo em React (`Number("")`). Preferir `type="text" inputMode="numeric"` com sanitização controlada.
 - **Atributos nativos de ergonomia:**
@@ -58,6 +61,7 @@ Síntese baseada em evidências de **Nielsen Norman Group (NN/g)**, **Baymard In
 ## Parte II — Auditoria Completa dos Formulários Atuais do CMS (`#33`)
 
 Foram auditados **todos os 7 conjuntos de formulários** atualmente presentes no frontend:
+
 1. [TextAnalysisEditor.tsx](file:///c:/Users/pspon/Desktop/20-Areas/Dev/estudemarxismo-cms/apps/web/src/components/TextAnalysisEditor.tsx) — Ficha & Metadados, Conexões do Grafo, Painel de Recusa e Código MDX.
 2. [AuthorsListField.tsx](file:///c:/Users/pspon/Desktop/20-Areas/Dev/estudemarxismo-cms/apps/web/src/components/AuthorsListField.tsx) — Lista dinâmica de autores da obra.
 3. [RichMdxEditor.tsx](file:///c:/Users/pspon/Desktop/20-Areas/Dev/estudemarxismo-cms/apps/web/src/components/RichMdxEditor.tsx) — Título + 6 assistentes inline (`+ Link`, `+ Termo`, `+ Nota`, `+ Original`, `+ Arquivo`, `+ Embutir`) + edição inline do bloco `TextoParalelo`.
@@ -126,6 +130,7 @@ flowchart TD
 ## Parte IV — Plano de Ajustes Priorizado para Aprovação (`#34`)
 
 ### Lote P0 — Fundação, Validação Acessível, Contraste e Bugs Silenciosos (Obrigatório)
+
 1. **Tokens de controle em [index.css](file:///c:/Users/pspon/Desktop/20-Areas/Dev/estudemarxismo-cms/apps/web/src/index.css):** criar `--border-control` com contraste ≥ 3:1 sobre `#FFFFFF` (ex.: `#8C8275`, mantendo a paleta quente de papel), ajustar `font-size: max(1rem, 1em)` e alvos ≥ 44px em `@media (pointer: coarse)`, e estilizar `:user-invalid` em harmonia com `aria-invalid="true"`.
 2. **Extrair `FormField` e `ValidationSummary`:**
    - Aplicar em toda a aba **Ficha & Metadados** do [TextAnalysisEditor.tsx](file:///c:/Users/pspon/Desktop/20-Areas/Dev/estudemarxismo-cms/apps/web/src/components/TextAnalysisEditor.tsx), incluindo erros inline que hoje faltam (`Slug`, `Ano original`, `Tempo de leitura`, `Nome da fonte`), validação *on-blur* + limpeza imediata *on-input*, abertura automática de acordeão com erro e foco no resumo/1º campo inválido.
@@ -137,6 +142,7 @@ flowchart TD
    - Corrigir erro prematuro em `+ Embutir` (validar no `blur` ou após URL completa; limpar imediatamente quando válida).
 
 ### Lote P1 — Ergonomia Editorial, Reaproveitamento e Prevenção de Perda (Altamente Recomendado)
+
 5. **Proteção completa contra perda de dados não salvos:**
    - Interceptar cliques na navegação superior ([App.tsx](file:///c:/Users/pspon/Desktop/20-Areas/Dev/estudemarxismo-cms/apps/web/src/App.tsx)) quando o editor tiver alterações não salvas (reutilizando o mesmo aviso de descarte).
    - Registrar listener `beforeunload` enquanto `isDirty === true`.
@@ -148,6 +154,7 @@ flowchart TD
 9. **Ergonomia nativa:** adicionar `autoCorrect="off" autoCapitalize="none" spellCheck={false}`, `autoComplete` adequado e guarda `!e.nativeEvent.isComposing` em todos os handlers de `Enter`.
 
 ### Lote P2 — Produtividade Editorial e Polimento (Opcional / Recomendado)
+
 10. **Extrair `FilterBar` (`<search>`):** padronizar filtros em `App.tsx`, `SiteCatalogView.tsx` e `FilesView.tsx` com contador *"Exibindo X de Y"* e botão *"Limpar filtros"*.
 11. **Assistentes de produtividade na Ficha:**
     - Contador de caracteres no `Resumo Editorial` (indicando faixa ideal 120–160 caracteres para SEO/card e mínimo exigido pelo Zod).

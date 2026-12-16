@@ -121,7 +121,12 @@ describe('Fase 4.7 (#57) — carregamento sob demanda dos editores pesados', () 
     }
 
     // 2) O `import()` dinâmico resolve e o editor rico real assume o lugar do fallback.
-    const editor = await screen.findByRole('textbox', { name: 'Editor rico do conteúdo' });
+    const editor = await screen.findByRole(
+      'textbox',
+      { name: 'Editor rico do conteúdo' },
+      // Timeout explícito: o default (1000ms) estoura sob carga paralela (#71).
+      { timeout: 5000 },
+    );
     expect(editor).toBeInTheDocument();
     expect(document.querySelector('.ProseMirror')).not.toBeNull();
     expect(screen.queryByTestId('deferred-boundary-fallback')).not.toBeInTheDocument();

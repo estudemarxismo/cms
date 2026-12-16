@@ -188,7 +188,13 @@ describe('Conceito 3 (Issues #8, #9, #19 e #20) — Estúdio Modular 50/50, Abas
     // Fase 4.7 (#57): o editor rico (tiptap) e o preview MDX chegam sob demanda
     // (`React.lazy` + `DeferredBoundary`) — espera os chunks resolverem antes das
     // asserções síncronas deste caso.
-    await screen.findByRole('textbox', { name: 'Editor rico do conteúdo' });
+    await screen.findByRole(
+      'textbox',
+      { name: 'Editor rico do conteúdo' },
+      // Sob a suíte completa em paralelo o default de 1000ms pode estourar
+      // (~1.2s medido): timeout explícito evita flake de ambiente (#71).
+      { timeout: 5000 },
+    );
     await screen.findByTestId('mdx-preview-surface');
 
     // 1. Aba padrão "Editor & Preview" exibe Título + Editor Rico na esquerda e Live Preview na direita (sem metadados poluindo)

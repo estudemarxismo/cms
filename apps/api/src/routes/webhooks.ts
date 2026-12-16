@@ -89,6 +89,7 @@ export function createWebhooksRouter(options: WebhooksRouterOptions) {
   const logger = options.logger ?? console;
   const secret = (options.webhookSecret ?? process.env.GITHUB_WEBHOOK_SECRET ?? '').trim();
 
+  /* eslint-disable-next-line complexity -- legado (complexidade 23 > 20): refatoração pendente (#71). */
   router.post('/github', async (c) => {
     if (!secret) {
       logger.warn(

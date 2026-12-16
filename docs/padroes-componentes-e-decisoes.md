@@ -47,3 +47,35 @@ Sempre reutilize os primitivos exportados em `apps/web/src/components/forms/inde
 
 - **Bloqueio total sem autenticação (`#35`)**: nenhum conteúdo ou tela interna do CMS pode ser renderizado sem sessão autenticada válida.
 - Qualquer resposta `401` ou `403` com `USER_INACTIVE` / `USER_NOT_PROVISIONED` (exceto `/api/auth/dev-login`) limpa a sessão local via `onAuthFailure` (`apps/web/src/lib/api.ts`) e redireciona imediatamente para `/login`.
+
+## 4. Política de TypeScript e gates de qualidade (Issue `#71`, Fase 6)
+
+Decisões consolidadas em 16/12/2026 para fechar os gates de qualidade do monorepo. Todas rodam no **job `quality`** do CI (`.github/workflows/ci.yml`) e localmente pelos scripts do `package.json`.
+
+### 4.1. Política de `strict` do TypeScript
+
+- **Base (`tsconfig.base.json`), desde sempre:** `"strict": true` (inclui `strictNullChecks`, `noImplicitAny`, `strictFunctionTypes`, `useUnknownInCatchVariables`, etc.).
+- **Reforços de custo zero adicionados na `#71`** (0 erros medidos em `apps/api` e `apps/web`; aplicados a ambas as apps via `extends`):
+  - `noImplicitOverride`, `noFallthroughCasesInSwitch`, `noImplicitReturns`, `noUnusedLocals`, `noUnusedParameters`, `allowUnreachableCode: false`.
+- **Flags em backlog (NÃO aplicadas — gerariam divergência e/ou excederiam o teto de 30 erros):**
+
+  | Flag | `apps/api` | `apps/web` | Situação |
+  | :--- | ---: | ---: | :--- |
+  | `noUncheckedIndexedAccess` | 26 erros | **58 erros** | Backlog — > 30 na web; exigiria tipar acessos a índice em rotas/editor. |
+  | `exactOptionalPropertyTypes` | 19 erros | **34 erros** | Backlog — > 30 na web. |
+  | `noPropertyAccessFromIndexSignature` | 371 erros | 189 erros | Backlog — volume muito alto. |
+
+  Regra de adoção: uma flag só entra com **os erros resultantes corrigidos**; se gerar **> 30 erros**, vira item de backlog e **não** é forçada.
+
+### 4.2. Complexidade ciclomática (ESLint `complexity`)
+
+- **Regra core `complexity`** (sem plugin extra): `warn` no limite **15** em todo o repositório; `error` no limite **20** nos arquivos críticos (`apps/api/src/routes/**` e `apps/api/src/services/**`).
+- Adoção **incremental**: as funções legadas que já excedem 20 estão marcadas com `/* eslint-disable-next-line complexity -- legado (…): refatoração pendente (#71). */`. O `error` passa a travar **novas** violações; os `warn` ficam visíveis para refatoração futura sem quebrar o CI.
+- `npm run lint` sai **verde** (0 erros; os `warn` não falham o job).
+
+### 4.3. Cobertura, TSDoc, Markdown e LOC
+
+- **Coverage gate (`#55`):** `npm run test:coverage` no job `quality` com thresholds do baseline medido — **statements 72 / branches 61 / functions 66 / lines 75** (`vitest.config.ts`). Falha = CI vermelho.
+- **TSDoc 100% (`#66`):** `npm run check:exports-doc` — todo export público de `apps/api/src/**` e `apps/web/src/lib/**` precisa de bloco `/** … */`.
+- **Markdown (`#71`):** `npm run lint:md` = `npx -y markdownlint-cli2@0.24.2` (pinado; **sem dependência nova**). Config em `.markdownlint-cli2.jsonc`. Regras **desligadas por decisão** (não reformatamos prosa/tabelas): `MD013` (comprimento de linha), `MD024` `siblings_only` (headings repetidos entre seções irmãs), `MD029` (numeração intencional de lotes P0/P1/P2), `MD028` (bloco de citação seguido de alerta GitHub), `MD033` (HTML inline pontual), `MD038` (falso positivo com crases escapadas), `MD041`, `MD060` (alinhamento de colunas de tabela).
+- **LOC informativo (`#71`):** `npm run loc:report` gera [`loc.md`](./loc.md) (contagem por área/extensão). **Sem gate** — nunca quebra o CI.

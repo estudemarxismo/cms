@@ -25,6 +25,8 @@
     "typecheck:e2e": "tsc -p e2e/tsconfig.json",
     "check:bundle": "node scripts/check-bundle-budget.mjs",
     "check:exports-doc": "node scripts/check-exports-doc.mjs",
+    "lint:md": "npx -y markdownlint-cli2@0.24.2",
+    "loc:report": "node scripts/loc-report.mjs",
     "prepare": "husky"
   },
   "devDependencies": {

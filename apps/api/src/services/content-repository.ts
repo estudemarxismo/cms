@@ -434,6 +434,7 @@ export async function syncContentRevisionChildren(
   return withTransaction(db, () => writeContentRevisionChildren(db, params));
 }
 
+/* eslint-disable-next-line complexity -- legado (complexidade 141 > 20): refatoração pendente (#71). */
 async function writeContentRevisionChildren(
   db: CmsDatabase,
   params: {
@@ -1116,6 +1117,7 @@ export function mapRevisionEventToHistory(
  * @param revisionIds Ids de `content_revisions`.
  * @returns Mapa `revisionId → Draft` (vazio para lista vazia).
  */
+/* eslint-disable-next-line complexity -- legado (complexidade 137 > 20): refatoração pendente (#71). */
 export async function hydrateContentRevisionsAsDrafts(
   db: CmsDatabase,
   revisionIds: string[],
@@ -1610,6 +1612,7 @@ export async function hydrateContentRevisionsAsDrafts(
  * @param revisionIds Ids de `page_revisions`.
  * @returns Mapa `revisionId → Draft` (vazio para lista vazia).
  */
+/* eslint-disable-next-line complexity -- legado (complexidade 45 > 20): refatoração pendente (#71). */
 export async function hydrateWebmasterPageRevisionsAsDrafts(
   db: CmsDatabase,
   revisionIds: string[],
@@ -1822,6 +1825,7 @@ export async function findDraftRecordById(
  * @param filters Filtros de listagem.
  * @returns `Draft` já hidratados, do mais recente para o mais antigo por `updatedAt`.
  */
+/* eslint-disable-next-line complexity -- legado (complexidade 23 > 20): refatoração pendente (#71). */
 export async function listDraftsFiltered(
   db: CmsDatabase,
   filters: {

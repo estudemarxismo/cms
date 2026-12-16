@@ -162,7 +162,7 @@ export function createAuthMiddleware(options: AuthMiddlewareOptions): Middleware
     }
 
     c.set('user', user);
-    await next();
+    return await next();
   };
 }
 
@@ -186,5 +186,6 @@ export function requireRole(...allowedRoles: UserRole[]): MiddlewareHandler<AppE
       );
     }
     await next();
+    return;
   };
 }

@@ -56,7 +56,7 @@ Leitura direta dos dois repositórios (CMS `b826c57`, site `951fce2`):
 
 Repositório dedicado, pacote npm único com **módulos por domínio** e **subpath exports** (para o site importar só o que precisa). Build com **`tsc`** (igual ao atual `packages/shared`).
 
-```
+```text
 estudemarxismo/schemas/
 ├── src/
 │   ├── index.ts            # re-exporta todos os módulos (compatível com o import atual do CMS)
@@ -128,6 +128,7 @@ estudemarxismo/schemas/
 **Quem fica para trás e por quê:** o site **não pode** voltar ao zod 3 — o Astro 7.4.14 embute/bundle zod 4 e expõe `astro/zod` (é de lá que o site importa). Rebaixar o site exigiria rebaixar o Astro, o que viola a política de versões e a stack aprovada. Logo, o **CMS migra de zod 3.25.76 → 4.6.7**, e o pacote `@estudemarxismo/shared` é publicado **em zod 4**.
 
 **Instância única (sem conflito de majors):**
+
 - O pacote declara `zod` como **`peerDependencies: { "zod": "4.6.7" }`** (pin exato) e importa `import { z } from 'zod'`.
 - O site, hoje, já tem **zod 4.6.7 hoisted** (`node_modules/zod`), que é exatamente a instância que `astro/zod` reexporta. Ao adicionar `"zod": "4.6.7"` (pin exato) ao `site/package.json`, o npm reusa a **mesma** instância — **não há duplicação** (era o objetivo da regra da política).
 - O CMS passa a ter `zod@4.6.7` (pin exato) no lugar de `^3.25.76`.
@@ -241,6 +242,7 @@ export { classifyHistoricalPeriod /*, HistoricalPeriod */ } from './historical-p
 Isso preserva os ~30 pontos de import existentes (zero churn) e mantém **apresentação fora do contrato**. `content.config.ts` continua importando daqui.
 
 **PR-D — testes de contrato + aposentar o #36.**
+
 - **#36 (teste de paridade) deixa de fazer sentido** como comparação CMS↔site: os dois agora importam **o mesmo pacote**. Recomendação: **retirar** o teste de paridade e substituí-lo por um **guard de drift de versão**: um check leve em cada repo que afirma que a versão pinada de `@estudemarxismo/shared` é a mesma nos dois consumidores (ex.: script no CI ou regra de agrupamento no Dependabot). Mantém-se, no pacote, a suíte `golden-payloads.test.ts` como *smoke* do contrato.
 - **O que permanece local em cada repo:** no **site**, `CATEGORY_META`/`classifyHistoricalPeriod` (apresentação); no **CMS**, nada de schema (o pacote é a fonte única). Helpers de domínio do CMS (`slugifyAuthorName`, `formatAuthorsList`, `parseAuthorsFromPayload`, `validateSiteContentPayload`, `resolveContentRelativePath`) **migram para o pacote** (são contrato/utilitário, não apresentação).
 
@@ -289,7 +291,7 @@ Isso preserva os ~30 pontos de import existentes (zero churn) e mantém **aprese
 
 ## 9. Ordem de execução sugerida
 
-```
+```text
 #36 (interino, se ainda não feito)
    └─► PR-0  CMS zod 3→4            [M]
          └─► PR-A  repo schemas + publish 1.0.0   [M]

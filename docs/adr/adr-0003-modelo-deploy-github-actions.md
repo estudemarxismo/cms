@@ -110,6 +110,7 @@ Restrições/decidido fora deste ADR:
 No **CMS** (este card): apenas esta ADR + a linha no índice `docs/adr/README.md`. Gate docs-only: `npm run lint` da raiz como *sanity*.
 
 No **`estudemarxismo/site`** (cards próprios, fora deste escopo):
+
 1. Ajustar `.github/workflows/deploy.yml` para o **pin exato do `wrangler` (4.174.0)** em vez de `wrangler@4`.
 2. (Card follow-up priorizado pelo dono) Implementar **previews de PR** via `wrangler versions upload`.
 3. **Ação manual do dono:** desconectar a integração Git do **Workers Builds** no dashboard Cloudflare.

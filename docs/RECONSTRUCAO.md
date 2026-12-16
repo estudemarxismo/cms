@@ -145,6 +145,7 @@ npm install
 Estado atual: **6 migrações** (`0001`–`0006`), listadas em `apps/api/src/db/migrations/runner.ts:14`. Bancos legados (schema antigo `drafts`/`users` sem `role_code`) são detectados e migrados para um staging automaticamente (`apps/api/src/db/migrations/runner.ts:36`).
 
 > Para **começar do zero**, apague o arquivo SQLite e suba a API de novo:
+>
 > ```bash
 > rm -f apps/api/data/cms-dev.db*
 > ```
@@ -188,7 +189,7 @@ Sem `DEV_AUTH_EMAIL`, o modo é `cloudflare` e o login é feito pelo Cloudflare 
 
 ## 4. Estrutura do repositório
 
-```
+```text
 estudemarxismo-cms/
 ├── apps/
 │   ├── api/          # Back-end Hono + SQLite/Drizzle + motor Git/Zod

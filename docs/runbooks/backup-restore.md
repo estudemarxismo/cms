@@ -37,9 +37,11 @@ viver no arquivo **`cms.db-wal`** (e metadados em `cms.db-shm`) e ainda **não**
 ## 2. Gerar o dump (consistente, com a API no ar)
 
 1. Descubra o nome real do volume no host:
+
    ```bash
    docker volume ls | grep cms_data
    ```
+
 2. Gere o snapshot com um container efêmero que monta o volume e instala o `sqlite3`:
 
    ```bash
@@ -51,6 +53,7 @@ viver no arquivo **`cms.db-wal`** (e metadados em `cms.db-shm`) e ainda **não**
    ```
 
    Alternativa (**`VACUUM INTO`**, gera um arquivo compacto e desfragmentado):
+
    ```bash
    docker run --rm \
      -v <projeto>_cms_data:/data \
@@ -70,6 +73,7 @@ viver no arquivo **`cms.db-wal`** (e metadados em `cms.db-shm`) e ainda **não**
    ```
 
 4. **Tire o arquivo do servidor** (é a parte que dá valor ao backup):
+
    ```bash
    # do host, copie para fora (o destino é onde você guarda backups)
    docker run --rm -v <projeto>_cms_data:/data -v "$PWD":/out alpine \
@@ -110,6 +114,7 @@ viver no arquivo **`cms.db-wal`** (e metadados em `cms.db-shm`) e ainda **não**
    - **No painel (Coolify):** app do CMS → **Stop**.
    - **Ou no host:** `docker compose stop cms` (o `cloudflared` fica sem upstream — esperado).
 2. **Preserve o banco atual** (renomeie, não apague):
+
    ```bash
    docker run --rm -v <projeto>_cms_data:/data alpine sh -c "\
      mv /data/cms.db      /data/cms.pre-restore-$(date -u +%Y%m%dT%H%M%SZ).db 2>/dev/null; \
@@ -117,13 +122,16 @@ viver no arquivo **`cms.db-wal`** (e metadados em `cms.db-shm`) e ainda **não**
      mv /data/cms.db-shm  /data/cms.pre-restore-$(date -u +%Y%m%dT%H%M%SZ).db-shm 2>/dev/null; \
      true"
    ```
+
    > Remover/renomear `-wal`/`-shm` é essencial: um WAL órfão de outro banco corrompe o
    > restore.
 3. **Coloque o backup no lugar** como `/data/cms.db`:
+
    ```bash
    docker run --rm -v <projeto>_cms_data:/data -v "$PWD":/in alpine \
      cp /in/cms-backup-<STAMP>.db /data/cms.db
    ```
+
 4. **Suba o CMS:**
    - **No painel (Coolify):** **Start**/**Redeploy**.
    - **Ou no host:** `docker compose up -d cms`.

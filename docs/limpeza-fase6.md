@@ -38,7 +38,7 @@ factory, removido junto.
 `apps/api/apps/` e o diretório não está no disco. `.gitignore` já cobre a origem do
 problema (execução com `cwd` dentro de `apps/api`):
 
-```
+```gitignore
 # Artefato de caminho duplicado (execução com cwd já dentro de apps/api)
 apps/api/apps/
 ```

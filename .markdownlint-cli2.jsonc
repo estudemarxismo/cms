@@ -1,0 +1,47 @@
+{
+  // markdownlint-cli2 — Issue #71 (Fase 6). Executado via npx PINADO:
+  //   npx -y markdownlint-cli2@0.24.2
+  // (sem dependência nova no package.json — ver `scripts` e o job `quality`).
+  //
+  // Política: corrigir o que é ESTRUTURAL (headings, fences, listas, links);
+  // NÃO reflowar prosa. Regras de estilo puramente cosmético ficam desligadas.
+  "config": {
+    "default": true,
+    // Comprimento de linha: a documentação é PT-BR com tabelas longas; não
+    // reflowamos prosa nem quebramos tabelas por estética.
+    "MD013": false,
+    // Headings repetidos são permitidos entre seções irmãs (padrão de runbooks
+    // com "Pré-requisitos"/"Verificação" por seção).
+    "MD024": { "siblings_only": true },
+    // HTML inline pontual (badges, <br>, <details>) é aceito.
+    "MD033": false,
+    // Estilo de alinhamento de colunas de tabela: cosmético; não reformatamos
+    // as tabelas de documentação.
+    "MD060": false,
+    // Prefixo de listas ordenadas: a auditoria de UX numera lotes P0/P1/P2 de
+    // forma contínua entre subseções (numeração intencional) — reordenar perderia
+    // o sentido. Prefixos arbitrários são aceitos.
+    "MD029": false,
+    // Linha em branco entre dois blocos de citação: intencional em cabeçalhos de
+    // documentos que separam o bloco de escopo do alerta GitHub `> [!IMPORTANT]`
+    // (mesclar com `>` no meio quebraria a renderização do alerta).
+    "MD028": false,
+    // Nem todo arquivo precisa começar por um heading de nível 1.
+    "MD041": false,
+    // Espaços dentro de code span: falso positivo quando há crases ESCAPADAS em
+    // outro code span da mesma linha (ex.: `db.run(sql\`…\`)`), que confundem o
+    // parser. Não há caso real no repositório.
+    "MD038": false,
+    // Marcadores de lista e ênfase: tolerante (a doc mistura estilos de edição).
+    "MD004": { "style": "consistent" }
+  },
+  "globs": ["**/*.md"],
+  "ignores": [
+    "node_modules/**",
+    "coverage/**",
+    "**/dist/**",
+    "playwright-report/**",
+    "test-results/**",
+    "AGENTS.md"
+  ]
+}

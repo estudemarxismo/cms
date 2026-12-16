@@ -49,6 +49,13 @@ jobs:
       - name: Lint
         run: npm run lint
 
+      # Issue #71 (Fase 6) — gates de qualidade de documentação/código.
+      - name: Lint de Markdown (markdownlint-cli2 — npx pinado)
+        run: npm run lint:md
+
+      - name: Gate — TSDoc em 100% dos exports públicos (#66)
+        run: npm run check:exports-doc
+
       - name: Typecheck
         run: npm run typecheck
 
@@ -74,6 +81,11 @@ jobs:
       # `scripts/check-bundle-budget.mjs`. Roda depois do build (precisa de `dist/`).
       - name: Bundle budget do CMS web
         run: npm run check:bundle
+
+      # Issue #71 (Fase 6) — relatório de LOC por área. Informativo: apenas gera
+      # `docs/loc.md` e imprime a contagem; NUNCA quebra o job.
+      - name: Relatório de LOC por área (informativo)
+        run: npm run loc:report
 
       # Fase 4.9 (#59) — alerta de falha do CI no canal do dono (Telegram/webhook).
       # Guard: sem o secret ALERT_WEBHOOK_URL o passo é um no-op (nunca quebra o job).
