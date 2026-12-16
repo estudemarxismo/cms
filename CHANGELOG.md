@@ -32,6 +32,16 @@ CMS estiver em beta — ver
 
 <!-- Novas funcionalidades. -->
 
+- **Versão em produção no painel** (#64): novo endpoint público `GET /api/version`
+  (`apps/api/src/version.ts`) que responde *qual commit está no ar* —
+  `{version, commit, builtAt, env}`. `version` vem de `APP_VERSION` (fallback:
+  `version` do `package.json`, hoje `0.1.0`); `commit`/`builtAt` são injetados no
+  **build Docker** via `APP_COMMIT_SHA`/`APP_BUILT_AT` (`Dockerfile` `ARG`/`ENV` +
+  `docker-compose.yml` `build.args`) e viram `null` quando ausentes — **nunca
+  inventados**. `Cache-Control: public, max-age=60`. O rodapé do painel
+  (`AppVersionFooter`) exibe a versão consultando o endpoint **uma única vez no
+  boot** e esconde o rodapé se indisponível.
+
 - **Alertas operacionais (egress best-effort)** (Fase 4.9 / #59): novo sink
   `apps/api/src/observability/alert.ts` (`createAlertSink`) que posta em
   `ALERT_WEBHOOK_URL` (bot de Telegram ou webhook genérico) com **dedupe** por
