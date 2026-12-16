@@ -16,7 +16,6 @@ import {
   contentItems,
   contentRevisions,
   contributors,
-  mediaAssets,
   revisionAuthors,
   revisionContributors,
   revisionTextDetails,
@@ -31,7 +30,6 @@ export type ContentRevisionInsert = InferInsertModel<typeof contentRevisions>;
 export type RevisionTextDetailsInsert = InferInsertModel<typeof revisionTextDetails>;
 export type RevisionAuthorInsert = InferInsertModel<typeof revisionAuthors>;
 export type RevisionContributorInsert = InferInsertModel<typeof revisionContributors>;
-export type MediaAssetInsert = InferInsertModel<typeof mediaAssets>;
 
 /** Papéis canônicos semeados pela migração 0002. */
 export type TestRole = 'escritor' | 'revisor' | 'webmaster';
@@ -87,7 +85,6 @@ export function makeUser(
     name: rest.name ?? 'Colaborador de Teste',
     roleCode: rest.roleCode ?? role ?? 'escritor',
     isActive: rest.isActive ?? true,
-    lastLoginAt: rest.lastLoginAt ?? null,
     deletedAt: rest.deletedAt ?? null,
     deletedBy: rest.deletedBy ?? null,
     createdAt: rest.createdAt ?? FIXED_NOW,
@@ -123,33 +120,6 @@ export function makeContributor(
     slug: overrides.slug ?? id,
     name: overrides.name ?? 'Contribuidor de Teste',
     notes: overrides.notes ?? null,
-    deletedAt: overrides.deletedAt ?? null,
-    deletedBy: overrides.deletedBy ?? null,
-    createdAt: overrides.createdAt ?? FIXED_NOW,
-    updatedAt: overrides.updatedAt ?? FIXED_NOW,
-  };
-}
-
-/** Asset de mídia (join de upload). `uploadedBy` é obrigatório por FK. */
-export function makeMediaAsset(
-  overrides: Partial<MediaAssetInsert> & { uploadedBy: string },
-): MediaAssetInsert {
-  const id = overrides.id ?? nextId('asset');
-  return {
-    id,
-    sha256: overrides.sha256 ?? '0'.repeat(64),
-    filename: overrides.filename ?? `${id}.webp`,
-    originalName: overrides.originalName ?? `${id}.png`,
-    mimeType: overrides.mimeType ?? 'image/webp',
-    sizeBytes: overrides.sizeBytes ?? 1024,
-    widthPx: overrides.widthPx ?? 800,
-    heightPx: overrides.heightPx ?? 600,
-    durationSec: overrides.durationSec ?? null,
-    defaultAltText: overrides.defaultAltText ?? '',
-    storageProvider: overrides.storageProvider ?? 'local',
-    storageKey: overrides.storageKey ?? `media/${id}`,
-    publicUrl: overrides.publicUrl ?? null,
-    uploadedBy: overrides.uploadedBy,
     deletedAt: overrides.deletedAt ?? null,
     deletedBy: overrides.deletedBy ?? null,
     createdAt: overrides.createdAt ?? FIXED_NOW,

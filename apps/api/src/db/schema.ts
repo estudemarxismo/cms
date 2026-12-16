@@ -38,7 +38,6 @@ export const users = sqliteTable('users', {
     .notNull()
     .references(() => roles.code),
   isActive: integer('is_active', { mode: 'boolean' }).notNull().default(true),
-  lastLoginAt: text('last_login_at'),
   deletedAt: text('deleted_at'),
   deletedBy: text('deleted_by').references((): AnySQLiteColumn => users.id),
   createdAt: text('created_at').notNull(),
@@ -56,6 +55,10 @@ export const auditLogs = sqliteTable('audit_logs', {
   createdAt: text('created_at').notNull(),
 });
 
+// `backup_runs` é reservada para a Fase 4.1 (Issue #16 — backup automático do
+// SQLite para o Cloudflare R2). A tabela é criada pela migração 0001 e faz parte
+// do modelo documentado (docs/modelagem-dados-der.md), mas ainda não é lida nem
+// escrita em runtime. Mantida intencionalmente; nenhum código a consulta hoje.
 export const backupRuns = sqliteTable('backup_runs', {
   id: text('id').primaryKey(),
   triggerType: text('trigger_type').notNull(),
@@ -750,26 +753,12 @@ export const siteSettings = sqliteTable('site_settings', {
   updatedAt: text('updated_at').notNull(),
 });
 
-// Tipos inferidos principais
+// Tipos inferidos principais (apenas os efetivamente consumidos pelo código;
+// aliases `*Row` sem uso foram removidos na limpeza da Fase 6 — Issue #68).
 export type UserRow = typeof users.$inferSelect;
-export type RoleRow = typeof roles.$inferSelect;
 export type CategoryRow = typeof categories.$inferSelect;
 export type AuthorRow = typeof authors.$inferSelect;
-export type ContributorRow = typeof contributors.$inferSelect;
-export type SourceRow = typeof sources.$inferSelect;
-export type ContentTemplateRow = typeof contentTemplates.$inferSelect;
-export type ContentItemRow = typeof contentItems.$inferSelect;
-export type ContentRevisionRow = typeof contentRevisions.$inferSelect;
-export type PageTemplateRow = typeof pageTemplates.$inferSelect;
-export type PageTemplateSlotRow = typeof pageTemplateSlots.$inferSelect;
-export type PageRow = typeof pages.$inferSelect;
-export type PageRevisionRow = typeof pageRevisions.$inferSelect;
-export type PageRevisionBlockRow = typeof pageRevisionBlocks.$inferSelect;
 export type MediaMimeTypeRow = typeof mediaMimeTypes.$inferSelect;
 export type MediaAssetRow = typeof mediaAssets.$inferSelect;
-export type EditorialReviewRow = typeof editorialReviews.$inferSelect;
 export type ReviewCommentRow = typeof reviewComments.$inferSelect;
-export type RevisionEventRow = typeof revisionEvents.$inferSelect;
-export type PublishRequestRow = typeof publishRequests.$inferSelect;
 export type AuditLogRow = typeof auditLogs.$inferSelect;
-export type BackupRunRow = typeof backupRuns.$inferSelect;

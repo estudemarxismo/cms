@@ -1,12 +1,10 @@
 export { FormField, RequiredFieldsLegend, buildDescribedBy } from './FormField.js';
-export type { FieldCounterConfig, FormFieldProps } from './FormField.js';
 export { ValidationSummary, focusFieldById } from './ValidationSummary.js';
 export type { ValidationSummaryItem } from './ValidationSummary.js';
 export { SegmentedRadioGroup } from './SegmentedRadioGroup.js';
 export type { SegmentedOption } from './SegmentedRadioGroup.js';
 export { TagAutocompleteField } from './TagAutocompleteField.js';
-export type { TagSuggestion } from './TagAutocompleteField.js';
 export { InlineConfirm } from './InlineConfirm.js';
 export { RejectReasonPanel } from './RejectReasonPanel.js';
-export { AutocompleteInput, type AutocompleteOption } from './AutocompleteInput.js';
+export { AutocompleteInput } from './AutocompleteInput.js';
 export { FilterBar } from './FilterBar.js';

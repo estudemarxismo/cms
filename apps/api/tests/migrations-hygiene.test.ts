@@ -6,6 +6,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { createDatabase } from '../src/db/client.js';
 import { migration0004RevisionTrackStepsUniqueOrder } from '../src/db/migrations/0004_revision_track_steps_unique_order.js';
 import { migration0005DropRolePermissions } from '../src/db/migrations/0005_drop_role_permissions.js';
+import { migration0007DropDeadUsersLastLoginAt } from '../src/db/migrations/0007_drop_dead_users_last_login_at.js';
 import { ALL_MIGRATIONS, runMigrations } from '../src/db/migrations/runner.js';
 import {
   computeLegacyMigrationChecksum,
@@ -242,6 +243,37 @@ describe('Fase 4.8 (#58) — Higiene técnica do migrator', () => {
       try {
         expect(() => migration0005DropRolePermissions.up(db)).not.toThrow();
         expect(() => migration0005DropRolePermissions.up(db)).not.toThrow();
+      } finally {
+        db.close();
+      }
+    });
+  });
+
+  describe('migração 0007 — remove users.last_login_at (coluna morta)', () => {
+    it('remove a coluna numa base nova', () => {
+      const dbPath = newTempDbPath('cms-drop-lla-');
+      const ctx = createDatabase(dbPath);
+      try {
+        const columns = ctx.sqlite
+          .prepare('PRAGMA table_info(users)')
+          .all() as { name: string }[];
+        expect(columns.map((c) => c.name)).not.toContain('last_login_at');
+
+        const migrations = ctx.sqlite
+          .prepare('SELECT version FROM schema_migrations ORDER BY version')
+          .all() as { version: string }[];
+        expect(migrations.map((m) => m.version)).toContain('0007');
+      } finally {
+        ctx.close();
+      }
+    });
+
+    it('a 0007 é idempotente mesmo sem a coluna', () => {
+      const db = new DatabaseSync(':memory:');
+      try {
+        db.exec('CREATE TABLE users (id TEXT PRIMARY KEY, email TEXT NOT NULL);');
+        expect(() => migration0007DropDeadUsersLastLoginAt.up(db)).not.toThrow();
+        expect(() => migration0007DropDeadUsersLastLoginAt.up(db)).not.toThrow();
       } finally {
         db.close();
       }

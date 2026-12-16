@@ -161,37 +161,6 @@ export async function resolveRevisionMediaForPublish(
 }
 
 /**
- * Resolve os assets a partir de uma lista de nomes de arquivo (usado em conjunto com
- * `extractMediaFilenames` do conteúdo serializado). Mantido para testes/uso direto.
- */
-export async function resolveMediaByFilenames(
-  db: CmsDatabase,
-  filenames: string[],
-): Promise<PublishableMediaAsset[]> {
-  const result: PublishableMediaAsset[] = [];
-  for (const filename of filenames) {
-    const entry = await db
-      .select({ asset: mediaAssets, mime: mediaMimeTypes })
-      .from(mediaAssets)
-      .innerJoin(mediaMimeTypes, eq(mediaAssets.mimeType, mediaMimeTypes.mimeType))
-      .where(eq(mediaAssets.filename, filename))
-      .get();
-    if (!entry) continue;
-    const extension = resolveExtension(entry.asset.filename, entry.mime.defaultExtension);
-    result.push({
-      id: entry.asset.id,
-      filename: entry.asset.filename,
-      kind: entry.mime.kind,
-      extension,
-      sourcePath: entry.asset.storageKey,
-      publicUrl: mediaPublicUrl(entry.asset.sha256, extension),
-      publicRelativePath: mediaPublicRelativePath(entry.asset.sha256, extension),
-    });
-  }
-  return result;
-}
-
-/**
  * Regex das referências internas de mídia inseridas pelo editor rico
  * (`/api/media/files/<filename>`). O nome do arquivo é restrito ao alfabeto
  * seguro usado no upload (`[a-z0-9._-]`, podendo vir percent-encoded), sem

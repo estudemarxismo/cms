@@ -130,6 +130,8 @@ O runtime atual executa **SQLite 3.54.1** (e Node.js 24 LTS embarca SQLite 3.49+
 Para máxima clareza visual, o DER está organizado em uma **Visão Macro** seguida de **5 Visões Detalhadas** cobrindo todas as **47 tabelas** do modelo (5 de Identidade/Auditoria/Operações + 13 de Catálogos/Templates/Núcleo Editorial + 10 de Especializações de Conteúdo + 6 de Páginas & Templates de Página + 13 de Mídia/Revisão/Publicação/Webmaster).
 
 > **Nota (#58):** a tabela `role_permissions` — nunca lida em runtime — foi removida pela migração `0005`; as permissões vivem em `ROLE_PERMISSIONS` (`@estudemarxismo/shared`).
+>
+> **Nota (#68):** a coluna `users.last_login_at` — nunca lida nem escrita em runtime — foi removida pela migração `0007`. A tabela `backup_runs` **permanece** (reservada à Fase 4.1 / Issue #16, backup do SQLite para o R2): faz parte deste modelo mas ainda não é usada em runtime.
 
 ### 6.1. Visão Macro — Mapa dos 7 Domínios
 
@@ -220,7 +222,6 @@ erDiagram
         TEXT name "Nome completo"
         TEXT role_code FK "-> roles.code"
         INTEGER is_active "0 | 1"
-        TEXT last_login_at "NULL | ISO-8601 UTC"
         TEXT deleted_at "Soft Delete"
         TEXT deleted_by FK "NULL -> users.id"
         TEXT created_at "ISO-8601 UTC"

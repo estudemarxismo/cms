@@ -77,6 +77,11 @@ CMS estiver em beta — ver
   **995,77 kB para 411,91 kB** (gzip 292,10 kB → 121,41 kB) e ganhou gate no CI:
   `npm run check:bundle` (`scripts/check-bundle-budget.mjs`) falha se passar de
   450 kB brutos / 140 kB gzip. Comportamento da interface inalterado.
+- **Higiene de schema — código morto** (Fase 6 / #68): migração **`0007`** remove a
+  coluna morta `users.last_login_at` (nunca lida nem escrita em runtime) e o DER
+  (`docs/modelagem-dados-der.md`) foi atualizado. A tabela **`backup_runs`**
+  permanece (reservada à Fase 4.1 / #16 — backup R2), agora com comentário explícito
+  no `schema.ts`.
 
 ### Fixed
 
@@ -89,6 +94,13 @@ CMS estiver em beta — ver
 ### Removed
 
 <!-- Funcionalidades removidas ou descontinuadas. -->
+
+- **Código morto** (Fase 6 / #68): função `resolveMediaByFilenames`
+  (`apps/api/src/services/media-publish.ts`, sem consumidores), 15 aliases de tipo
+  `*Row` não utilizados em `apps/api/src/db/schema.ts`, e o tipo `MediaAssetInsert`
+  + factory `makeMediaAsset` (`apps/api/tests/factories/index.ts`), sem nenhum uso
+  em testes/e2e. Detritos `apps/api/apps/*` já não existiam no repositório
+  (cobertos por `.gitignore`).
 
 ---
 
