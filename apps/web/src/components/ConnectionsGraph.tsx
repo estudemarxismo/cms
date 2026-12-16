@@ -27,6 +27,21 @@ function truncateLabel(text: string, maxLen = 22): string {
   return text.length > maxLen ? `${text.slice(0, maxLen - 1)}…` : text;
 }
 
+function describeKind(kind: PositionedNode['kind']): string {
+  if (kind === 'center') return 'Documento central';
+  return kind === 'concept' ? 'Conceito do glossário' : 'Obra relacionada';
+}
+
+/**
+ * Nome acessível de cada nó do grafo (Issue #54 — Fase 4.4). O rótulo visual é
+ * truncado; aqui usamos o texto completo mais o tipo e o slug, para o teclado e
+ * os leitores de tela navegarem sem ambiguidade.
+ */
+function nodeAriaLabel(node: PositionedNode): string {
+  const base = `${describeKind(node.kind)}: ${node.label}`;
+  return node.kind === 'center' ? base : `${base} (${node.slug})`;
+}
+
 export function ConnectionsGraph({
   centerTitle,
   centerSlug,
@@ -40,6 +55,8 @@ export function ConnectionsGraph({
 }: ConnectionsGraphProps) {
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [hoveredId, setHoveredId] = useState<string | null>(null);
+  const [focusedId, setFocusedId] = useState<string | null>(null);
+  const [announcement, setAnnouncement] = useState('');
 
   const glossaryMap = useMemo(() => {
     const map = new Map<string, string>();
@@ -110,7 +127,17 @@ export function ConnectionsGraph({
   }, [centerTitle, centerSlug, concepts, relatedWorks, glossaryMap, worksMap, cx, cy]);
 
   const selectedNode = nodes.find((n) => n.id === selectedId) ?? null;
-  const activeFocusId = hoveredId ?? selectedId;
+  const activeFocusId = hoveredId ?? focusedId ?? selectedId;
+
+  // Issue #54 (Fase 4.4): a seleção é o estado acessível do nó — além do clique,
+  // Enter/Espaço alternam a seleção e um live region anuncia o resultado.
+  function toggleNode(node: PositionedNode) {
+    const next = selectedId === node.id ? null : node.id;
+    setSelectedId(next);
+    setAnnouncement(
+      next ? `${describeKind(node.kind)} ${node.label} selecionado.` : 'Seleção removida.',
+    );
+  }
 
   return (
     <section
@@ -118,6 +145,14 @@ export function ConnectionsGraph({
       aria-label="Visualização interativa do Grafo de Conexões"
       className="cms-card overflow-hidden"
     >
+      <p
+        role="status"
+        aria-live="polite"
+        data-testid="connections-graph-announcement"
+        className="sr-only"
+      >
+        {announcement}
+      </p>
       <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[var(--border-hairline)] bg-[var(--surface-card)] px-5 py-3">
         <div>
           <h3 className="font-display text-base font-semibold text-[var(--ink)]">
@@ -125,6 +160,7 @@ export function ConnectionsGraph({
           </h3>
           <p className="text-xs text-[var(--ink-muted)]">
             Prévia interativa das ligações deste texto com o Glossário e o Acervo publicado.
+            Navegue pelos nós com <kbd>Tab</kbd> e selecione com <kbd>Enter</kbd> ou <kbd>Espaço</kbd>.
           </p>
         </div>
 
@@ -153,7 +189,7 @@ export function ConnectionsGraph({
       >
         <svg
           viewBox={`0 0 ${width} ${height}`}
-          role="img"
+          role="group"
           aria-label={`Grafo conectando ${centerTitle || centerSlug} a ${concepts.length} conceitos e ${relatedWorks.length} obras relacionadas`}
           className="h-[300px] w-full select-none sm:h-[340px]"
         >
@@ -193,13 +229,34 @@ export function ConnectionsGraph({
             return (
               <g
                 key={node.id}
+                role="button"
+                tabIndex={0}
+                aria-label={nodeAriaLabel(node)}
+                aria-pressed={isSelected}
                 transform={`translate(${node.x}, ${node.y})`}
                 opacity={isDimmed ? 0.35 : 1}
-                className="cursor-pointer"
+                className="cursor-pointer outline-none"
                 onMouseEnter={() => setHoveredId(node.id)}
                 onMouseLeave={() => setHoveredId(null)}
-                onClick={() => setSelectedId((prev) => (prev === node.id ? null : node.id))}
+                onFocus={() => setFocusedId(node.id)}
+                onBlur={() => setFocusedId(null)}
+                onClick={() => toggleNode(node)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' || e.key === ' ' || e.key === 'Spacebar') {
+                    e.preventDefault();
+                    toggleNode(node);
+                  }
+                }}
               >
+                {focusedId === node.id && (
+                  <circle
+                    r={radius + 8}
+                    fill="none"
+                    stroke="#1A1918"
+                    strokeWidth={2}
+                    strokeDasharray="3 2"
+                  />
+                )}
                 {isSelected && (
                   <circle r={radius + 6} fill="none" stroke={fill} strokeWidth={2} opacity={0.45} />
                 )}

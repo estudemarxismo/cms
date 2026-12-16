@@ -19,3 +19,6 @@ test-results/
 
 # Artefato de caminho duplicado (execução com cwd já dentro de apps/api)
 apps/api/apps/
+
+# Husky (Issue #54) — hooks gerados pelo `prepare`; só `.husky/pre-commit` é versionado
+.husky/_/

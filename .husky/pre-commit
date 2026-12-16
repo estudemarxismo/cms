@@ -1,0 +1,23 @@
+# Estude Marxismo — CMS · gate local de pré-commit (Issue #54, Fase 4.4)
+#
+# Roda as mesmas verificações do CI antes de permitir o commit:
+#   lint → typecheck → test (vitest, suíte api + web)
+#
+# Pular pontualmente (ex.: commit só de documentação):
+#   git commit --no-verify
+# ou desabilitar o hook por completo:
+#   HUSKY=0 git commit -m "..."
+#
+# Instalado automaticamente pelo script `prepare` (husky) a cada `npm install`.
+
+# Git exporta GIT_DIR / GIT_INDEX_FILE / GIT_WORK_TREE / ... para os hooks.
+# A suíte de testes (apps/api) invoca `git worktree add` em repositórios
+# temporários, que quebra sob essas variáveis herdadas:
+#   fatal: Unable to create '.../.git/index.lock': No such file or directory
+# Limpamos o ambiente git herdado antes de rodar as checagens.
+unset GIT_DIR GIT_INDEX_FILE GIT_WORK_TREE GIT_COMMON_DIR GIT_PREFIX \
+      GIT_OBJECT_DIRECTORY GIT_ALTERNATE_OBJECT_DIRECTORIES GIT_IMPLICIT_WORK_TREE
+
+npm run lint
+npm run typecheck
+npm test

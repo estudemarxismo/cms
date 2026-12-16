@@ -1,6 +1,6 @@
 # Padrões de Componentes, UX/UI e Decisões Consolidadas
 
-Documento vivo com as decisões globais de interface, comportamento de edição, autenticação e reaproveitamento de componentes consolidadas até as Issues `#31`, `#34` e `#35`.
+Documento vivo com as decisões globais de interface, comportamento de edição, autenticação e reaproveitamento de componentes consolidadas até as Issues `#31`, `#34`, `#35` e `#54`.
 
 > **Convenção de registro de decisões:** toda decisão **global** de arquitetura, modelagem de dados, UX/UI ou padrão de componentes deve ser registrada como um **ADR numerado** em `docs/adr/` (formato `adr-NNNN-<slug>.md`, imutável após aprovação; mudança de rumo = novo ADR marcando o anterior como *Superseded*). Ver [adr/README.md](./adr/README.md) e [adr/TEMPLATE.md](./adr/TEMPLATE.md). Padrão de documentação exigido pelo dono (16/12/2026).
 
@@ -17,6 +17,7 @@ Sempre reutilize os primitivos exportados em `apps/web/src/components/forms/inde
 - **`RejectReasonPanel`**: painel inline padronizado para justificativa de rejeição editorial.
 - **`FilterBar`**: barra de filtros e busca reutilizável nas listagens (*Meus Rascunhos*, *Acervo do Site*, *Arquivos*, *Usuários*).
 - **`DeferredBoundary`** (`apps/web/src/components/DeferredBoundary.tsx`, não vive em `forms/`): boundary único de carregamento sob demanda (`React.lazy` + `Suspense`) com fallback acessível (`role="status"` + `aria-live="polite"`, spinner decorativo). **Regra:** todo módulo pesado que não é necessário na primeira pintura entra por `lazy` + `DeferredBoundary` — nunca por `import` estático (ver ADR-0006 e § Política de bundle em `docs/arquitetura-cms.md`).
+- **`useFocusTrap`** (`apps/web/src/lib/focus-trap.ts`, não vive em `forms/`): prende o foco do teclado em diálogos/drawers enquanto abertos (`Tab`/`Shift+Tab` ciclam dentro do container) e **devolve o foco ao gatilho** ao fechar. **Regra:** todo diálogo modal (ex.: `DraftHistoryTimeline`) usa `useFocusTrap`; o container recebe `tabIndex={-1}`; o `Esc` continua no próprio componente. (Issue #54, ADR-0007.)
 
 ## 2. Regras de Fluxo de Criação, Edição e Salvamento
 
@@ -37,6 +38,10 @@ Sempre reutilize os primitivos exportados em `apps/web/src/components/forms/inde
 5. **Consistência de mensagens de erro e alinhamento**:
    - Mensagens inline nunca expõem chaves cruas de schema (ex.: exibir `URL da Fonte` em vez de `fonte_url`).
    - Cabeçalhos de campos em grade dupla (como `Ano original` e `Tempo de leitura (min)`) mantêm alinhamento vertical exato no `FormField`.
+6. **Navegação por teclado e foco (Issue #54)**:
+   - **Diálogos/drawers** (ex.: histórico do documento) prendem o foco (`useFocusTrap`) — `Tab`/`Shift+Tab` não escapam do overlay e o foco **volta ao gatilho** ao fechar. Nunca renderizar um `role="dialog" aria-modal="true"` sem focus-trap.
+   - **Elementos interativos não nativos** (nós do `ConnectionsGraph` em SVG) expõem `role`, `tabIndex={0}`, nome acessível (`aria-label`), estado (`aria-pressed`) e ativação por **Enter/Espaço**. Seleções dinâmicas são anunciadas em um `role="status" aria-live="polite"` (live region).
+   - **Nunca** usar `role="img"` em um `<svg>` que contenha nós interativos: ele esconde a subárvore da árvore de acessibilidade e quebra a navegação por teclado/leitor de tela. Use `role="group"`.
 
 ## 3. Segurança e Autenticação (`apps/web` e `apps/api`)
 

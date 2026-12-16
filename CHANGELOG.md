@@ -32,6 +32,18 @@ CMS estiver em beta — ver
 
 <!-- Novas funcionalidades. -->
 
+- **Acessibilidade automatizada e teclado** (Fase 4.4 / #54): a suíte Vitest ganhou
+  auditoria com `axe-core` (WCAG 2.1 A/AA) sobre os fluxos de maior complexidade
+  (Estúdio 50/50, painel de rascunhos, drawer de histórico) e sobre os **3 temas do
+  preview** (`papel`, `escuro`, `sepia`) — helper `apps/web/tests/helpers/a11y.ts`.
+  O drawer de histórico passou a **prender o foco** (`useFocusTrap`) e devolvê-lo ao
+  gatilho; o `ConnectionsGraph` ficou **navegável por teclado** (`role="button"`,
+  `tabIndex`, ativação por Enter/Espaço, `aria-pressed` e anúncio via `aria-live`).
+  Zero violações críticas/sérias. Ver [ADR-0007](docs/adr/adr-0007-a11y-automatizada-teclado-husky.md).
+- **Gate local de pré-commit (husky)** (#54): script `prepare` + `.husky/pre-commit`
+  rodam `lint` + `typecheck` + `test` a cada commit (mesmas verificações do CI);
+  `git commit --no-verify` pula pontualmente. Documentado no `README.md`.
+
 ### Changed
 
 <!-- Mudanças em funcionalidades existentes. -->

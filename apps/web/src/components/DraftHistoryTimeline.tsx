@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import {
   Archive,
   ArchiveRestore,
@@ -24,6 +24,7 @@ import {
   type EditorialStatus,
 } from '@estudemarxismo/shared';
 import { ApiError, cmsApi } from '../lib/api.js';
+import { useFocusTrap } from '../lib/focus-trap.js';
 
 interface DraftHistoryTimelineProps {
   draftId: string;
@@ -122,6 +123,11 @@ export function DraftHistoryTimeline({
   const [events, setEvents] = useState<DraftHistoryEvent[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const dialogRef = useRef<HTMLDivElement | null>(null);
+
+  // Issue #54 (Fase 4.4): prende o foco no drawer enquanto aberto e devolve ao
+  // gatilho ao fechar. O `Esc` já é tratado pelo efeito abaixo.
+  useFocusTrap(dialogRef);
 
   useEffect(() => {
     let active = true;
@@ -163,12 +169,14 @@ export function DraftHistoryTimeline({
 
   return (
     <div
+      ref={dialogRef}
+      tabIndex={-1}
       data-testid="draft-history-modal"
       role="dialog"
       aria-modal="true"
       aria-labelledby="draft-history-title"
       onClick={onClose}
-      className="fixed inset-0 z-50 flex justify-end bg-black/35 backdrop-blur-[1px]"
+      className="fixed inset-0 z-50 flex justify-end bg-black/35 backdrop-blur-[1px] outline-none"
     >
       <div
         onClick={(e) => e.stopPropagation()}

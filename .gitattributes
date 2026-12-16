@@ -1,0 +1,3 @@
+# Husky (Issue #54) — hooks são executados por `sh`; terminador CRLF quebra o script
+# (o `\r` vira parte do comando). Garante LF no disco mesmo com `core.autocrlf=true`.
+.husky/* text eol=lf

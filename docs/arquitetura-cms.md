@@ -328,6 +328,39 @@ Alterar os limites exige atualizar o cabeçalho de `scripts/check-bundle-budget.
 esta seção e a linha do `CHANGELOG.md`, com justificativa. O CSS (`60,56 kB`) é
 reportado pelo script, mas não entra no gate (segue o pipeline do Tailwind).
 
+### Política de acessibilidade automatizada (Fase 4.4 / issue #54)
+
+**Ferramenta e escopo.** A a11y automatizada roda na **suíte Vitest** (jsdom) com o
+`axe-core` (pin exato `4.14.1`, mesma versão do `@axe-core/playwright`), através do helper
+`apps/web/tests/helpers/a11y.ts` (`auditA11y`). **Não** se usa `vitest-axe`/`jest-axe`
+(dependentes de matchers do jest — o projeto é Vitest, nunca jest).
+
+- **Regras:** `runOnly` nas tags **WCAG 2.1 A/AA** (`wcag2a`, `wcag2aa`, `wcag21a`,
+  `wcag21aa`). Nível AAA e regras de *best-practice* ficam fora.
+- **Critério de aceite:** **zero violações `critical`/`serious`** (o helper expõe `blocking`;
+  violações moderadas/leves aparecem no relatório mas não reprovam).
+- **Cobertura:** os fluxos de maior complexidade — Estúdio 50/50 (editor rico + preview +
+  grafo), painel de rascunhos e drawer de histórico — mais os **3 temas do preview**
+  (`papel`, `escuro`, `sepia`; ver `apps/web/src/components/MdxPreview.tsx`) e os fluxos de
+  **teclado** (focus-trap do histórico e navegação no `ConnectionsGraph`). Arquivos:
+  `apps/web/tests/a11y.test.tsx` e `apps/web/tests/a11y-keyboard.test.tsx`.
+- **Exclusões justificadas:** a regra `color-contrast` é **desligada** no jsdom — não há
+  layout nem motor de pintura, então o contraste texto×fundo não é computável (o axe
+  devolve `incomplete`, nunca violação). O contraste real é coberto no **e2e** (Playwright +
+  `@axe-core/playwright`, navegador real) e está materializado nos tokens WCAG 2.2 AA do
+  design system (`docs/identidade-visual-estudio-modular.md`).
+
+**Navegação por teclado (decisão de componente).** O foco é preso por
+`apps/web/src/lib/focus-trap.ts` (`useFocusTrap`): diálogos prendem `Tab`/`Shift+Tab` no
+container enquanto abertos e **devolvem o foco ao gatilho** ao fechar; `Esc` segue no
+componente. Detalhes de padrão em `docs/padroes-componentes-e-decisoes.md` (§ 2). Decisão
+registrada no [ADR-0007](adr/adr-0007-a11y-automatizada-teclado-husky.md).
+
+**Gate local de pré-commit (husky).** `prepare: husky` + `.husky/pre-commit` rodam
+`npm run lint` → `npm run typecheck` → `npm test` a cada commit (mesmas verificações do CI).
+Pular pontualmente com `git commit --no-verify` ou `HUSKY=0`. O hook gerado em `.husky/_/`
+é ignorado pelo Git; só `.husky/pre-commit` é versionado.
+
 ---
 
 ## 4. Módulos do MVP

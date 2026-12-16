@@ -34,9 +34,33 @@ npm run dev:web   # http://localhost:5173 (proxy /api -> :3000)
 ```bash
 npm run lint
 npm run typecheck
+npm run typecheck:e2e
 npm test
 npm run build
 ```
+
+### Husky — gate local de pré-commit (#54)
+
+O `npm install` dispara o script `prepare` (`husky`), que instala o **pre-commit hook**
+versionado em `.husky/pre-commit`. A cada `git commit` ele roda, na ordem:
+
+```bash
+npm run lint        # ESLint
+npm run typecheck   # tsc (api + web)
+npm test            # Vitest (api + web, ~15s)
+```
+
+O commit é abortado se qualquer etapa falhar — as mesmas verificações do CI, antes de sair
+da máquina. Pular pontualmente (ex.: commit só de documentação):
+
+```bash
+git commit --no-verify      # pula o hook neste commit
+HUSKY=0 git commit -m "..." # desabilita o hook neste commit
+```
+
+O diretório gerado `.husky/_/` é ignorado pelo Git; só `.husky/pre-commit` é versionado
+(a acessibilidade automatizada — axe-core nos 3 temas e fluxos de teclado — faz parte de
+`npm test`; ver [`docs/arquitetura-cms.md`](docs/arquitetura-cms.md#política-de-acessibilidade-automatizada-fase-44--issue-54)).
 
 ## Changelog e Releases
 
