@@ -3,6 +3,7 @@ import {
   primaryKey,
   sqliteTable,
   text,
+  uniqueIndex,
   type AnySQLiteColumn,
 } from 'drizzle-orm/sqlite-core';
 
@@ -25,16 +26,9 @@ export const roles = sqliteTable('roles', {
   createdAt: text('created_at').notNull(),
 });
 
-export const rolePermissions = sqliteTable(
-  'role_permissions',
-  {
-    roleCode: text('role_code')
-      .notNull()
-      .references(() => roles.code),
-    permissionCode: text('permission_code').notNull(),
-  },
-  (table) => [primaryKey({ columns: [table.roleCode, table.permissionCode] })],
-);
+// `role_permissions` foi removida (Issue #58): tabela morta. As permissões são
+// resolvidas em runtime por `ROLE_PERMISSIONS` (@estudemarxismo/shared); a tabela
+// é descartada pela migração 0005.
 
 export const users = sqliteTable('users', {
   id: text('id').primaryKey(),
@@ -402,20 +396,27 @@ export const revisionTrackDetails = sqliteTable('revision_track_details', {
   totalTimeMin: integer('total_time_min').notNull(),
 });
 
-export const revisionTrackSteps = sqliteTable('revision_track_steps', {
-  id: text('id').primaryKey(),
-  revisionId: text('revision_id')
-    .notNull()
-    .references(() => revisionTrackDetails.revisionId),
-  stepOrder: integer('step_order').notNull(),
-  title: text('title').notNull(),
-  targetContentItemId: text('target_content_item_id')
-    .notNull()
-    .references(() => contentItems.id),
-  estimatedTimeMin: integer('estimated_time_min').notNull(),
-  objective: text('objective').notNull(),
-  reflectionQuestion: text('reflection_question'),
-});
+export const revisionTrackSteps = sqliteTable(
+  'revision_track_steps',
+  {
+    id: text('id').primaryKey(),
+    revisionId: text('revision_id')
+      .notNull()
+      .references(() => revisionTrackDetails.revisionId),
+    stepOrder: integer('step_order').notNull(),
+    title: text('title').notNull(),
+    targetContentItemId: text('target_content_item_id')
+      .notNull()
+      .references(() => contentItems.id),
+    estimatedTimeMin: integer('estimated_time_min').notNull(),
+    objective: text('objective').notNull(),
+    reflectionQuestion: text('reflection_question'),
+  },
+  // Índice único nomeado criado pela migração 0004 (#58).
+  (table) => [
+    uniqueIndex('ux_revision_track_steps_order').on(table.revisionId, table.stepOrder),
+  ],
+);
 
 export const trackStepQuizzes = sqliteTable('track_step_quizzes', {
   id: text('id').primaryKey(),

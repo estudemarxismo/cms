@@ -177,10 +177,23 @@ const INITIAL_PAGE_TEMPLATES = [
   },
 ] as const;
 
+/**
+ * Conteúdo (substância) da migração 0002, usado no checksum por conteúdo (#58).
+ * Serializa os catálogos semeados a partir das constantes do módulo; os literais
+ * embutidos em `up` são cobertos pelo próprio corpo da função no checksum.
+ */
+const SEED_CONTENT = JSON.stringify({
+  signature: SEED_VERSION_SIGNATURE,
+  categories: INITIAL_CATEGORIES,
+  contentTemplates: INITIAL_CONTENT_TEMPLATES,
+  pageTemplates: INITIAL_PAGE_TEMPLATES,
+});
+
 export const migration0002SeedCatalogsAndTemplates: MigrationDefinition = {
   version: '0002',
   name: 'seed_catalogs_roles_mime_types_and_templates',
-  source: SEED_VERSION_SIGNATURE,
+  source: SEED_CONTENT,
+  legacySource: SEED_VERSION_SIGNATURE,
   up(sqlite) {
     const now = new Date().toISOString();
 

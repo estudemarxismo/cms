@@ -11,3 +11,6 @@ packages/*/dist/
 data/
 coverage/
 .DS_Store
+
+# Artefato de caminho duplicado (execução com cwd já dentro de apps/api)
+apps/api/apps/

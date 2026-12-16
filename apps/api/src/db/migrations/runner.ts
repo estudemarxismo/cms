@@ -2,12 +2,20 @@ import type { DatabaseSync } from 'node:sqlite';
 import { migration0001NormalizedSchema } from './0001_normalized_schema.js';
 import { migration0002SeedCatalogsAndTemplates } from './0002_seed_catalogs_and_templates.js';
 import { migration0003LegacyBackfill } from './0003_legacy_backfill.js';
-import { computeMigrationChecksum, type MigrationDefinition } from './types.js';
+import { migration0004RevisionTrackStepsUniqueOrder } from './0004_revision_track_steps_unique_order.js';
+import { migration0005DropRolePermissions } from './0005_drop_role_permissions.js';
+import {
+  computeLegacyMigrationChecksum,
+  computeMigrationChecksum,
+  type MigrationDefinition,
+} from './types.js';
 
 export const ALL_MIGRATIONS: readonly MigrationDefinition[] = [
   migration0001NormalizedSchema,
   migration0002SeedCatalogsAndTemplates,
   migration0003LegacyBackfill,
+  migration0004RevisionTrackStepsUniqueOrder,
+  migration0005DropRolePermissions,
 ];
 
 function hasTable(sqlite: DatabaseSync, tableName: string): boolean {
@@ -86,16 +94,28 @@ export function runMigrations(sqlite: DatabaseSync): MigrationRunResult {
     const appliedMap = new Map(appliedRows.map((row) => [row.version, row.checksum]));
 
     for (const migration of ALL_MIGRATIONS) {
-      const checksum = computeMigrationChecksum(migration.source);
+      const checksum = computeMigrationChecksum(migration);
       const existingChecksum = appliedMap.get(migration.version);
 
       if (existingChecksum) {
-        if (existingChecksum !== checksum) {
-          throw new Error(
-            `Checksum mismatch na migração ${migration.version} (${migration.name}). Não altere migrações já aplicadas; crie uma nova versão.`,
-          );
+        if (existingChecksum === checksum) {
+          continue;
         }
-        continue;
+
+        // Auto-heal (#58): bancos criados pelo algoritmo de checksum antigo
+        // (sha256 apenas do `source`) são reconhecidos e atualizados para o
+        // novo checksum de conteúdo, sem falhar num DB legado válido.
+        if (existingChecksum === computeLegacyMigrationChecksum(migration.legacySource)) {
+          sqlite
+            .prepare('UPDATE schema_migrations SET checksum = ? WHERE version = ?')
+            .run(checksum, migration.version);
+          appliedMap.set(migration.version, checksum);
+          continue;
+        }
+
+        throw new Error(
+          `Checksum mismatch na migração ${migration.version} (${migration.name}). O conteúdo de uma migração já aplicada mudou. Não altere migrações aplicadas; crie uma nova versão.`,
+        );
       }
 
       migration.up(sqlite);

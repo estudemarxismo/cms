@@ -150,6 +150,7 @@ export const migration0003LegacyBackfill: MigrationDefinition = {
   version: '0003',
   name: 'legacy_5_tables_zero_data_loss_backfill',
   source: 'legacy_backfill_v1_2026_12_15',
+  legacySource: 'legacy_backfill_v1_2026_12_15',
   up(sqlite) {
     const hasLegacyUsers = hasTable(sqlite, '_legacy_users');
     const hasLegacyDrafts = hasTable(sqlite, '_legacy_drafts');

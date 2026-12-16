@@ -808,6 +808,7 @@ export const migration0001NormalizedSchema: MigrationDefinition = {
   version: '0001',
   name: 'normalized_schema_48_tables_bcnf_4fn',
   source: NORMALIZED_SCHEMA_SQL,
+  legacySource: NORMALIZED_SCHEMA_SQL,
   up(sqlite) {
     sqlite.exec(NORMALIZED_SCHEMA_SQL);
   },

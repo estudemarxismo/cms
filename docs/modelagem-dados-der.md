@@ -104,9 +104,9 @@ O runtime atual executa **SQLite 3.54.1** (e Node.js 24 LTS embarca SQLite 3.49+
 ### 5.1. Até a 3FN (Obrigatória)
 
 - **1FN (Atomicidade e eliminação de grupos repetitivos):** desmontagem integral do antigo `payload_json` em colunas atômicas e tabelas filhas (`revision_authors`, `revision_contributors`, `revision_relations`, `revision_media`, `revision_external_resources`, `revision_study_diagrams`, `revision_study_videos`, `revision_track_steps`, `track_step_quizzes`, `track_quiz_options`, `page_template_slots`, `page_revision_blocks`, `navigation_item_prefixes`, `faq_items`).
-- **2FN (Eliminação de dependências parciais):** em todas as tabelas com chave composta (`role_permissions`, `revision_authors`, `revision_contributors`, `revision_relations`, `revision_media`, `page_revision_media`, `category_highlights`, `navigation_item_prefixes`), todos os atributos não-chave dependem da chave composta inteira.
+- **2FN (Eliminação de dependências parciais):** em todas as tabelas com chave composta (`revision_authors`, `revision_contributors`, `revision_relations`, `revision_media`, `page_revision_media`, `category_highlights`, `navigation_item_prefixes`), todos os atributos não-chave dependem da chave composta inteira.
 - **3FN (Eliminação de dependências transitivas):**
-  - `roles` + `role_permissions` (permissões derivam do papel, não do usuário);
+  - `roles` (papéis normalizados; as permissões **derivam do papel** e são resolvidas em código por `ROLE_PERMISSIONS` do `@estudemarxismo/shared`, não em tabela);
   - `media_mime_types` (elimina `asset_id -> mime_type -> kind/extension`);
   - `categories`, `licenses`, `sources` (`requires_entry_url` substitui regex hardcoded `isMiaSource()`);
   - `page_template_slots` (o `slot_key` pertence ao template de página, referenciado via `template_slot_id` em `page_revision_blocks`);
@@ -127,14 +127,16 @@ O runtime atual executa **SQLite 3.54.1** (e Node.js 24 LTS embarca SQLite 3.49+
 
 ## 6. Diagrama Entidade-Relacionamento (DER — v2)
 
-Para máxima clareza visual, o DER está organizado em uma **Visão Macro** seguida de **5 Visões Detalhadas** cobrindo todas as **48 tabelas** do modelo (6 de Identidade/Auditoria/Operações + 13 de Catálogos/Templates/Núcleo Editorial + 10 de Especializações de Conteúdo + 6 de Páginas & Templates de Página + 13 de Mídia/Revisão/Publicação/Webmaster).
+Para máxima clareza visual, o DER está organizado em uma **Visão Macro** seguida de **5 Visões Detalhadas** cobrindo todas as **47 tabelas** do modelo (5 de Identidade/Auditoria/Operações + 13 de Catálogos/Templates/Núcleo Editorial + 10 de Especializações de Conteúdo + 6 de Páginas & Templates de Página + 13 de Mídia/Revisão/Publicação/Webmaster).
+
+> **Nota (#58):** a tabela `role_permissions` — nunca lida em runtime — foi removida pela migração `0005`; as permissões vivem em `ROLE_PERMISSIONS` (`@estudemarxismo/shared`).
 
 ### 6.1. Visão Macro — Mapa dos 7 Domínios
 
 ```mermaid
 flowchart TB
-    subgraph D1["1. Identidade, RBAC & Operações (6)"]
-        roles["roles / role_permissions"] --> users["users"]
+    subgraph D1["1. Identidade, RBAC & Operações (5)"]
+        roles["roles"] --> users["users"]
         users -.-> audit["audit_logs (append-only)"]
         users -.-> backups["backup_runs + schema_migrations"]
     end
@@ -200,7 +202,7 @@ flowchart TB
 
 ---
 
-### 6.2. DER 1 — Identidade, RBAC, Auditoria & Operações (6 tabelas)
+### 6.2. DER 1 — Identidade, RBAC, Auditoria & Operações (5 tabelas)
 
 ```mermaid
 erDiagram
@@ -210,11 +212,6 @@ erDiagram
         TEXT description "Descricao de escopo"
         INTEGER hierarchy_rank UK "10 | 20 | 30"
         TEXT created_at "ISO-8601 UTC"
-    }
-
-    role_permissions {
-        TEXT role_code PK,FK "-> roles.code"
-        TEXT permission_code PK "draft.write | review.perform | pages.manage | ..."
     }
 
     users {
@@ -259,11 +256,10 @@ erDiagram
     schema_migrations {
         TEXT version PK "ex: 0001"
         TEXT name "Descricao da migracao"
-        TEXT checksum "SHA-256 do SQL"
+        TEXT checksum "SHA-256 do conteúdo da migração"
         TEXT applied_at "ISO-8601 UTC"
     }
 
-    roles ||--|{ role_permissions : "concede"
     roles ||--o{ users : "classifica"
     users |o--o{ users : "soft_deletou"
     users |o--o{ audit_logs : "registra_evento"
@@ -1007,7 +1003,7 @@ erDiagram
 ## 8. Estratégia de Migração Segura (Issue `#29`)
 
 1. **Motor de Migrações Versionadas (`schema_migrations`):** substitui `ensureColumnExists` por migrações SQL versionadas com checksum e execução transacional.
-2. **Seed de Catálogos e Templates Iniciais:** popula `roles`/`role_permissions`, `languages`, `licenses`, `sources`, `media_mime_types`, templates padrão em `content_templates` (1 padrão por coleção) e `page_templates` (`institutional-prose`, `support-campaign`, `landing-modular`).
+2. **Seed de Catálogos e Templates Iniciais:** popula `roles`, `languages`, `licenses`, `sources`, `media_mime_types`, templates padrão em `content_templates` (1 padrão por coleção) e `page_templates` (`institutional-prose`, `support-campaign`, `landing-modular`).
 3. **Backfill Automático de Bancos Legados (Zero Data Loss):** converte automaticamente registros existentes de `users`, `drafts`, `review_comments`, `audit_logs` e `media_assets` para o novo esquema sem perda de histórico.
 4. **Indexador do Acervo Git (`SiteCatalogSync`):** popula `categories`, `authors`, `contributors`, `content_items`/`content_revisions` (`published`) e `pages`/`page_revisions` iniciais a partir do clone local de `estudemarxismo/site`.
 5. **Compatibilidade da API:** na Issue `#29`, mantemos os contratos da UI atual funcionando perfeitamente enquanto expomos os novos recursos relacionais (catálogo de autores/categorias/templates, páginas, histórico estruturado e soft delete unificado).

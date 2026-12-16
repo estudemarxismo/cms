@@ -16,8 +16,8 @@ afterEach(() => {
   }
 });
 
-describe('Fase 2.5.2 (#29) — Modelagem Relacional BCNF/4FN (48 tabelas), Templates, Pages e Backfill Legado', () => {
-  it('cria exatamente as 48 tabelas STRICT, aplica migrações versionadas e garante constraints físicas BCNF/4FN', async () => {
+describe('Fase 2.5.2 (#29) — Modelagem Relacional BCNF/4FN (47 tabelas), Templates, Pages e Backfill Legado', () => {
+  it('cria exatamente as 47 tabelas STRICT, aplica migrações versionadas e garante constraints físicas BCNF/4FN', async () => {
     const dir = mkdtempSync(join(tmpdir(), 'cms-schema-test-'));
     tempDirs.push(dir);
     const dbPath = join(dir, 'cms.db');
@@ -28,20 +28,32 @@ describe('Fase 2.5.2 (#29) — Modelagem Relacional BCNF/4FN (48 tabelas), Templ
     });
 
     try {
-      expect(ctx1.migrationResult.appliedVersions).toEqual(['0001', '0002', '0003']);
+      expect(ctx1.migrationResult.appliedVersions).toEqual([
+        '0001',
+        '0002',
+        '0003',
+        '0004',
+        '0005',
+      ]);
       expect(ctx1.migrationResult.migratedFromLegacy).toBe(false);
 
-      // Verifica contagem exata das 48 tabelas do DER v2
+      // Verifica contagem exata das 47 tabelas do DER v2 (48 - role_permissions, removida na 0005)
       const tables = ctx1.sqlite
         .prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' ORDER BY name")
         .all() as { name: string }[];
-      expect(tables).toHaveLength(48);
+      expect(tables).toHaveLength(47);
 
       // Verifica schema_migrations gravada com checksum SHA-256
       const migrations = ctx1.sqlite
         .prepare('SELECT version, name, checksum FROM schema_migrations ORDER BY version')
         .all() as { version: string; name: string; checksum: string }[];
-      expect(migrations.map((m) => m.version)).toEqual(['0001', '0002', '0003']);
+      expect(migrations.map((m) => m.version)).toEqual([
+        '0001',
+        '0002',
+        '0003',
+        '0004',
+        '0005',
+      ]);
       for (const m of migrations) {
         expect(m.checksum).toHaveLength(64);
       }
@@ -310,7 +322,7 @@ describe('Fase 2.5.2 (#29) — Modelagem Relacional BCNF/4FN (48 tabelas), Templ
     }
   });
 
-  it('migra automaticamente banco SQLite legado (5 tabelas) para as 48 tabelas sem perda de dados (zero data loss)', async () => {
+  it('migra automaticamente banco SQLite legado (5 tabelas) para as 47 tabelas sem perda de dados (zero data loss)', async () => {
     const dir = mkdtempSync(join(tmpdir(), 'cms-legacy-migration-'));
     tempDirs.push(dir);
     const dbPath = join(dir, 'legacy.db');
@@ -467,7 +479,13 @@ describe('Fase 2.5.2 (#29) — Modelagem Relacional BCNF/4FN (48 tabelas), Templ
     const migrated = createDatabase(dbPath);
     try {
       expect(migrated.migrationResult.migratedFromLegacy).toBe(true);
-      expect(migrated.migrationResult.appliedVersions).toEqual(['0001', '0002', '0003']);
+      expect(migrated.migrationResult.appliedVersions).toEqual([
+        '0001',
+        '0002',
+        '0003',
+        '0004',
+        '0005',
+      ]);
 
       // Nenhum vestígio das tabelas _legacy_* deve restar
       const leftover = migrated.sqlite
