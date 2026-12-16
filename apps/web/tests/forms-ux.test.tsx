@@ -521,6 +521,10 @@ describe('Fase 2.6 (#34) — UX de Formulários, Validação Progressiva e Compo
 
   it('protege navegação superior contra perda de alterações no editor, exibe FilterBar, envia altText no FilesView e valida UsersView', async () => {
     let uploadedAltText: FormDataEntryValue | null = null;
+    let uploadedDims: { widthPx: FormDataEntryValue | null; heightPx: FormDataEntryValue | null } = {
+      widthPx: null,
+      heightPx: null,
+    };
     let draftPatchCalls = 0;
     vi.stubGlobal(
       'fetch',
@@ -555,6 +559,7 @@ describe('Fase 2.6 (#34) — UX de Formulários, Validação Progressiva e Compo
         if (s === '/api/media' && init?.method === 'POST') {
           const fd = init.body as FormData;
           uploadedAltText = fd.get('altText');
+          uploadedDims = { widthPx: fd.get('widthPx'), heightPx: fd.get('heightPx') };
           return mockJson(
             {
               asset: {
@@ -577,6 +582,13 @@ describe('Fase 2.6 (#34) — UX de Formulários, Validação Progressiva e Compo
         if (s.startsWith('/api/media')) return mockJson({ assets: [] });
         return mockJson({});
       }),
+    );
+
+    // jsdom não decodifica imagens; o uploader lê as dimensões via
+    // `createImageBitmap` (disponível nos navegadores reais). Shim para o teste.
+    vi.stubGlobal(
+      'createImageBitmap',
+      async () => ({ width: 1024, height: 768, close: () => {} }),
     );
 
     render(<App />);
@@ -629,6 +641,9 @@ describe('Fase 2.6 (#34) — UX de Formulários, Validação Progressiva e Compo
     });
     await waitFor(() => expect(uploadedAltText).toBe('Barricada da Comuna de Paris'));
     expect(await screen.findByText('Barricada da Comuna de Paris')).toBeInTheDocument();
+    // Upload pela UI envia as dimensões da imagem (#44) para o gate do publish.
+    expect(uploadedDims.widthPx).toBe('1024');
+    expect(uploadedDims.heightPx).toBe('768');
 
     // Abrir confirmação inline de exclusão e fechar com Escape em document
     fireEvent.click(screen.getByRole('button', { name: 'Excluir barricada.png' }));

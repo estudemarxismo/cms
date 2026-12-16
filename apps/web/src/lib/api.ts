@@ -15,6 +15,7 @@ import type {
   UpdateUserInput,
   User,
 } from '@estudemarxismo/shared';
+import { detectMediaDescriptor } from '@estudemarxismo/shared';
 
 export interface SiteContentSummary {
   type: ContentType;
@@ -99,6 +100,99 @@ async function requestJson<T>(path: string, init?: RequestInit): Promise<T> {
     throw apiError;
   }
   return data as T;
+}
+
+/** Rótulos amigáveis para campos técnicos do contrato de mídia (nunca expor o nome cru). */
+const MEDIA_FIELD_LABELS: Record<string, string> = {
+  widthPx: 'Largura',
+  heightPx: 'Altura',
+};
+
+/** Mensagens amigáveis para códigos de erro de upload de mídia. */
+const MEDIA_UPLOAD_FRIENDLY_MESSAGES: Record<string, string> = {
+  INVALID_DIMENSIONS:
+    'Não foi possível validar as dimensões da imagem (Largura/Altura). Verifique o arquivo e tente novamente.',
+};
+
+/**
+ * Traduz a mensagem de erro do upload para uma versão amigável em pt-BR, sem
+ * expor nomes crus de campo (`widthPx`/`heightPx`). Códigos conhecidos usam a
+ * mensagem mapeada; os demais mantêm a mensagem do backend como fallback.
+ */
+export function friendlyMediaUploadMessage(code: string, fallback: string): string {
+  return MEDIA_UPLOAD_FRIENDLY_MESSAGES[code] ?? fallback;
+}
+
+/** Reescreve `fieldErrors` de mídia para os rótulos amigáveis (Largura/Altura). */
+function prettyMediaFieldErrors(
+  fieldErrors?: Record<string, string[]>,
+): Record<string, string[]> | undefined {
+  if (!fieldErrors) return undefined;
+  const result: Record<string, string[]> = {};
+  for (const [key, messages] of Object.entries(fieldErrors)) {
+    result[MEDIA_FIELD_LABELS[key] ?? key] = messages;
+  }
+  return result;
+}
+
+/**
+ * Tipo de mídia que exige dimensões no publish (`widthPx`/`heightPx`). Espelha
+ * `REQUIRES_DIMENSIONS_KINDS` do backend (`media-publish.ts`).
+ */
+function fileRequiresDimensions(file: File): boolean {
+  const descriptor = detectMediaDescriptor(file.name, file.type);
+  return descriptor?.kind === 'image' || descriptor?.kind === 'gif';
+}
+
+/**
+ * Lê `widthPx`/`heightPx` de uma imagem/GIF no cliente usando `createImageBitmap`
+ * (com fallback para `Image.onload`). Retorna `null` quando as dimensões não podem
+ * ser lidas (arquivo corrompido, formato não decodificável, ambiente sem suporte)
+ * — o upload nunca é bloqueado por isso; o gate autoritativo é o publish.
+ */
+export async function readImageDimensions(
+  file: File,
+): Promise<{ widthPx: number; heightPx: number } | null> {
+  const valid = (width: number, height: number) =>
+    Number.isInteger(width) && width > 0 && Number.isInteger(height) && height > 0;
+
+  if (typeof createImageBitmap === 'function') {
+    try {
+      const bitmap = await createImageBitmap(file);
+      const dims = valid(bitmap.width, bitmap.height)
+        ? { widthPx: bitmap.width, heightPx: bitmap.height }
+        : null;
+      bitmap.close?.();
+      if (dims) return dims;
+    } catch {
+      // Segue para o fallback via elemento <img>.
+    }
+  }
+
+  if (typeof Image === 'undefined' || typeof URL === 'undefined') return null;
+
+  return new Promise((resolve) => {
+    let objectUrl: string;
+    try {
+      objectUrl = URL.createObjectURL(file);
+    } catch {
+      resolve(null);
+      return;
+    }
+    const img = new Image();
+    const finish = (result: { widthPx: number; heightPx: number } | null) => {
+      URL.revokeObjectURL(objectUrl);
+      resolve(result);
+    };
+    img.onload = () =>
+      finish(
+        valid(img.naturalWidth, img.naturalHeight)
+          ? { widthPx: img.naturalWidth, heightPx: img.naturalHeight }
+          : null,
+      );
+    img.onerror = () => finish(null);
+    img.src = objectUrl;
+  });
 }
 
 export const cmsApi = {
@@ -202,16 +296,31 @@ export const cmsApi = {
     formData.append('file', file);
     if (altText?.trim()) formData.append('altText', altText.trim());
 
+    // Etapa 0.9 (#44) — imagens/GIFs exigem dimensões no publish; enviamos
+    // `widthPx`/`heightPx` já no upload (nunca para áudio/vídeo/documentos).
+    // Falha ao ler dimensões NÃO bloqueia o upload: o gate autoritativo é o publish.
+    if (fileRequiresDimensions(file)) {
+      const dimensions = await readImageDimensions(file);
+      if (dimensions) {
+        formData.append('widthPx', String(dimensions.widthPx));
+        formData.append('heightPx', String(dimensions.heightPx));
+      }
+    }
+
     const res = await fetch('/api/media', {
       method: 'POST',
       body: formData,
     });
     const data = (await res.json().catch(() => ({}))) as Record<string, unknown>;
     if (!res.ok) {
+      const code = typeof data.error === 'string' ? data.error : 'UPLOAD_ERROR';
+      const rawMessage =
+        typeof data.message === 'string' ? data.message : `Erro HTTP ${res.status}`;
       const apiError = new ApiError(
         res.status,
-        typeof data.error === 'string' ? data.error : 'UPLOAD_ERROR',
-        typeof data.message === 'string' ? data.message : `Erro HTTP ${res.status}`,
+        code,
+        friendlyMediaUploadMessage(code, rawMessage),
+        prettyMediaFieldErrors(data.fieldErrors as Record<string, string[]> | undefined),
       );
       notifyAuthFailure(apiError);
       throw apiError;
