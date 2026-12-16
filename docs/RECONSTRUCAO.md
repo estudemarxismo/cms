@@ -30,13 +30,13 @@ flowchart LR
     GH -->|"CI verde -> wrangler deploy"| WRK["Cloudflare Workers<br/>estudemarxismo.com.br"]
 ```
 
-Referências: `apps/api/src/app.ts:68` (middleware), `apps/api/src/index.ts:88` (`SiteRepoService`), `apps/api/src/git/github-app.ts:92` (PR), `apps/api/src/routes/webhooks.ts:75` (webhook), `docker-compose.yml:8` (serviços/volumes).
+Referências: `apps/api/src/app.ts:68` (middleware), `apps/api/src/index.ts:88` (`SiteRepoService`), `apps/api/src/git/github-app.ts:92` (PR), `apps/api/src/routes/webhooks.ts:75` (webhook), `docker-compose.yml:9` (serviços) e `:74` (volumes).
 
 ### Como CMS e site se conectam
 
 1. O CMS guarda **rascunhos** no SQLite — nada toca o Git enquanto o conteúdo não é publicado (`apps/api/src/routes/drafts.ts:138`).
 2. Ao publicar, o CMS serializa o conteúdo (`.mdx`/`.json`), valida contra os schemas Zod do pacote compartilhado e cria um **`git worktree` isolado** a partir do clone local do site (`apps/api/src/git/site-repo.ts:303`).
-3. Roda `npx astro check` no worktree (ligado por padrão) e faz commit + push de uma branch `editorial/<tipo>-<slug>` (`apps/api/src/git/site-repo.ts:216`, `apps/api/src/routes/publish.ts:124`).
+3. Roda `npx astro check` no worktree (ligado por padrão) e faz commit + push de uma branch `editorial/<tipo>-<slug>` (`apps/api/src/git/site-repo.ts:303`, `apps/api/src/routes/publish.ts:124`).
 4. Abre/atualiza um **Pull Request** no `estudemarxismo/site` via **GitHub App** (`apps/api/src/routes/publish.ts:199`).
 5. O **merge** do PR dispara o webhook `pull_request.closed` → o CMS transita `pr_open → published` e poda a branch (`apps/api/src/routes/webhooks.ts:113`).
 6. O merge no `site` dispara o deploy estático (GitHub Actions → `wrangler` → Cloudflare Workers) — esse pipeline vive no repositório do site, não aqui.
@@ -73,7 +73,7 @@ cd cms
 
 ### 3.2 O registry privado e o `NODE_AUTH_TOKEN`
 
-O pacote `@estudemarxismo/shared` **não vive mais neste repositório** — ele é publicado no **GitHub Packages** (npm privado da org), a partir do repositório [`estudemarxismo/schemas`](https://github.com/estudemarxismo/schemas). Os dois workspaces o consomem com **pin exato** `1.0.1` (`apps/api/package.json:11`, `apps/web/package.json:10`).
+O pacote `@estudemarxismo/shared` **não vive mais neste repositório** — ele é publicado no **GitHub Packages** (npm privado da org), a partir do repositório [`estudemarxismo/schemas`](https://github.com/estudemarxismo/schemas). Os dois workspaces o consomem com **pin exato** `1.0.1` (`apps/api/package.json:12`, `apps/web/package.json:12`).
 
 Para instalar, é preciso um token com escopo `read:packages`. O `.npmrc` já aponta para o registry e lê o token da variável de ambiente (`.npmrc`):
 
@@ -251,7 +251,7 @@ O CMS fala com o GitHub como **GitHub App** (`apps/api/src/git/github-app.ts:43`
 
 **Configuração do App (ação do dono):** criado na org `estudemarxismo`, instalado em `estudemarxismo/site`. Precisa, no mínimo, das permissões usadas pelo código:
 
-- **Contents: Read & write** — clonar, criar branch `editorial/*`, push, e **deletar** a branch após merge (`apps/api/src/git/site-repo.ts:260`).
+- **Contents: Read & write** — clonar, criar branch `editorial/*`, push, e **deletar** a branch após merge (`apps/api/src/git/site-repo.ts:379`).
 - **Pull requests: Read & write** — abrir/atualizar e consultar PR (`apps/api/src/git/github-app.ts:99`, `:149`).
 - **Webhooks: Pull requests** — para o merge notificar o CMS (§5.5).
 
