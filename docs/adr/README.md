@@ -29,6 +29,7 @@ Os documentos em `docs/` descrevem o **estado atual** (arquitetura, DER, identid
 | :--- | :--- | :--- | :--- |
 | [adr-0001](./adr-0001-extracao-shared.md) | Extração de `@estudemarxismo/shared` para o repositório `estudemarxismo/schemas` | Aprovado (16/12/2026) | 16/12/2026 |
 | [adr-0002](./adr-0002-transacoes-atomicas-escrita.md) | Transações atômicas (`withTransaction`) nos fluxos multi-escrita da API | Proposto | 16/12/2026 |
+| [adr-0003](./adr-0003-modelo-deploy-github-actions.md) | GitHub Actions como modelo único de deploy do site | Aprovado (16/12/2026) | 16/12/2026 |
 
 ## Como criar um ADR
 
