@@ -8,16 +8,15 @@
     "node": "^24.11.0 || ^26.0.0"
   },
   "workspaces": [
-    "apps/*",
-    "packages/*"
+    "apps/*"
   ],
   "scripts": {
     "dev:api": "npm run dev -w @estudemarxismo/api",
     "dev:web": "npm run dev -w @estudemarxismo/web",
-    "build": "npm run build -w @estudemarxismo/shared && npm run build -w @estudemarxismo/api && npm run build -w @estudemarxismo/web",
+    "build": "npm run build -w @estudemarxismo/api && npm run build -w @estudemarxismo/web",
     "lint": "eslint .",
-    "typecheck": "npm run build -w @estudemarxismo/shared && npm run typecheck -w @estudemarxismo/shared && npm run typecheck -w @estudemarxismo/api && npm run typecheck -w @estudemarxismo/web",
-    "test": "npm run build -w @estudemarxismo/shared && vitest run",
+    "typecheck": "npm run typecheck -w @estudemarxismo/api && npm run typecheck -w @estudemarxismo/web",
+    "test": "vitest run",
     "test:watch": "vitest"
   },
   "devDependencies": {

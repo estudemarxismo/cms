@@ -9,7 +9,7 @@
     "typecheck": "tsc -p tsconfig.json --noEmit"
   },
   "dependencies": {
-    "@estudemarxismo/shared": "*",
+    "@estudemarxismo/shared": "1.0.0",
     "@hono/node-server": "^1.19.6",
     "drizzle-orm": "^0.45.4",
     "hono": "^4.10.7",
