@@ -4,6 +4,7 @@ import { fileURLToPath } from 'node:url';
 import { serve } from '@hono/node-server';
 import { createApp } from './app.js';
 import { createCloudflareAccessVerifier } from './auth/cloudflare-access.js';
+import { enforceProductionBoot } from './config/boot-guard.js';
 import { createDatabase } from './db/client.js';
 import { createGitHubAppClient } from './git/github-app.js';
 import { SiteRepoService } from './git/site-repo.js';
@@ -42,6 +43,9 @@ const aud = process.env.CF_ACCESS_AUD?.trim();
 const githubAppId = process.env.GITHUB_APP_ID?.trim();
 const githubInstallationId = process.env.GITHUB_APP_INSTALLATION_ID?.trim();
 const githubPrivateKeyBase64 = process.env.GITHUB_APP_PRIVATE_KEY_BASE64?.trim();
+
+// Guard de boot (issue #46): não subir produção com o login dev habilitado.
+enforceProductionBoot({ nodeEnv, devAuthEmail: process.env.DEV_AUTH_EMAIL });
 
 const { db, migrationResult } = createDatabase(resolvedDbPath, {
   initialWebmasterEmail: process.env.INITIAL_WEBMASTER_EMAIL,

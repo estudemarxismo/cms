@@ -1,8 +1,17 @@
+# Compose de produção endurecido — Etapa 0.11 (issue #46).
+#
+# Alvo: VPS Oracle Cloud (Ampere ARM ou AMD), 2 vCPU / 12 GB ou equivalente.
+# Os limites abaixo foram escolhidos com folga para caber em VPS pequenas,
+# deixando espaço para o cloudflared, o SO e possíveis builds:
+#   cms        → mem 512m, cpus 1.0, pids 256  (Node serve HTTP + SQLite; pico baixo)
+#   cloudflared→ mem 128m, cpus 0.5, pids 128  (túnel é leve: ~30-60 MB em uso)
+# json-file com rotação evita que logs cresçam sem limite no disco da VPS.
 services:
   cms:
     build: .
     container_name: estudemarxismo-cms
     restart: unless-stopped
+    init: true
     env_file:
       - .env
     volumes:
@@ -10,16 +19,48 @@ services:
       - site_repo:/workspace/site
     expose:
       - "3000"
+    healthcheck:
+      # Node 24 já traz `fetch` global; não dependemos de curl/wget no alpine.
+      test:
+        [
+          "CMD",
+          "node",
+          "-e",
+          "fetch('http://127.0.0.1:3000/api/health').then((r) => process.exit(r.ok ? 0 : 1)).catch(() => process.exit(1))",
+        ]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 30s
+    mem_limit: 512m
+    cpus: 1.0
+    pids_limit: 256
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
 
   cloudflared:
-    image: cloudflare/cloudflared:latest
+    # Pinado na estável atual (sem :latest) — verificado em 16/12/2026.
+    image: cloudflare/cloudflared:2026.12.0
     container_name: estudemarxismo-cms-tunnel
     restart: unless-stopped
+    init: true
     command: tunnel --no-autoupdate run
     environment:
       - TUNNEL_TOKEN=${CLOUDFLARE_TUNNEL_TOKEN}
     depends_on:
-      - cms
+      cms:
+        condition: service_healthy
+    mem_limit: 128m
+    cpus: 0.5
+    pids_limit: 128
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
 
 volumes:
   cms_data:
