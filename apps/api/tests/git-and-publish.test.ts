@@ -181,7 +181,16 @@ describe('Fase 1.3 & 1.4 — Clone Git local, validação Zod, GitHub App e aber
           .status,
       ).toBe(403);
 
-      // 5. Webmaster publica -> cria branch no bare repo + chama GitHub App PR
+      // 5. Publicação via PR exige `in_review` (Issue #39): webmaster envia para revisão primeiro
+      const submitForReview = await req(
+        `/api/drafts/${draft.id}/status`,
+        'webmaster@estudemarxismo.com.br',
+        'POST',
+        { status: 'in_review' },
+      );
+      expect(submitForReview.status).toBe(200);
+
+      // 6. Webmaster publica -> cria branch no bare repo + chama GitHub App PR
       const pubRes = await req(
         `/api/drafts/${draft.id}/publish`,
         'webmaster@estudemarxismo.com.br',

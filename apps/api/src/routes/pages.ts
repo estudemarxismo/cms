@@ -4,6 +4,7 @@ import {
   CreatePageInputSchema,
   TransitionDraftStatusInputSchema,
   UpdatePageInputSchema,
+  type EditorialStatus,
   type PageRevisionBlockInput,
 } from '@estudemarxismo/shared';
 import { requireRole } from '../auth/middleware.js';
@@ -21,6 +22,10 @@ import {
 } from '../db/schema.js';
 import { generateUuidV7 } from '../db/uuid.js';
 import { mapRevisionEventToHistory, recordRevisionEvent } from '../services/content-repository.js';
+import {
+  isWorkflowTransitionAllowed,
+  labelStatus,
+} from '../services/editorial-workflow.js';
 import type { AppEnv } from '../types.js';
 
 const OPEN_WORKFLOW_STATUSES = ['draft', 'in_review', 'changes_requested', 'pr_open'] as const;
@@ -521,6 +526,18 @@ export function createPagesRouter(db: CmsDatabase) {
     const actor = c.get('user');
     const now = new Date().toISOString();
     const nextStatus = parsed.data.status;
+
+    // Issue #39 — mesma máquina de estados de `POST /api/drafts/:id/status`: sem saltos arbitrários.
+    const currentStatus = detail.revision.workflowStatus as EditorialStatus;
+    if (!isWorkflowTransitionAllowed(currentStatus, nextStatus)) {
+      return c.json(
+        {
+          error: 'INVALID_STATUS_TRANSITION',
+          message: `Transição de "${labelStatus(currentStatus)}" para "${labelStatus(nextStatus)}" não permitida.`,
+        },
+        409,
+      );
+    }
 
     await db
       .update(pageRevisions)

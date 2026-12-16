@@ -18,6 +18,7 @@ import type { GitHubPublisherClient } from '../git/github-app.js';
 import { ContentValidationError, serializeContentEntry } from '../git/serializer.js';
 import type { SiteRepoService } from '../git/site-repo.js';
 import { findDraftRecordById, recordRevisionEvent } from '../services/content-repository.js';
+import { canPublishViaPullRequest } from '../services/editorial-workflow.js';
 import type { AppEnv } from '../types.js';
 
 export interface PublishRouterOptions {
@@ -31,16 +32,6 @@ export function createPublishRouter(options: PublishRouterOptions) {
   const router = new Hono<AppEnv>();
 
   router.post('/:id/publish', requireRole('revisor', 'webmaster'), async (c) => {
-    if (!options.siteRepo || !options.githubClient) {
-      return c.json(
-        {
-          error: 'PUBLISHER_NOT_CONFIGURED',
-          message: 'Motor Git ou GitHub App não configurado no servidor.',
-        },
-        503,
-      );
-    }
-
     const id = c.req.param('id');
     const record = await findDraftRecordById(options.db, id);
     if (!record || record.draft.deletedAt) {
@@ -56,6 +47,26 @@ export function createPublishRouter(options: PublishRouterOptions) {
             'Publicação automática via MDX/JSON disponível apenas para coleções editoriais nesta fase.',
         },
         400,
+      );
+    }
+
+    // Issue #39 — máquina de estados: só é possível abrir/atualizar Pull Request a partir de
+    // `in_review` (fluxo normal) ou `pr_open` (republicação idempotente do mesmo branch).
+    // Qualquer outro status é rejeitado antes de tocar no Git/GitHub (nada é escrito no repositório).
+    // A checagem vem antes da de configuração do publicador para que o 409 seja observável
+    // mesmo com o motor Git desligado (ver workflow-state-machine.test.ts).
+    const statusCheck = canPublishViaPullRequest(record.draft.status);
+    if (!statusCheck.allowed) {
+      return c.json({ error: 'INVALID_STATUS_TRANSITION', message: statusCheck.reason }, 409);
+    }
+
+    if (!options.siteRepo || !options.githubClient) {
+      return c.json(
+        {
+          error: 'PUBLISHER_NOT_CONFIGURED',
+          message: 'Motor Git ou GitHub App não configurado no servidor.',
+        },
+        503,
       );
     }
 

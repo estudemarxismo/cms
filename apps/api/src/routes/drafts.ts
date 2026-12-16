@@ -10,11 +10,9 @@ import {
   getAvailableDraftActions,
   isWebmasterTarget,
   type ContentType,
-  type Draft,
   type DraftHistoryEvent,
   type EditorialStatus,
   type ReviewComment,
-  type User,
 } from '@estudemarxismo/shared';
 import { recordAuditLog, type CmsDatabase } from '../db/client.js';
 import {
@@ -31,6 +29,7 @@ import {
   type ReviewCommentRow,
 } from '../db/schema.js';
 import { generateUuidV7 } from '../db/uuid.js';
+import { canEditRevision, canTransitionStatus } from '../services/editorial-workflow.js';
 import {
   findDraftRecordById,
   hydrateContentRevisionsAsDrafts,
@@ -89,59 +88,7 @@ async function fetchRevisionComments(
   return rows.map((entry) => mapCommentRow(entry.comment, revisionId, entry.authorName));
 }
 
-function canTransitionStatus(
-  user: User,
-  draft: Draft,
-  nextStatus: EditorialStatus,
-): { allowed: boolean; reason?: string } {
-  if (draft.status === nextStatus) {
-    return { allowed: false, reason: 'O rascunho já está neste status.' };
-  }
-
-  if (isWebmasterTarget(draft.targetType) && user.role !== 'webmaster') {
-    return {
-      allowed: false,
-      reason: 'Apenas webmasters podem alterar o status de itens estruturais do site.',
-    };
-  }
-
-  if (user.role === 'escritor') {
-    if (draft.authorId !== user.id) {
-      return { allowed: false, reason: 'Escritores só podem alterar os próprios rascunhos.' };
-    }
-    const writerCanSubmit =
-      (draft.status === 'draft' || draft.status === 'changes_requested') &&
-      (nextStatus === 'in_review' || nextStatus === 'archived');
-    const writerCanRestore = draft.status === 'archived' && nextStatus === 'draft';
-    if (!writerCanSubmit && !writerCanRestore) {
-      return {
-        allowed: false,
-        reason:
-          'Escritores só podem enviar para revisão, arquivar ou restaurar os próprios rascunhos.',
-      };
-    }
-    return { allowed: true };
-  }
-
-  const allowedByCurrent: Record<EditorialStatus, EditorialStatus[]> = {
-    draft: ['in_review', 'archived'],
-    changes_requested: ['in_review', 'archived'],
-    in_review: ['changes_requested', 'pr_open', 'published', 'archived'],
-    pr_open: ['published', 'changes_requested', 'archived'],
-    published: ['archived'],
-    archived: ['draft'],
-  };
-
-  if (!allowedByCurrent[draft.status].includes(nextStatus)) {
-    return {
-      allowed: false,
-      reason: `Transição de "${draft.status}" para "${nextStatus}" não permitida.`,
-    };
-  }
-
-  return { allowed: true };
-}
-
+// Máquina de estados editorial centralizada em `services/editorial-workflow.ts` (Issue #39).
 export function createDraftsRouter(db: CmsDatabase) {
   const router = new Hono<AppEnv>();
 
@@ -577,6 +524,14 @@ export function createDraftsRouter(db: CmsDatabase) {
         },
         403,
       );
+    }
+
+    // Issue #39 — revisão somente-leitura: aplica-se a TODOS os papéis (inclusive revisor/webmaster).
+    // Em `published`/`pr_open` o conteúdo já está no repositório do site; editar o banco o faria
+    // divergir do arquivo versionado, então mudanças exigem uma NOVA revisão.
+    const editCheck = canEditRevision(current.status);
+    if (!editCheck.allowed) {
+      return c.json({ error: 'REVISION_LOCKED', message: editCheck.reason }, 409);
     }
 
     if (user.role === 'escritor') {
