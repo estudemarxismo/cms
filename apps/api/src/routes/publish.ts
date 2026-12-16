@@ -6,7 +6,7 @@ import {
   type IdiomaConteudo,
 } from '@estudemarxismo/shared';
 import { requireRole } from '../auth/middleware.js';
-import { recordAuditLog, type CmsDatabase } from '../db/client.js';
+import { recordAuditLog, withTransaction, type CmsDatabase } from '../db/client.js';
 import {
   contentItems,
   contentRevisions,
@@ -117,75 +117,81 @@ export function createPublishRouter(options: PublishRouterOptions) {
       ].join('\n'),
     });
 
+    // Etapa 0.3 (#38): a transação cobre APENAS a gravação no banco (revisão, item,
+    // editorial_reviews, publish_requests, evento e auditoria). As chamadas de rede
+    // acima (`commitAndPushBranch`/`createPullRequest`) ficam FORA do BEGIN — nunca
+    // segurar transação durante I/O de rede (Git/GitHub).
     const now = new Date().toISOString();
-    await options.db
-      .update(contentRevisions)
-      .set({ workflowStatus: 'pr_open', updatedAt: now })
-      .where(eq(contentRevisions.id, id))
-      .run();
+    await withTransaction(options.db, async () => {
+      await options.db
+        .update(contentRevisions)
+        .set({ workflowStatus: 'pr_open', updatedAt: now })
+        .where(eq(contentRevisions.id, id))
+        .run();
 
-    await options.db
-      .update(contentItems)
-      .set({ gitRelativePath: relativePath, updatedAt: now })
-      .where(eq(contentItems.id, record.item.id))
-      .run();
+      await options.db
+        .update(contentItems)
+        .set({ gitRelativePath: relativePath, updatedAt: now })
+        .where(eq(contentItems.id, record.item.id))
+        .run();
 
-    await options.db
-      .insert(editorialReviews)
-      .values({
-        id: generateUuidV7(),
+      await options.db
+        .insert(editorialReviews)
+        .values({
+          id: generateUuidV7(),
+          contentRevisionId: id,
+          pageRevisionId: null,
+          reviewerId: actor.id,
+          decision: 'approved',
+          summaryNote: `PR #${pr.number} aberto no GitHub.`,
+          createdAt: now,
+        })
+        .run();
+
+      await options.db
+        .insert(publishRequests)
+        .values({
+          id: generateUuidV7(),
+          scope: 'content',
+          contentRevisionId: id,
+          pageRevisionId: null,
+          requestedBy: actor.id,
+          branchName,
+          commitSha,
+          prNumber: pr.number,
+          prUrl: pr.url,
+          prStatus: 'open',
+          ciStatus: 'queued',
+          createdAt: now,
+          updatedAt: now,
+        })
+        .run();
+
+      await recordRevisionEvent(options.db, {
+        contentItemId: record.item.id,
         contentRevisionId: id,
-        pageRevisionId: null,
-        reviewerId: actor.id,
-        decision: 'approved',
-        summaryNote: `PR #${pr.number} aberto no GitHub.`,
+        actorId: actor.id,
+        eventType: 'pr_opened',
+        fromStatus: record.draft.status,
+        toStatus: 'pr_open',
+        note: `PR #${pr.number}`,
         createdAt: now,
-      })
-      .run();
+      });
 
-    await options.db
-      .insert(publishRequests)
-      .values({
-        id: generateUuidV7(),
-        scope: 'content',
-        contentRevisionId: id,
-        pageRevisionId: null,
-        requestedBy: actor.id,
-        branchName,
-        commitSha,
-        prNumber: pr.number,
-        prUrl: pr.url,
-        prStatus: 'open',
-        ciStatus: 'queued',
-        createdAt: now,
-        updatedAt: now,
-      })
-      .run();
-
-    await recordRevisionEvent(options.db, {
-      contentItemId: record.item.id,
-      contentRevisionId: id,
-      actorId: actor.id,
-      eventType: 'pr_opened',
-      fromStatus: record.draft.status,
-      toStatus: 'pr_open',
-      note: `PR #${pr.number}`,
-      createdAt: now,
-    });
-
-    await recordAuditLog(options.db, {
-      actorId: actor.id,
-      actorEmail: actor.email,
-      action: 'draft.pr_opened',
-      entityType: 'draft',
-      entityId: id,
-      metadata: {
-        branchName,
-        relativePath,
-        commitSha,
-        prNumber: pr.number,
-        prUrl: pr.url,
-      },
+      await recordAuditLog(options.db, {
+        actorId: actor.id,
+        actorEmail: actor.email,
+        action: 'draft.pr_opened',
+        entityType: 'draft',
+        entityId: id,
+        metadata: {
+          branchName,
+          relativePath,
+          commitSha,
+          prNumber: pr.number,
+          prUrl: pr.url,
+        },
+      });
     });
 
     return c.json({
@@ -233,42 +239,46 @@ export function createPublishRouter(options: PublishRouterOptions) {
 
     if (pr.merged && record.draft.status !== 'published') {
       const actor = c.get('user');
-      await options.db
-        .update(contentRevisions)
-        .set({ workflowStatus: 'published', updatedAt: now })
-        .where(eq(contentRevisions.id, id))
-        .run();
+      // Etapa 0.3 (#38): transição para `published` + publish_requests + evento +
+      // auditoria em UMA transação. `getPullRequest` (rede) já rodou FORA do BEGIN.
+      await withTransaction(options.db, async () => {
+        await options.db
+          .update(contentRevisions)
+          .set({ workflowStatus: 'published', updatedAt: now })
+          .where(eq(contentRevisions.id, id))
+          .run();
 
-      await options.db
-        .update(contentItems)
-        .set({ publishedRevisionId: id, lifecycleStatus: 'publicado', updatedAt: now })
-        .where(eq(contentItems.id, record.item.id))
-        .run();
+        await options.db
+          .update(contentItems)
+          .set({ publishedRevisionId: id, lifecycleStatus: 'publicado', updatedAt: now })
+          .where(eq(contentItems.id, record.item.id))
+          .run();
 
-      await options.db
-        .update(publishRequests)
-        .set({ prStatus: 'merged', ciStatus: 'success', mergedAt: now, updatedAt: now })
-        .where(eq(publishRequests.id, latestPr.id))
-        .run();
+        await options.db
+          .update(publishRequests)
+          .set({ prStatus: 'merged', ciStatus: 'success', mergedAt: now, updatedAt: now })
+          .where(eq(publishRequests.id, latestPr.id))
+          .run();
 
-      await recordRevisionEvent(options.db, {
-        contentItemId: record.item.id,
-        contentRevisionId: id,
-        actorId: actor.id,
-        eventType: 'published',
-        fromStatus: record.draft.status,
-        toStatus: 'published',
-        note: `PR #${pr.number} mesclado`,
-        createdAt: now,
-      });
+        await recordRevisionEvent(options.db, {
+          contentItemId: record.item.id,
+          contentRevisionId: id,
+          actorId: actor.id,
+          eventType: 'published',
+          fromStatus: record.draft.status,
+          toStatus: 'published',
+          note: `PR #${pr.number} mesclado`,
+          createdAt: now,
+        });
 
-      await recordAuditLog(options.db, {
-        actorId: actor.id,
-        actorEmail: actor.email,
-        action: 'draft.pr_merged',
-        entityType: 'draft',
-        entityId: id,
-        metadata: { prNumber: pr.number, prUrl: pr.url },
+        await recordAuditLog(options.db, {
+          actorId: actor.id,
+          actorEmail: actor.email,
+          action: 'draft.pr_merged',
+          entityType: 'draft',
+          entityId: id,
+          metadata: { prNumber: pr.number, prUrl: pr.url },
+        });
       });
     }
 

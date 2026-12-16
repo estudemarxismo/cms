@@ -1,4 +1,4 @@
-import { and, asc, desc, eq, inArray, isNull, ne, sql } from 'drizzle-orm';
+import { and, asc, desc, eq, inArray, isNull, ne } from 'drizzle-orm';
 import { Hono } from 'hono';
 import {
   CreateDraftInputSchema,
@@ -14,7 +14,7 @@ import {
   type EditorialStatus,
   type ReviewComment,
 } from '@estudemarxismo/shared';
-import { recordAuditLog, type CmsDatabase } from '../db/client.js';
+import { recordAuditLog, withTransaction, type CmsDatabase } from '../db/client.js';
 import {
   contentItems,
   contentRevisions,
@@ -47,41 +47,10 @@ import type { AppEnv } from '../types.js';
 
 const OPEN_WORKFLOW_STATUSES = ['draft', 'in_review', 'changes_requested', 'pr_open'] as const;
 
-/**
- * Fila de transação `BEGIN IMMEDIATE … COMMIT/ROLLBACK` (Etapa 0.5 / Issue #40).
- *
- * O app usa UMA única conexão `node:sqlite` (síncrona). Dois `BEGIN IMMEDIATE`
- * simultâneos na mesma conexão disparam `cannot start a transaction within a
- * transaction` (verificado empiricamente). A fila (mutex in-process) garante que
- * a seção crítica — ler `MAX(revision_number)` e inserir a revisão — nunca
- * intercale entre requisições concorrentes, eliminando a race que gerava
- * `UNIQUE constraint failed` (HTTP 500) na alocação de `revision_number`.
- */
-let immediateTransactionQueue: Promise<unknown> = Promise.resolve();
-
-function withImmediateTransaction<T>(db: CmsDatabase, task: () => Promise<T>): Promise<T> {
-  const run = async (): Promise<T> => {
-    await db.run(sql`BEGIN IMMEDIATE`);
-    try {
-      const result = await task();
-      await db.run(sql`COMMIT`);
-      return result;
-    } catch (error) {
-      try {
-        await db.run(sql`ROLLBACK`);
-      } catch {
-        // rollback best-effort: a fila já garante que não há transação pendente
-      }
-      throw error;
-    }
-  };
-  const next = immediateTransactionQueue.then(run, run);
-  immediateTransactionQueue = next.then(
-    () => undefined,
-    () => undefined,
-  );
-  return next;
-}
+// Transação serializada de `revision_number` (Etapa 0.5 / Issue #40) agora usa o
+// helper compartilhado `withTransaction` (Etapa 0.3 / Issue #38), que generaliza
+// o padrão `BEGIN IMMEDIATE … COMMIT/ROLLBACK` + fila in-process para TODOS os
+// fluxos multi-escrita. Ver `apps/api/src/db/client.ts`.
 
 function mapCommentRow(
   row: ReviewCommentRow,
@@ -214,7 +183,7 @@ export function createDraftsRouter(db: CmsDatabase) {
       }
 
       // Busca ou cria a identidade canônica em content_items
-      let item = await db
+      const item = await db
         .select()
         .from(contentItems)
         .where(
@@ -235,38 +204,9 @@ export function createDraftsRouter(db: CmsDatabase) {
           ? (payload.status as string)
           : 'rascunho';
 
-      if (!item) {
-        // Issue #40: criação idempotente (ON CONFLICT DO NOTHING cobre o índice
-        // único parcial uq_content_items_active_slug) + releitura.
-        const itemId = generateUuidV7();
-        await db
-          .insert(contentItems)
-          .values({
-            id: itemId,
-            contentType,
-            languageCode,
-            slug: parsed.data.slug,
-            lifecycleStatus: requestedLifecycle,
-            createdBy: user.id,
-            createdAt: now,
-            updatedAt: now,
-          })
-          .onConflictDoNothing()
-          .run();
-        item = (await db
-          .select()
-          .from(contentItems)
-          .where(
-            and(
-              eq(contentItems.contentType, contentType),
-              eq(contentItems.languageCode, languageCode),
-              eq(contentItems.slug, parsed.data.slug),
-              isNull(contentItems.deletedAt),
-            ),
-          )
-          .get())!;
-      } else {
-        // Garante Decisão #1: no máximo 1 revisão ativa aberta por conteúdo
+      if (item) {
+        // Garante Decisão #1: no máximo 1 revisão ativa aberta por conteúdo.
+        // Validação somente-leitura, feita ANTES do BEGIN para um 409 não abrir transação.
         const openRev = await db
           .select({ id: contentRevisions.id, workflowStatus: contentRevisions.workflowStatus })
           .from(contentRevisions)
@@ -292,40 +232,77 @@ export function createDraftsRouter(db: CmsDatabase) {
         }
       }
 
-      const categoryId = await resolveCategoryIdBySlug(
-        db,
-        payload.categoria_principal ?? payload.categoria,
-      );
-      const licenseCode =
-        payload.licenca === 'Dominio Publico' || payload.licenca === 'CC BY-SA 4.0'
-          ? (payload.licenca as string)
-          : 'CC BY-SA 4.0';
-      const sourceId = await resolveOrCreateSourceId(db, payload.fonte_nome, now);
-      const summary =
-        typeof payload.resumo === 'string'
-          ? payload.resumo
-          : typeof payload.definicao_curta === 'string'
-            ? payload.definicao_curta
-            : '';
+      // Etapa 0.3 (#38): TODAS as escritas do request — content_item (se novo),
+      // content_revision, filhos 4FN, evento de revisão e auditoria — em UMA
+      // transação `BEGIN IMMEDIATE`. Se qualquer passo falhar, ROLLBACK total.
+      return await withTransaction(db, async () => {
+        let targetItem = item;
+        if (!targetItem) {
+          // Issue #40: criação idempotente (ON CONFLICT DO NOTHING cobre o índice
+          // único parcial uq_content_items_active_slug) + releitura.
+          const itemId = generateUuidV7();
+          await db
+            .insert(contentItems)
+            .values({
+              id: itemId,
+              contentType,
+              languageCode,
+              slug: parsed.data.slug,
+              lifecycleStatus: requestedLifecycle,
+              createdBy: user.id,
+              createdAt: now,
+              updatedAt: now,
+            })
+            .onConflictDoNothing()
+            .run();
+          targetItem = (await db
+            .select()
+            .from(contentItems)
+            .where(
+              and(
+                eq(contentItems.contentType, contentType),
+                eq(contentItems.languageCode, languageCode),
+                eq(contentItems.slug, parsed.data.slug),
+                isNull(contentItems.deletedAt),
+              ),
+            )
+            .get())!;
+        }
 
-      const revisionId = generateUuidV7();
-      // Issue #40: leitura de MAX(revision_number) + INSERT da revisão em transação
-      // `BEGIN IMMEDIATE`, serializada por `withImmediateTransaction` para impedir a
-      // race de concorrência (`UNIQUE constraint failed` em content_revisions).
-      const nextRevNumber = await withImmediateTransaction(db, async () => {
+        const categoryId = await resolveCategoryIdBySlug(
+          db,
+          payload.categoria_principal ?? payload.categoria,
+        );
+        const licenseCode =
+          payload.licenca === 'Dominio Publico' || payload.licenca === 'CC BY-SA 4.0'
+            ? (payload.licenca as string)
+            : 'CC BY-SA 4.0';
+        const sourceId = await resolveOrCreateSourceId(db, payload.fonte_nome, now);
+        const summary =
+          typeof payload.resumo === 'string'
+            ? payload.resumo
+            : typeof payload.definicao_curta === 'string'
+              ? payload.definicao_curta
+              : '';
+
+        const revisionId = generateUuidV7();
+        // Issue #40: leitura de MAX(revision_number) + INSERT da revisão no MESMO
+        // `BEGIN IMMEDIATE` (serializado pela fila do helper) para impedir a race
+        // de concorrência (`UNIQUE constraint failed` em content_revisions).
         const existingRevs = await db
           .select({ revisionNumber: contentRevisions.revisionNumber })
           .from(contentRevisions)
-          .where(eq(contentRevisions.contentItemId, item.id))
+          .where(eq(contentRevisions.contentItemId, targetItem.id))
           .all();
-        const number = existingRevs.reduce((max, r) => Math.max(max, r.revisionNumber), 0) + 1;
+        const nextRevNumber =
+          existingRevs.reduce((max, r) => Math.max(max, r.revisionNumber), 0) + 1;
         await db
           .insert(contentRevisions)
           .values({
             id: revisionId,
-            contentItemId: item.id,
-            revisionNumber: number,
-            baseRevisionId: item.publishedRevisionId ?? null,
+            contentItemId: targetItem.id,
+            revisionNumber: nextRevNumber,
+            baseRevisionId: targetItem.publishedRevisionId ?? null,
             contentTemplateId,
             workflowStatus: 'draft',
             version: 1,
@@ -342,44 +319,43 @@ export function createDraftsRouter(db: CmsDatabase) {
             updatedAt: now,
           })
           .run();
-        return number;
-      });
 
-      await syncContentRevisionChildren(db, {
-        revisionId,
-        contentType,
-        languageCode,
-        payload,
-        bodyMdx: parsed.data.bodyMdx,
-        actorId: user.id,
-        now,
-      });
+        await syncContentRevisionChildren(db, {
+          revisionId,
+          contentType,
+          languageCode,
+          payload,
+          bodyMdx: parsed.data.bodyMdx,
+          actorId: user.id,
+          now,
+        });
 
-      await recordRevisionEvent(db, {
-        contentItemId: item.id,
-        contentRevisionId: revisionId,
-        actorId: user.id,
-        eventType: 'created',
-        toStatus: 'draft',
-        createdAt: now,
-      });
+        await recordRevisionEvent(db, {
+          contentItemId: targetItem.id,
+          contentRevisionId: revisionId,
+          actorId: user.id,
+          eventType: 'created',
+          toStatus: 'draft',
+          createdAt: now,
+        });
 
-      await recordAuditLog(db, {
-        actorId: user.id,
-        actorEmail: user.email,
-        action: 'draft.created',
-        entityType: 'draft',
-        entityId: revisionId,
-        metadata: {
-          targetType: contentType,
-          slug: parsed.data.slug,
-          contentItemId: item.id,
-          revisionNumber: nextRevNumber,
-        },
-      });
+        await recordAuditLog(db, {
+          actorId: user.id,
+          actorEmail: user.email,
+          action: 'draft.created',
+          entityType: 'draft',
+          entityId: revisionId,
+          metadata: {
+            targetType: contentType,
+            slug: parsed.data.slug,
+            contentItemId: targetItem.id,
+            revisionNumber: nextRevNumber,
+          },
+        });
 
-      const hydrated = await hydrateContentRevisionsAsDrafts(db, [revisionId]);
-      return c.json({ draft: hydrated.get(revisionId)! }, 201);
+        const hydrated = await hydrateContentRevisionsAsDrafts(db, [revisionId]);
+        return c.json({ draft: hydrated.get(revisionId)! }, 201);
+      });
     }
 
     // Alvo Webmaster (header, footer, navigation, categories, faq) -> pages + page_revisions (webmaster-config)
@@ -396,42 +372,13 @@ export function createDraftsRouter(db: CmsDatabase) {
     }
 
     const routePath = `/_webmaster/${parsed.data.targetType}/${parsed.data.slug}`;
-    let page = await db
+    const page = await db
       .select()
       .from(pages)
       .where(and(eq(pages.languageCode, 'pt-br'), eq(pages.routePath, routePath), isNull(pages.deletedAt)))
       .get();
 
-    if (!page) {
-      // Issue #40: criação idempotente (índice único parcial uq_pages_active_route) + releitura.
-      const pageId = generateUuidV7();
-      await db
-        .insert(pages)
-        .values({
-          id: pageId,
-          languageCode: 'pt-br',
-          slug: parsed.data.slug,
-          routePath,
-          isSystemPage: true,
-          lifecycleStatus: 'rascunho',
-          createdBy: user.id,
-          createdAt: now,
-          updatedAt: now,
-        })
-        .onConflictDoNothing()
-        .run();
-      page = (await db
-        .select()
-        .from(pages)
-        .where(
-          and(
-            eq(pages.languageCode, 'pt-br'),
-            eq(pages.routePath, routePath),
-            isNull(pages.deletedAt),
-          ),
-        )
-        .get())!;
-    } else {
+    if (page) {
       const openRev = await db
         .select({ id: pageRevisions.id })
         .from(pageRevisions)
@@ -455,23 +402,57 @@ export function createDraftsRouter(db: CmsDatabase) {
       }
     }
 
-    const revisionId = generateUuidV7();
-    // Issue #40: MAX(revision_number) + INSERT da revisão de página sob
-    // `BEGIN IMMEDIATE` (serializado por withImmediateTransaction).
-    await withImmediateTransaction(db, async () => {
+    // Etapa 0.3 (#38): escritas da página webmaster (pages + page_revisions +
+    // evento + auditoria) em UMA transação.
+    return await withTransaction(db, async () => {
+      let targetPage = page;
+      if (!targetPage) {
+        // Issue #40: criação idempotente (índice único parcial uq_pages_active_route) + releitura.
+        const pageId = generateUuidV7();
+        await db
+          .insert(pages)
+          .values({
+            id: pageId,
+            languageCode: 'pt-br',
+            slug: parsed.data.slug,
+            routePath,
+            isSystemPage: true,
+            lifecycleStatus: 'rascunho',
+            createdBy: user.id,
+            createdAt: now,
+            updatedAt: now,
+          })
+          .onConflictDoNothing()
+          .run();
+        targetPage = (await db
+          .select()
+          .from(pages)
+          .where(
+            and(
+              eq(pages.languageCode, 'pt-br'),
+              eq(pages.routePath, routePath),
+              isNull(pages.deletedAt),
+            ),
+          )
+          .get())!;
+      }
+
+      const revisionId = generateUuidV7();
+      // Issue #40: MAX(revision_number) + INSERT da revisão de página no MESMO
+      // `BEGIN IMMEDIATE` (serializado pela fila do helper).
       const existingRevs = await db
         .select({ revisionNumber: pageRevisions.revisionNumber })
         .from(pageRevisions)
-        .where(eq(pageRevisions.pageId, page.id))
+        .where(eq(pageRevisions.pageId, targetPage.id))
         .all();
       const nextRevNumber = existingRevs.reduce((max, r) => Math.max(max, r.revisionNumber), 0) + 1;
       await db
         .insert(pageRevisions)
         .values({
           id: revisionId,
-          pageId: page.id,
+          pageId: targetPage.id,
           revisionNumber: nextRevNumber,
-          baseRevisionId: page.publishedRevisionId ?? null,
+          baseRevisionId: targetPage.publishedRevisionId ?? null,
           pageTemplateId: wmTpl.id,
           templateOptionsJson: JSON.stringify({
             webmasterArea: parsed.data.targetType,
@@ -486,28 +467,32 @@ export function createDraftsRouter(db: CmsDatabase) {
           updatedAt: now,
         })
         .run();
-    });
 
-    await recordRevisionEvent(db, {
-      pageId: page.id,
-      pageRevisionId: revisionId,
-      actorId: user.id,
-      eventType: 'created',
-      toStatus: 'draft',
-      createdAt: now,
-    });
+      await recordRevisionEvent(db, {
+        pageId: targetPage.id,
+        pageRevisionId: revisionId,
+        actorId: user.id,
+        eventType: 'created',
+        toStatus: 'draft',
+        createdAt: now,
+      });
 
-    await recordAuditLog(db, {
-      actorId: user.id,
-      actorEmail: user.email,
-      action: 'draft.created',
-      entityType: 'draft',
-      entityId: revisionId,
-      metadata: { targetType: parsed.data.targetType, slug: parsed.data.slug, pageId: page.id },
-    });
+      await recordAuditLog(db, {
+        actorId: user.id,
+        actorEmail: user.email,
+        action: 'draft.created',
+        entityType: 'draft',
+        entityId: revisionId,
+        metadata: {
+          targetType: parsed.data.targetType,
+          slug: parsed.data.slug,
+          pageId: targetPage.id,
+        },
+      });
 
-    const hydrated = await hydrateWebmasterPageRevisionsAsDrafts(db, [revisionId]);
-    return c.json({ draft: hydrated.get(revisionId)! }, 201);
+      const hydrated = await hydrateWebmasterPageRevisionsAsDrafts(db, [revisionId]);
+      return c.json({ draft: hydrated.get(revisionId)! }, 201);
+    });
   });
 
   router.get('/:id', async (c) => {
@@ -656,6 +641,11 @@ export function createDraftsRouter(db: CmsDatabase) {
       const nextBodyMdx = parsed.data.bodyMdx ?? record.revision.bodyMdx;
       const nextTitle = parsed.data.title ?? record.revision.title;
 
+      // Etapa 0.3 (#38) — validações SOMENTE-LEITURA (slug em conflito, template
+      // incompatível) acontecem ANTES do BEGIN para que um 4xx não deixe escrita
+      // parcial. Observação: antes desta etapa a validação de template rodava
+      // DEPOIS do UPDATE de slug, então um template inválido deixava o slug já
+      // alterado; agora ambas as checagens precedem qualquer escrita.
       if (parsed.data.slug && parsed.data.slug !== record.item.slug) {
         const conflict = await db
           .select({ id: contentItems.id })
@@ -676,25 +666,6 @@ export function createDraftsRouter(db: CmsDatabase) {
             409,
           );
         }
-        await db
-          .update(contentItems)
-          .set({ slug: parsed.data.slug, updatedAt: now })
-          .where(eq(contentItems.id, record.item.id))
-          .run();
-      }
-
-      if (
-        parsed.data.payload &&
-        (mergedPayload.status === 'rascunho' ||
-          mergedPayload.status === 'publicado' ||
-          mergedPayload.status === 'arquivado' ||
-          mergedPayload.status === 'excluido')
-      ) {
-        await db
-          .update(contentItems)
-          .set({ lifecycleStatus: mergedPayload.status, updatedAt: now })
-          .where(eq(contentItems.id, record.item.id))
-          .run();
       }
 
       let nextTemplateId = record.revision.contentTemplateId;
@@ -716,69 +687,148 @@ export function createDraftsRouter(db: CmsDatabase) {
         }
       }
 
-      const categoryId = parsed.data.payload
-        ? await resolveCategoryIdBySlug(
-            db,
-            mergedPayload.categoria_principal ?? mergedPayload.categoria,
-          )
-        : record.revision.categoryId;
-      const licenseCode = parsed.data.payload
-        ? mergedPayload.licenca === 'Dominio Publico' || mergedPayload.licenca === 'CC BY-SA 4.0'
-          ? (mergedPayload.licenca as string)
-          : record.revision.licenseCode
-        : record.revision.licenseCode;
-      const sourceId = parsed.data.payload
-        ? await resolveOrCreateSourceId(db, mergedPayload.fonte_nome, now)
-        : record.revision.sourceId;
-      const summary = parsed.data.payload
-        ? typeof mergedPayload.resumo === 'string'
-          ? mergedPayload.resumo
-          : typeof mergedPayload.definicao_curta === 'string'
-            ? mergedPayload.definicao_curta
-            : record.revision.summary
-        : record.revision.summary;
+      // Etapa 0.3 (#38): todas as escritas do PATCH (content_item, content_revision,
+      // filhos 4FN, evento de revisão e auditoria) em UMA transação.
+      return await withTransaction(db, async () => {
+        if (parsed.data.slug && parsed.data.slug !== record.item.slug) {
+          await db
+            .update(contentItems)
+            .set({ slug: parsed.data.slug, updatedAt: now })
+            .where(eq(contentItems.id, record.item.id))
+            .run();
+        }
+
+        if (
+          parsed.data.payload &&
+          (mergedPayload.status === 'rascunho' ||
+            mergedPayload.status === 'publicado' ||
+            mergedPayload.status === 'arquivado' ||
+            mergedPayload.status === 'excluido')
+        ) {
+          await db
+            .update(contentItems)
+            .set({ lifecycleStatus: mergedPayload.status, updatedAt: now })
+            .where(eq(contentItems.id, record.item.id))
+            .run();
+        }
+
+        const categoryId = parsed.data.payload
+          ? await resolveCategoryIdBySlug(
+              db,
+              mergedPayload.categoria_principal ?? mergedPayload.categoria,
+            )
+          : record.revision.categoryId;
+        const licenseCode = parsed.data.payload
+          ? mergedPayload.licenca === 'Dominio Publico' || mergedPayload.licenca === 'CC BY-SA 4.0'
+            ? (mergedPayload.licenca as string)
+            : record.revision.licenseCode
+          : record.revision.licenseCode;
+        const sourceId = parsed.data.payload
+          ? await resolveOrCreateSourceId(db, mergedPayload.fonte_nome, now)
+          : record.revision.sourceId;
+        const summary = parsed.data.payload
+          ? typeof mergedPayload.resumo === 'string'
+            ? mergedPayload.resumo
+            : typeof mergedPayload.definicao_curta === 'string'
+              ? mergedPayload.definicao_curta
+              : record.revision.summary
+          : record.revision.summary;
+
+        await db
+          .update(contentRevisions)
+          .set({
+            title: nextTitle,
+            summary,
+            bodyMdx: nextBodyMdx,
+            categoryId,
+            licenseCode,
+            sourceId,
+            sourceUrl: parsed.data.payload
+              ? typeof mergedPayload.fonte_url === 'string'
+                ? mergedPayload.fonte_url
+                : null
+              : record.revision.sourceUrl,
+            copyrightReviewed: parsed.data.payload
+              ? mergedPayload.revisao_direitos_autorais === true
+              : record.revision.copyrightReviewed,
+            contentTemplateId: nextTemplateId,
+            version: record.revision.version + 1,
+            lastEditedBy: user.id,
+            lastEditedAt: now,
+            updatedAt: now,
+          })
+          .where(eq(contentRevisions.id, id))
+          .run();
+
+        if (parsed.data.payload !== undefined || parsed.data.bodyMdx !== undefined) {
+          await syncContentRevisionChildren(db, {
+            revisionId: id,
+            contentType,
+            languageCode: record.item.languageCode,
+            payload: mergedPayload,
+            bodyMdx: nextBodyMdx,
+            actorId: user.id,
+            now,
+          });
+        }
+
+        await recordRevisionEvent(db, {
+          contentItemId: record.item.id,
+          contentRevisionId: id,
+          actorId: user.id,
+          eventType: 'edited',
+          createdAt: now,
+        });
+
+        await recordAuditLog(db, {
+          actorId: user.id,
+          actorEmail: user.email,
+          action: 'draft.updated',
+          entityType: 'draft',
+          entityId: id,
+          metadata: { fields: Object.keys(parsed.data), version: record.revision.version + 1 },
+        });
+
+        const hydrated = await hydrateContentRevisionsAsDrafts(db, [id]);
+        return c.json({ draft: hydrated.get(id)! });
+      });
+    }
+
+    // Page revision (webmaster)
+    // Etapa 0.3 (#38): escritas da revisão de página (pages + page_revisions +
+    // evento + auditoria) em UMA transação.
+    return await withTransaction(db, async () => {
+      if (parsed.data.slug && parsed.data.slug !== record.page.slug) {
+        const nextRoute = `/_webmaster/${current.targetType}/${parsed.data.slug}`;
+        await db
+          .update(pages)
+          .set({ slug: parsed.data.slug, routePath: nextRoute, updatedAt: now })
+          .where(eq(pages.id, record.page.id))
+          .run();
+      }
+
+      const nextOptions =
+        parsed.data.payload !== undefined
+          ? JSON.stringify({ webmasterArea: current.targetType, payload: parsed.data.payload })
+          : record.revision.templateOptionsJson;
 
       await db
-        .update(contentRevisions)
+        .update(pageRevisions)
         .set({
-          title: nextTitle,
-          summary,
-          bodyMdx: nextBodyMdx,
-          categoryId,
-          licenseCode,
-          sourceId,
-          sourceUrl: parsed.data.payload
-            ? typeof mergedPayload.fonte_url === 'string'
-              ? mergedPayload.fonte_url
-              : null
-            : record.revision.sourceUrl,
-          copyrightReviewed: parsed.data.payload
-            ? mergedPayload.revisao_direitos_autorais === true
-            : record.revision.copyrightReviewed,
-          contentTemplateId: nextTemplateId,
+          title: parsed.data.title ?? record.revision.title,
+          bodyMdx: parsed.data.bodyMdx ?? record.revision.bodyMdx,
+          templateOptionsJson: nextOptions,
           version: record.revision.version + 1,
           lastEditedBy: user.id,
           lastEditedAt: now,
           updatedAt: now,
         })
-        .where(eq(contentRevisions.id, id))
+        .where(eq(pageRevisions.id, id))
         .run();
 
-      if (parsed.data.payload !== undefined || parsed.data.bodyMdx !== undefined) {
-        await syncContentRevisionChildren(db, {
-          revisionId: id,
-          contentType,
-          languageCode: record.item.languageCode,
-          payload: mergedPayload,
-          bodyMdx: nextBodyMdx,
-          actorId: user.id,
-          now,
-        });
-      }
-
       await recordRevisionEvent(db, {
-        contentItemId: record.item.id,
-        contentRevisionId: id,
+        pageId: record.page.id,
+        pageRevisionId: id,
         actorId: user.id,
         eventType: 'edited',
         createdAt: now,
@@ -793,58 +843,9 @@ export function createDraftsRouter(db: CmsDatabase) {
         metadata: { fields: Object.keys(parsed.data), version: record.revision.version + 1 },
       });
 
-      const hydrated = await hydrateContentRevisionsAsDrafts(db, [id]);
+      const hydrated = await hydrateWebmasterPageRevisionsAsDrafts(db, [id]);
       return c.json({ draft: hydrated.get(id)! });
-    }
-
-    // Page revision (webmaster)
-    if (parsed.data.slug && parsed.data.slug !== record.page.slug) {
-      const nextRoute = `/_webmaster/${current.targetType}/${parsed.data.slug}`;
-      await db
-        .update(pages)
-        .set({ slug: parsed.data.slug, routePath: nextRoute, updatedAt: now })
-        .where(eq(pages.id, record.page.id))
-        .run();
-    }
-
-    const nextOptions =
-      parsed.data.payload !== undefined
-        ? JSON.stringify({ webmasterArea: current.targetType, payload: parsed.data.payload })
-        : record.revision.templateOptionsJson;
-
-    await db
-      .update(pageRevisions)
-      .set({
-        title: parsed.data.title ?? record.revision.title,
-        bodyMdx: parsed.data.bodyMdx ?? record.revision.bodyMdx,
-        templateOptionsJson: nextOptions,
-        version: record.revision.version + 1,
-        lastEditedBy: user.id,
-        lastEditedAt: now,
-        updatedAt: now,
-      })
-      .where(eq(pageRevisions.id, id))
-      .run();
-
-    await recordRevisionEvent(db, {
-      pageId: record.page.id,
-      pageRevisionId: id,
-      actorId: user.id,
-      eventType: 'edited',
-      createdAt: now,
     });
-
-    await recordAuditLog(db, {
-      actorId: user.id,
-      actorEmail: user.email,
-      action: 'draft.updated',
-      entityType: 'draft',
-      entityId: id,
-      metadata: { fields: Object.keys(parsed.data), version: record.revision.version + 1 },
-    });
-
-    const hydrated = await hydrateWebmasterPageRevisionsAsDrafts(db, [id]);
-    return c.json({ draft: hydrated.get(id)! });
   });
 
   router.post('/:id/status', async (c) => {
@@ -917,161 +918,166 @@ export function createDraftsRouter(db: CmsDatabase) {
       }
     }
 
-    if (record.kind === 'content') {
-      await db
-        .update(contentRevisions)
-        .set({ workflowStatus: nextStatus, updatedAt: now })
-        .where(eq(contentRevisions.id, id))
-        .run();
-
-      if (nextStatus === 'published') {
+    // Etapa 0.3 (#38): transição de status + editorial_reviews + publish_requests +
+    // comentário + evento de revisão + auditoria em UMA transação. Nenhum efeito
+    // externo (rede/Git) ocorre neste fluxo.
+    return await withTransaction(db, async () => {
+      if (record.kind === 'content') {
         await db
-          .update(contentItems)
-          .set({ publishedRevisionId: id, lifecycleStatus: 'publicado', updatedAt: now })
-          .where(eq(contentItems.id, record.item.id))
+          .update(contentRevisions)
+          .set({ workflowStatus: nextStatus, updatedAt: now })
+          .where(eq(contentRevisions.id, id))
           .run();
-      } else if (nextStatus === 'archived') {
+
+        if (nextStatus === 'published') {
+          await db
+            .update(contentItems)
+            .set({ publishedRevisionId: id, lifecycleStatus: 'publicado', updatedAt: now })
+            .where(eq(contentItems.id, record.item.id))
+            .run();
+        } else if (nextStatus === 'archived') {
+          await db
+            .update(contentItems)
+            .set({ lifecycleStatus: 'arquivado', updatedAt: now })
+            .where(eq(contentItems.id, record.item.id))
+            .run();
+        }
+      } else {
         await db
-          .update(contentItems)
-          .set({ lifecycleStatus: 'arquivado', updatedAt: now })
-          .where(eq(contentItems.id, record.item.id))
+          .update(pageRevisions)
+          .set({ workflowStatus: nextStatus, updatedAt: now })
+          .where(eq(pageRevisions.id, id))
+          .run();
+
+        if (nextStatus === 'published') {
+          await db
+            .update(pages)
+            .set({ publishedRevisionId: id, lifecycleStatus: 'publicado', updatedAt: now })
+            .where(eq(pages.id, record.page.id))
+            .run();
+        } else if (nextStatus === 'archived') {
+          await db
+            .update(pages)
+            .set({ lifecycleStatus: 'arquivado', updatedAt: now })
+            .where(eq(pages.id, record.page.id))
+            .run();
+        }
+      }
+
+      // Registra decisão formal em editorial_reviews (Arc FK exclusivo)
+      let reviewId: string | null = null;
+      if (isReviewDecision) {
+        reviewId = generateUuidV7();
+        await db
+          .insert(editorialReviews)
+          .values({
+            id: reviewId,
+            contentRevisionId: record.kind === 'content' ? id : null,
+            pageRevisionId: record.kind === 'page' ? id : null,
+            reviewerId: user.id,
+            decision: nextStatus === 'changes_requested' ? 'changes_requested' : 'approved',
+            summaryNote: parsed.data.comment ?? '',
+            createdAt: now,
+          })
           .run();
       }
-    } else {
-      await db
-        .update(pageRevisions)
-        .set({ workflowStatus: nextStatus, updatedAt: now })
-        .where(eq(pageRevisions.id, id))
-        .run();
 
-      if (nextStatus === 'published') {
+      // Registra PR em publish_requests quando informado na transição
+      if (parsed.data.prNumber || parsed.data.prUrl) {
         await db
-          .update(pages)
-          .set({ publishedRevisionId: id, lifecycleStatus: 'publicado', updatedAt: now })
-          .where(eq(pages.id, record.page.id))
-          .run();
-      } else if (nextStatus === 'archived') {
-        await db
-          .update(pages)
-          .set({ lifecycleStatus: 'arquivado', updatedAt: now })
-          .where(eq(pages.id, record.page.id))
+          .insert(publishRequests)
+          .values({
+            id: generateUuidV7(),
+            scope: record.kind === 'content' ? 'content' : 'page',
+            contentRevisionId: record.kind === 'content' ? id : null,
+            pageRevisionId: record.kind === 'page' ? id : null,
+            requestedBy: user.id,
+            branchName: `editorial/${current.targetType}-${current.slug}`,
+            prNumber: parsed.data.prNumber ?? null,
+            prUrl: parsed.data.prUrl ?? null,
+            prStatus: nextStatus === 'published' ? 'merged' : 'open',
+            ciStatus: 'unknown',
+            mergedAt: nextStatus === 'published' ? now : null,
+            createdAt: now,
+            updatedAt: now,
+          })
           .run();
       }
-    }
 
-    // Registra decisão formal em editorial_reviews (Arc FK exclusivo)
-    let reviewId: string | null = null;
-    if (isReviewDecision) {
-      reviewId = generateUuidV7();
-      await db
-        .insert(editorialReviews)
-        .values({
-          id: reviewId,
-          contentRevisionId: record.kind === 'content' ? id : null,
-          pageRevisionId: record.kind === 'page' ? id : null,
-          reviewerId: user.id,
-          decision: nextStatus === 'changes_requested' ? 'changes_requested' : 'approved',
-          summaryNote: parsed.data.comment ?? '',
-          createdAt: now,
-        })
-        .run();
-    }
+      let createdComment: ReviewComment | null = null;
+      if (parsed.data.comment) {
+        const commentId = generateUuidV7();
+        await db
+          .insert(reviewComments)
+          .values({
+            id: commentId,
+            contentRevisionId: record.kind === 'content' ? id : null,
+            pageRevisionId: record.kind === 'page' ? id : null,
+            reviewId,
+            authorId: user.id,
+            body: parsed.data.comment,
+            createdAt: now,
+            updatedAt: now,
+          })
+          .run();
 
-    // Registra PR em publish_requests quando informado na transição
-    if (parsed.data.prNumber || parsed.data.prUrl) {
-      await db
-        .insert(publishRequests)
-        .values({
-          id: generateUuidV7(),
-          scope: record.kind === 'content' ? 'content' : 'page',
-          contentRevisionId: record.kind === 'content' ? id : null,
-          pageRevisionId: record.kind === 'page' ? id : null,
-          requestedBy: user.id,
-          branchName: `editorial/${current.targetType}-${current.slug}`,
-          prNumber: parsed.data.prNumber ?? null,
-          prUrl: parsed.data.prUrl ?? null,
-          prStatus: nextStatus === 'published' ? 'merged' : 'open',
-          ciStatus: 'unknown',
-          mergedAt: nextStatus === 'published' ? now : null,
-          createdAt: now,
-          updatedAt: now,
-        })
-        .run();
-    }
-
-    let createdComment: ReviewComment | null = null;
-    if (parsed.data.comment) {
-      const commentId = generateUuidV7();
-      await db
-        .insert(reviewComments)
-        .values({
+        createdComment = {
           id: commentId,
-          contentRevisionId: record.kind === 'content' ? id : null,
-          pageRevisionId: record.kind === 'page' ? id : null,
-          reviewId,
+          draftId: id,
           authorId: user.id,
+          authorName: user.name,
           body: parsed.data.comment,
           createdAt: now,
-          updatedAt: now,
-        })
-        .run();
+        };
+      }
 
-      createdComment = {
-        id: commentId,
-        draftId: id,
-        authorId: user.id,
-        authorName: user.name,
-        body: parsed.data.comment,
+      const eventType =
+        nextStatus === 'in_review'
+          ? 'submitted'
+          : nextStatus === 'changes_requested'
+            ? 'changes_requested'
+            : nextStatus === 'published'
+              ? 'approved'
+              : nextStatus === 'pr_open'
+                ? 'pr_opened'
+                : nextStatus === 'archived'
+                  ? 'archived'
+                  : 'restored';
+
+      await recordRevisionEvent(db, {
+        contentItemId: record.kind === 'content' ? record.item.id : null,
+        pageId: record.kind === 'page' ? record.page.id : null,
+        contentRevisionId: record.kind === 'content' ? id : null,
+        pageRevisionId: record.kind === 'page' ? id : null,
+        actorId: user.id,
+        eventType,
+        fromStatus: current.status,
+        toStatus: nextStatus,
+        note: parsed.data.comment ?? null,
         createdAt: now,
-      };
-    }
+      });
 
-    const eventType =
-      nextStatus === 'in_review'
-        ? 'submitted'
-        : nextStatus === 'changes_requested'
-          ? 'changes_requested'
-          : nextStatus === 'published'
-            ? 'approved'
-            : nextStatus === 'pr_open'
-              ? 'pr_opened'
-              : nextStatus === 'archived'
-                ? 'archived'
-                : 'restored';
+      await recordAuditLog(db, {
+        actorId: user.id,
+        actorEmail: user.email,
+        action: 'draft.status_changed',
+        entityType: 'draft',
+        entityId: id,
+        metadata: {
+          from: current.status,
+          to: nextStatus,
+          hasComment: Boolean(parsed.data.comment),
+          ...(parsed.data.comment ? { comment: parsed.data.comment } : {}),
+          ...(parsed.data.prNumber ? { prNumber: parsed.data.prNumber } : {}),
+          ...(parsed.data.prUrl ? { prUrl: parsed.data.prUrl } : {}),
+        },
+      });
 
-    await recordRevisionEvent(db, {
-      contentItemId: record.kind === 'content' ? record.item.id : null,
-      pageId: record.kind === 'page' ? record.page.id : null,
-      contentRevisionId: record.kind === 'content' ? id : null,
-      pageRevisionId: record.kind === 'page' ? id : null,
-      actorId: user.id,
-      eventType,
-      fromStatus: current.status,
-      toStatus: nextStatus,
-      note: parsed.data.comment ?? null,
-      createdAt: now,
-    });
-
-    await recordAuditLog(db, {
-      actorId: user.id,
-      actorEmail: user.email,
-      action: 'draft.status_changed',
-      entityType: 'draft',
-      entityId: id,
-      metadata: {
-        from: current.status,
-        to: nextStatus,
-        hasComment: Boolean(parsed.data.comment),
-        ...(parsed.data.comment ? { comment: parsed.data.comment } : {}),
-        ...(parsed.data.prNumber ? { prNumber: parsed.data.prNumber } : {}),
-        ...(parsed.data.prUrl ? { prUrl: parsed.data.prUrl } : {}),
-      },
-    });
-
-    const refreshed = (await findDraftRecordById(db, id))!.draft;
-    return c.json({
-      draft: refreshed,
-      ...(createdComment ? { comment: createdComment } : {}),
+      const refreshed = (await findDraftRecordById(db, id))!.draft;
+      return c.json({
+        draft: refreshed,
+        ...(createdComment ? { comment: createdComment } : {}),
+      });
     });
   });
 
@@ -1097,46 +1103,49 @@ export function createDraftsRouter(db: CmsDatabase) {
       );
     }
 
-    // Soft Delete obrigatório: registro nunca é removido fisicamente
+    // Soft Delete obrigatório: registro nunca é removido fisicamente.
+    // Etapa 0.3 (#38): soft delete + evento + auditoria em UMA transação.
     const now = new Date().toISOString();
-    if (record.kind === 'content') {
-      await db
-        .update(contentRevisions)
-        .set({ deletedAt: now, deletedBy: user.id, updatedAt: now })
-        .where(eq(contentRevisions.id, id))
-        .run();
-    } else {
-      await db
-        .update(pageRevisions)
-        .set({ deletedAt: now, deletedBy: user.id, updatedAt: now })
-        .where(eq(pageRevisions.id, id))
-        .run();
-    }
+    await withTransaction(db, async () => {
+      if (record.kind === 'content') {
+        await db
+          .update(contentRevisions)
+          .set({ deletedAt: now, deletedBy: user.id, updatedAt: now })
+          .where(eq(contentRevisions.id, id))
+          .run();
+      } else {
+        await db
+          .update(pageRevisions)
+          .set({ deletedAt: now, deletedBy: user.id, updatedAt: now })
+          .where(eq(pageRevisions.id, id))
+          .run();
+      }
 
-    await recordRevisionEvent(db, {
-      contentItemId: record.kind === 'content' ? record.item.id : null,
-      pageId: record.kind === 'page' ? record.page.id : null,
-      contentRevisionId: record.kind === 'content' ? id : null,
-      pageRevisionId: record.kind === 'page' ? id : null,
-      actorId: user.id,
-      eventType: 'soft_deleted',
-      fromStatus: current.status,
-      createdAt: now,
-    });
+      await recordRevisionEvent(db, {
+        contentItemId: record.kind === 'content' ? record.item.id : null,
+        pageId: record.kind === 'page' ? record.page.id : null,
+        contentRevisionId: record.kind === 'content' ? id : null,
+        pageRevisionId: record.kind === 'page' ? id : null,
+        actorId: user.id,
+        eventType: 'soft_deleted',
+        fromStatus: current.status,
+        createdAt: now,
+      });
 
-    await recordAuditLog(db, {
-      actorId: user.id,
-      actorEmail: user.email,
-      action: 'draft.deleted',
-      entityType: 'draft',
-      entityId: id,
-      metadata: {
-        targetType: current.targetType,
-        slug: current.slug,
-        previousStatus: current.status,
-        softDelete: true,
-        deletedAt: now,
-      },
+      await recordAuditLog(db, {
+        actorId: user.id,
+        actorEmail: user.email,
+        action: 'draft.deleted',
+        entityType: 'draft',
+        entityId: id,
+        metadata: {
+          targetType: current.targetType,
+          slug: current.slug,
+          previousStatus: current.status,
+          softDelete: true,
+          deletedAt: now,
+        },
+      });
     });
 
     return c.json({ deleted: true, softDeleted: true, id, deletedAt: now });
@@ -1167,43 +1176,46 @@ export function createDraftsRouter(db: CmsDatabase) {
       );
     }
 
+    // Etapa 0.3 (#38): restauração + evento + auditoria em UMA transação.
     const now = new Date().toISOString();
-    if (record.kind === 'content') {
-      await db
-        .update(contentRevisions)
-        .set({ deletedAt: null, deletedBy: null, updatedAt: now })
-        .where(eq(contentRevisions.id, id))
-        .run();
-    } else {
-      await db
-        .update(pageRevisions)
-        .set({ deletedAt: null, deletedBy: null, updatedAt: now })
-        .where(eq(pageRevisions.id, id))
-        .run();
-    }
+    await withTransaction(db, async () => {
+      if (record.kind === 'content') {
+        await db
+          .update(contentRevisions)
+          .set({ deletedAt: null, deletedBy: null, updatedAt: now })
+          .where(eq(contentRevisions.id, id))
+          .run();
+      } else {
+        await db
+          .update(pageRevisions)
+          .set({ deletedAt: null, deletedBy: null, updatedAt: now })
+          .where(eq(pageRevisions.id, id))
+          .run();
+      }
 
-    await recordRevisionEvent(db, {
-      contentItemId: record.kind === 'content' ? record.item.id : null,
-      pageId: record.kind === 'page' ? record.page.id : null,
-      contentRevisionId: record.kind === 'content' ? id : null,
-      pageRevisionId: record.kind === 'page' ? id : null,
-      actorId: user.id,
-      eventType: 'restored',
-      toStatus: current.status,
-      createdAt: now,
-    });
+      await recordRevisionEvent(db, {
+        contentItemId: record.kind === 'content' ? record.item.id : null,
+        pageId: record.kind === 'page' ? record.page.id : null,
+        contentRevisionId: record.kind === 'content' ? id : null,
+        pageRevisionId: record.kind === 'page' ? id : null,
+        actorId: user.id,
+        eventType: 'restored',
+        toStatus: current.status,
+        createdAt: now,
+      });
 
-    await recordAuditLog(db, {
-      actorId: user.id,
-      actorEmail: user.email,
-      action: 'draft.restored',
-      entityType: 'draft',
-      entityId: id,
-      metadata: {
-        targetType: current.targetType,
-        slug: current.slug,
-        status: current.status,
-      },
+      await recordAuditLog(db, {
+        actorId: user.id,
+        actorEmail: user.email,
+        action: 'draft.restored',
+        entityType: 'draft',
+        entityId: id,
+        metadata: {
+          targetType: current.targetType,
+          slug: current.slug,
+          status: current.status,
+        },
+      });
     });
 
     const restored = (await findDraftRecordById(db, id))!.draft;
@@ -1235,37 +1247,40 @@ export function createDraftsRouter(db: CmsDatabase) {
     const commentId = generateUuidV7();
     const now = new Date().toISOString();
 
-    await db
-      .insert(reviewComments)
-      .values({
-        id: commentId,
+    // Etapa 0.3 (#38): comentário + evento de revisão + auditoria em UMA transação.
+    await withTransaction(db, async () => {
+      await db
+        .insert(reviewComments)
+        .values({
+          id: commentId,
+          contentRevisionId: record.kind === 'content' ? id : null,
+          pageRevisionId: record.kind === 'page' ? id : null,
+          authorId: user.id,
+          body: parsed.data.body,
+          createdAt: now,
+          updatedAt: now,
+        })
+        .run();
+
+      await recordRevisionEvent(db, {
+        contentItemId: record.kind === 'content' ? record.item.id : null,
+        pageId: record.kind === 'page' ? record.page.id : null,
         contentRevisionId: record.kind === 'content' ? id : null,
         pageRevisionId: record.kind === 'page' ? id : null,
-        authorId: user.id,
-        body: parsed.data.body,
+        actorId: user.id,
+        eventType: 'commented',
+        note: parsed.data.body,
         createdAt: now,
-        updatedAt: now,
-      })
-      .run();
+      });
 
-    await recordRevisionEvent(db, {
-      contentItemId: record.kind === 'content' ? record.item.id : null,
-      pageId: record.kind === 'page' ? record.page.id : null,
-      contentRevisionId: record.kind === 'content' ? id : null,
-      pageRevisionId: record.kind === 'page' ? id : null,
-      actorId: user.id,
-      eventType: 'commented',
-      note: parsed.data.body,
-      createdAt: now,
-    });
-
-    await recordAuditLog(db, {
-      actorId: user.id,
-      actorEmail: user.email,
-      action: 'review_comment.created',
-      entityType: 'draft',
-      entityId: id,
-      metadata: { commentId },
+      await recordAuditLog(db, {
+        actorId: user.id,
+        actorEmail: user.email,
+        action: 'review_comment.created',
+        entityType: 'draft',
+        entityId: id,
+        metadata: { commentId },
+      });
     });
 
     const created = (await db

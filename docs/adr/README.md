@@ -28,6 +28,7 @@ Os documentos em `docs/` descrevem o **estado atual** (arquitetura, DER, identid
 | ADR | Título | Status | Data |
 | :--- | :--- | :--- | :--- |
 | [adr-0001](./adr-0001-extracao-shared.md) | Extração de `@estudemarxismo/shared` para o repositório `estudemarxismo/schemas` | Aprovado (16/12/2026) | 16/12/2026 |
+| [adr-0002](./adr-0002-transacoes-atomicas-escrita.md) | Transações atômicas (`withTransaction`) nos fluxos multi-escrita da API | Proposto | 16/12/2026 |
 
 ## Como criar um ADR
 

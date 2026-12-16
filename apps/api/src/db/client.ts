@@ -1,6 +1,8 @@
+import { AsyncLocalStorage } from 'node:async_hooks';
 import { mkdirSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { DatabaseSync, type SQLInputValue } from 'node:sqlite';
+import { sql } from 'drizzle-orm';
 import { drizzle, type SqliteRemoteDatabase } from 'drizzle-orm/sqlite-proxy';
 import { runMigrations, type MigrationRunResult } from './migrations/runner.js';
 import * as schema from './schema.js';
@@ -101,6 +103,96 @@ export function createDatabase(
     migrationResult,
     close: () => sqlite.close(),
   };
+}
+
+/**
+ * Transação atômica de escrita (Etapa 0.3 / Issue #38).
+ *
+ * ## Por que existe
+ * O app usa UMA única conexão `node:sqlite` (`DatabaseSync`, síncrona) exposta ao
+ * drizzle via `sqlite-proxy`, que NÃO oferece transação nativa (`db.transaction()`).
+ * Sem transação, um fluxo que escreve em 4–12 tabelas deixa **estado parcial** se
+ * falhar no meio. Este helper agrupa todas as escritas de um request em um único
+ * `BEGIN IMMEDIATE … COMMIT`, com `ROLLBACK` + rethrow em caso de erro.
+ * (`db.run(sql\`BEGIN IMMEDIATE\`)` é o equivalente, pelo proxy do drizzle, de
+ * `sqlite.exec('BEGIN IMMEDIATE')` na conexão compartilhada.)
+ *
+ * ## Estratégia de aninhamento (documentada)
+ * Combinamos **`AsyncLocalStorage`** com uma **fila in-process** (mutex):
+ *
+ * - A fila serializa apenas as transações de *limite mais externo*. Dois
+ *   `BEGIN IMMEDIATE` simultâneos na mesma conexão disparam
+ *   `cannot start a transaction within a transaction` (verificado empiricamente),
+ *   então cada request aguarda a anterior terminar.
+ * - `AsyncLocalStorage` carrega o contexto transacional ao longo da cadeia
+ *   assíncrona do request. Assim, uma chamada **aninhada** (mesmo request) detecta
+ *   a transação ambiente e simplesmente **participa dela** — não abre um novo
+ *   BEGIN nem um SAVEPOINT. É o comportamento pedido para
+ *   `syncContentRevisionChildren`, chamado de dentro de fluxos já transacionais.
+ * - Distinguir aninhamento (mesma cadeia assíncrona) de concorrência (requests
+ *   distintos) é essencial: um contador de profundidade global faria um request
+ *   concorrente "entrar" na transação do outro e sofrer o ROLLBACK alheio. O
+ *   `AsyncLocalStorage` evita exatamente isso.
+ *
+ * **Semântica de erro:** um erro em qualquer ponto (inclusive em chamada aninhada)
+ * propaga até o limite mais externo, que executa `ROLLBACK` de TUDO. Não há
+ * rollback parcial (SAVEPOINT) porque todos os fluxos atuais exigem tudo-ou-nada;
+ * callers aninhados NÃO devem engolir o erro.
+ *
+ * **Regra de ouro:** nunca segurar a transação durante I/O de rede (Git/GitHub).
+ * Os fluxos que chamam a rede (`publish`, `sync-pr`) abrem a transação apenas
+ * depois das chamadas externas, para a gravação no banco.
+ */
+interface TransactionContext {
+  depth: number;
+}
+
+const transactionContext = new AsyncLocalStorage<TransactionContext>();
+let transactionQueue: Promise<unknown> = Promise.resolve();
+
+/** `true` quando a execução atual já está dentro de uma transação aberta (deste request). */
+export function isTransactionActive(): boolean {
+  return transactionContext.getStore() !== undefined;
+}
+
+/**
+ * Executa `task` dentro de uma transação SQLite (`BEGIN IMMEDIATE … COMMIT`).
+ * Chamadas aninhadas participam da transação do limite mais externo.
+ */
+export async function withTransaction<T>(db: CmsDatabase, task: () => Promise<T>): Promise<T> {
+  const ambient = transactionContext.getStore();
+  if (ambient) {
+    // Chamada aninhada: participa da transação ambiente (sem novo BEGIN).
+    ambient.depth += 1;
+    try {
+      return await task();
+    } finally {
+      ambient.depth -= 1;
+    }
+  }
+
+  const run = async (): Promise<T> => {
+    await db.run(sql`BEGIN IMMEDIATE`);
+    try {
+      const result = await transactionContext.run({ depth: 1 }, task);
+      await db.run(sql`COMMIT`);
+      return result;
+    } catch (error) {
+      try {
+        await db.run(sql`ROLLBACK`);
+      } catch {
+        // rollback best-effort: a fila já garante que não há transação pendente.
+      }
+      throw error;
+    }
+  };
+
+  const next = transactionQueue.then(run, run);
+  transactionQueue = next.then(
+    () => undefined,
+    () => undefined,
+  );
+  return next;
 }
 
 export async function recordAuditLog(

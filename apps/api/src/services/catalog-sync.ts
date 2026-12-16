@@ -1,6 +1,6 @@
 import { and, eq, isNull } from 'drizzle-orm';
 import { CONTENT_TYPES, type ContentType } from '@estudemarxismo/shared';
-import type { CmsDatabase } from '../db/client.js';
+import { withTransaction, type CmsDatabase } from '../db/client.js';
 import { contentItems, contentRevisions } from '../db/schema.js';
 import { generateUuidV7 } from '../db/uuid.js';
 import type { SiteRepoService } from '../git/site-repo.js';
@@ -19,6 +19,17 @@ export interface CatalogSyncSummary {
  * Sincroniza de forma idempotente o acervo publicado em `estudemarxismo/site`
  * para o catálogo relacional 4FN no SQLite (`content_items` + `content_revisions` published +
  * autores, contribuidores, fontes, subtipos e arestas do Grafo do Conhecimento).
+ *
+ * Etapa 0.3 (#38) — granularidade da transação: **por lote** (toda a sincronização
+ * em um único `BEGIN IMMEDIATE … COMMIT`), e não por item. Motivo: o Passo 2
+ * (`syncContentRevisionChildren`) resolve arestas do Grafo e etapas de trilha que
+ * podem referenciar `content_items` criados no Passo 1; uma transação por item
+ * deixaria stubs intermediários visíveis se um item posterior falhasse. Como a
+ * operação é idempotente (`ON CONFLICT DO NOTHING` + releitura) e re-executável,
+ * o tudo-ou-nada é seguro: em falha, nada muda e a próxima execução refaz.
+ *
+ * Todo o I/O de leitura do repositório (`listContent`/`getContent`, disco) acontece
+ * ANTES do `BEGIN` — nunca segurar a transação durante I/O.
  */
 export async function syncSiteCatalogToDatabase(
   db: CmsDatabase,
@@ -45,15 +56,28 @@ export async function syncSiteCatalogToDatabase(
     revisionId: string;
   }
 
-  const pending: PendingEntry[] = [];
+  // Passo 0 (fora da transação): leitura completa do acervo no clone local.
+  interface SourceEntry {
+    type: ContentType;
+    fullEntry: NonNullable<ReturnType<SiteRepoService['getContent']>>;
+  }
 
-  // Passo 1: Upsert de content_items e content_revisions (published) para todas as 5 coleções
+  const sourceEntries: SourceEntry[] = [];
   for (const type of CONTENT_TYPES) {
     const summaries = siteRepo.listContent(type);
     for (const summary of summaries) {
       const fullEntry = siteRepo.getContent(type, summary.slug);
       if (!fullEntry) continue;
+      sourceEntries.push({ type, fullEntry });
+    }
+  }
 
+  // Passos 1 e 2 (dentro de UMA transação): upsert de content_items/content_revisions
+  // e sincronização dos filhos 4FN (autores, contribuidores, subtipos, arestas do Grafo).
+  return withTransaction(db, async () => {
+    const pending: PendingEntry[] = [];
+
+    for (const { type, fullEntry } of sourceEntries) {
       const data = fullEntry.data;
       const languageCode =
         data.idioma === 'es' || data.idioma === 'en' ? (data.idioma as string) : 'pt-br';
@@ -183,24 +207,25 @@ export async function syncSiteCatalogToDatabase(
       });
       byType[type] += 1;
     }
-  }
 
-  // Passo 2: Sincroniza filhos 4FN (autores, contribuidores, subtipos e arestas do Grafo)
-  // Agora que todos os content_items já existem, as FKs de relações e etapas resolvem sem stubs.
-  for (const entry of pending) {
-    await syncContentRevisionChildren(db, {
-      revisionId: entry.revisionId,
-      contentType: entry.type,
-      languageCode: entry.languageCode,
-      payload: entry.data,
-      bodyMdx: entry.bodyMdx,
-      actorId,
-      now,
-    });
-  }
+    // Passo 2: sincroniza filhos 4FN (autores, contribuidores, subtipos e arestas do Grafo)
+    // Agora que todos os content_items já existem, as FKs de relações e etapas resolvem sem stubs.
+    // `syncContentRevisionChildren` PARTICIPA desta transação (não aninha).
+    for (const entry of pending) {
+      await syncContentRevisionChildren(db, {
+        revisionId: entry.revisionId,
+        contentType: entry.type,
+        languageCode: entry.languageCode,
+        payload: entry.data,
+        bodyMdx: entry.bodyMdx,
+        actorId,
+        now,
+      });
+    }
 
-  return {
-    syncedItems: pending.length,
-    byType,
-  };
+    return {
+      syncedItems: pending.length,
+      byType,
+    };
+  });
 }

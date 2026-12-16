@@ -12,7 +12,7 @@ import {
   type EditorialStatus,
   type ReviewComment,
 } from '@estudemarxismo/shared';
-import type { CmsDatabase } from '../db/client.js';
+import { withTransaction, type CmsDatabase } from '../db/client.js';
 import {
   authors,
   categories,
@@ -347,7 +347,31 @@ function normalizeStringArray(value: unknown): string[] {
     .map((item) => item.trim());
 }
 
+/**
+ * Sincroniza as tabelas-filhas 4FN de uma revisão (autores, contribuidores, arestas
+ * do Grafo do Conhecimento, mídias e especializações 1:1).
+ *
+ * Etapa 0.3 (#38): as escritas rodam em UMA transação. Quando já existe transação
+ * ambiente (POST/PATCH de draft, `syncSiteCatalogToDatabase`), o helper PARTICIPA
+ * dela em vez de abrir um novo `BEGIN` — é exatamente o "não aninhar" exigido para
+ * esta função.
+ */
 export async function syncContentRevisionChildren(
+  db: CmsDatabase,
+  params: {
+    revisionId: string;
+    contentType: ContentType;
+    languageCode: string;
+    payload: Record<string, unknown>;
+    bodyMdx: string;
+    actorId: string;
+    now: string;
+  },
+): Promise<void> {
+  return withTransaction(db, () => writeContentRevisionChildren(db, params));
+}
+
+async function writeContentRevisionChildren(
   db: CmsDatabase,
   params: {
     revisionId: string;

@@ -8,7 +8,7 @@ import {
   type PageRevisionBlockInput,
 } from '@estudemarxismo/shared';
 import { requireRole } from '../auth/middleware.js';
-import { recordAuditLog, type CmsDatabase } from '../db/client.js';
+import { recordAuditLog, withTransaction, type CmsDatabase } from '../db/client.js';
 import {
   editorialReviews,
   pageRevisionBlocks,
@@ -55,7 +55,22 @@ async function resolvePageTemplate(
     .get();
 }
 
+/**
+ * Substitui os blocos de uma revisão de página (delete-all + insert).
+ *
+ * Etapa 0.3 (#38): roda em UMA transação. Quando chamado de dentro de create/PATCH
+ * (que já abriram a transação do request), PARTICIPA dela em vez de aninhar.
+ */
 async function persistPageBlocks(
+  db: CmsDatabase,
+  pageRevisionId: string,
+  pageTemplateId: string,
+  blocks: PageRevisionBlockInput[],
+) {
+  return withTransaction(db, () => writePageBlocks(db, pageRevisionId, pageTemplateId, blocks));
+}
+
+async function writePageBlocks(
   db: CmsDatabase,
   pageRevisionId: string,
   pageTemplateId: string,
@@ -270,73 +285,76 @@ export function createPagesRouter(db: CmsDatabase) {
     const pageId = generateUuidV7();
     const revisionId = generateUuidV7();
 
-    await db
-      .insert(pages)
-      .values({
-        id: pageId,
-        languageCode: parsed.data.languageCode,
-        slug: parsed.data.slug,
-        routePath: parsed.data.routePath,
-        parentPageId: parsed.data.parentPageId ?? null,
-        isSystemPage: parsed.data.isSystemPage,
-        lifecycleStatus: 'rascunho',
-        createdBy: actor.id,
-        createdAt: now,
-        updatedAt: now,
-      })
-      .run();
+    // Etapa 0.3 (#38): pages + page_revisions + blocos + evento + auditoria em UMA transação.
+    return await withTransaction(db, async () => {
+      await db
+        .insert(pages)
+        .values({
+          id: pageId,
+          languageCode: parsed.data.languageCode,
+          slug: parsed.data.slug,
+          routePath: parsed.data.routePath,
+          parentPageId: parsed.data.parentPageId ?? null,
+          isSystemPage: parsed.data.isSystemPage,
+          lifecycleStatus: 'rascunho',
+          createdBy: actor.id,
+          createdAt: now,
+          updatedAt: now,
+        })
+        .run();
 
-    await db
-      .insert(pageRevisions)
-      .values({
-        id: revisionId,
+      await db
+        .insert(pageRevisions)
+        .values({
+          id: revisionId,
+          pageId,
+          revisionNumber: 1,
+          pageTemplateId: template.id,
+          templateOptionsJson: parsed.data.templateOptions
+            ? JSON.stringify(parsed.data.templateOptions)
+            : null,
+          workflowStatus: 'draft',
+          version: 1,
+          title: parsed.data.title,
+          subtitle: parsed.data.subtitle ?? null,
+          bodyMdx: parsed.data.bodyMdx,
+          metaTitle: parsed.data.metaTitle ?? null,
+          metaDescription: parsed.data.metaDescription ?? null,
+          ogImageMediaId: parsed.data.ogImageMediaId ?? null,
+          noindex: parsed.data.noindex,
+          createdBy: actor.id,
+          createdAt: now,
+          updatedAt: now,
+        })
+        .run();
+
+      await persistPageBlocks(db, revisionId, template.id, parsed.data.blocks);
+
+      await recordRevisionEvent(db, {
         pageId,
-        revisionNumber: 1,
-        pageTemplateId: template.id,
-        templateOptionsJson: parsed.data.templateOptions
-          ? JSON.stringify(parsed.data.templateOptions)
-          : null,
-        workflowStatus: 'draft',
-        version: 1,
-        title: parsed.data.title,
-        subtitle: parsed.data.subtitle ?? null,
-        bodyMdx: parsed.data.bodyMdx,
-        metaTitle: parsed.data.metaTitle ?? null,
-        metaDescription: parsed.data.metaDescription ?? null,
-        ogImageMediaId: parsed.data.ogImageMediaId ?? null,
-        noindex: parsed.data.noindex,
-        createdBy: actor.id,
+        pageRevisionId: revisionId,
+        actorId: actor.id,
+        eventType: 'created',
+        toStatus: 'draft',
         createdAt: now,
-        updatedAt: now,
-      })
-      .run();
+      });
 
-    await persistPageBlocks(db, revisionId, template.id, parsed.data.blocks);
+      await recordAuditLog(db, {
+        actorId: actor.id,
+        actorEmail: actor.email,
+        action: 'page.created',
+        entityType: 'page',
+        entityId: pageId,
+        metadata: {
+          routePath: parsed.data.routePath,
+          templateCode: template.code,
+          revisionId,
+        },
+      });
 
-    await recordRevisionEvent(db, {
-      pageId,
-      pageRevisionId: revisionId,
-      actorId: actor.id,
-      eventType: 'created',
-      toStatus: 'draft',
-      createdAt: now,
+      const detail = await hydratePageDetail(db, pageId);
+      return c.json({ page: detail }, 201);
     });
-
-    await recordAuditLog(db, {
-      actorId: actor.id,
-      actorEmail: actor.email,
-      action: 'page.created',
-      entityType: 'page',
-      entityId: pageId,
-      metadata: {
-        routePath: parsed.data.routePath,
-        templateCode: template.code,
-        revisionId,
-      },
-    });
-
-    const detail = await hydratePageDetail(db, pageId);
-    return c.json({ page: detail }, 201);
   });
 
   router.get('/:id', async (c) => {
@@ -420,91 +438,95 @@ export function createPagesRouter(db: CmsDatabase) {
       nextTemplateId = resolved.id;
     }
 
-    await db
-      .update(pages)
-      .set({
-        slug: parsed.data.slug ?? detail.slug,
-        routePath: parsed.data.routePath ?? detail.routePath,
-        parentPageId:
-          parsed.data.parentPageId !== undefined ? parsed.data.parentPageId : detail.parentPageId,
-        updatedAt: now,
-      })
-      .where(eq(pages.id, id))
-      .run();
+    // Etapa 0.3 (#38): pages + page_revisions + blocos/remap de slots + evento +
+    // auditoria em UMA transação.
+    return await withTransaction(db, async () => {
+      await db
+        .update(pages)
+        .set({
+          slug: parsed.data.slug ?? detail.slug,
+          routePath: parsed.data.routePath ?? detail.routePath,
+          parentPageId:
+            parsed.data.parentPageId !== undefined ? parsed.data.parentPageId : detail.parentPageId,
+          updatedAt: now,
+        })
+        .where(eq(pages.id, id))
+        .run();
 
-    await db
-      .update(pageRevisions)
-      .set({
-        pageTemplateId: nextTemplateId,
-        templateOptionsJson:
-          parsed.data.templateOptions !== undefined
-            ? parsed.data.templateOptions
-              ? JSON.stringify(parsed.data.templateOptions)
-              : null
-            : detail.revision.templateOptions
-              ? JSON.stringify(detail.revision.templateOptions)
-              : null,
-        title: parsed.data.title ?? detail.revision.title,
-        subtitle:
-          parsed.data.subtitle !== undefined ? parsed.data.subtitle : detail.revision.subtitle,
-        bodyMdx: parsed.data.bodyMdx ?? detail.revision.bodyMdx,
-        metaTitle:
-          parsed.data.metaTitle !== undefined ? parsed.data.metaTitle : detail.revision.metaTitle,
-        metaDescription:
-          parsed.data.metaDescription !== undefined
-            ? parsed.data.metaDescription
-            : detail.revision.metaDescription,
-        ogImageMediaId:
-          parsed.data.ogImageMediaId !== undefined
-            ? parsed.data.ogImageMediaId
-            : detail.revision.ogImageMediaId,
-        noindex: parsed.data.noindex ?? detail.revision.noindex,
-        version: detail.revision.version + 1,
-        lastEditedBy: actor.id,
-        lastEditedAt: now,
-        updatedAt: now,
-      })
-      .where(eq(pageRevisions.id, detail.revision.id))
-      .run();
+      await db
+        .update(pageRevisions)
+        .set({
+          pageTemplateId: nextTemplateId,
+          templateOptionsJson:
+            parsed.data.templateOptions !== undefined
+              ? parsed.data.templateOptions
+                ? JSON.stringify(parsed.data.templateOptions)
+                : null
+              : detail.revision.templateOptions
+                ? JSON.stringify(detail.revision.templateOptions)
+                : null,
+          title: parsed.data.title ?? detail.revision.title,
+          subtitle:
+            parsed.data.subtitle !== undefined ? parsed.data.subtitle : detail.revision.subtitle,
+          bodyMdx: parsed.data.bodyMdx ?? detail.revision.bodyMdx,
+          metaTitle:
+            parsed.data.metaTitle !== undefined ? parsed.data.metaTitle : detail.revision.metaTitle,
+          metaDescription:
+            parsed.data.metaDescription !== undefined
+              ? parsed.data.metaDescription
+              : detail.revision.metaDescription,
+          ogImageMediaId:
+            parsed.data.ogImageMediaId !== undefined
+              ? parsed.data.ogImageMediaId
+              : detail.revision.ogImageMediaId,
+          noindex: parsed.data.noindex ?? detail.revision.noindex,
+          version: detail.revision.version + 1,
+          lastEditedBy: actor.id,
+          lastEditedAt: now,
+          updatedAt: now,
+        })
+        .where(eq(pageRevisions.id, detail.revision.id))
+        .run();
 
-    if (parsed.data.blocks !== undefined) {
-      await persistPageBlocks(db, detail.revision.id, nextTemplateId, parsed.data.blocks);
-    } else if (templateChanged && nextTemplateId !== detail.template.id) {
-      // Ao trocar template sem enviar novos blocos, remapeia slots por slotKey e preserva blocos sem slot correspondente como órfãos (template_slot_id = NULL) sem perder conteúdo
-      const newSlots = await db
-        .select()
-        .from(pageTemplateSlots)
-        .where(eq(pageTemplateSlots.pageTemplateId, nextTemplateId))
-        .all();
-      const newSlotIdByKey = new Map(newSlots.map((s) => [s.slotKey, s.id]));
-      for (const blk of detail.blocks) {
-        const mappedSlotId = blk.slotKey ? (newSlotIdByKey.get(blk.slotKey) ?? null) : null;
-        await db
-          .update(pageRevisionBlocks)
-          .set({ templateSlotId: mappedSlotId })
-          .where(eq(pageRevisionBlocks.id, blk.id))
-          .run();
+      if (parsed.data.blocks !== undefined) {
+        await persistPageBlocks(db, detail.revision.id, nextTemplateId, parsed.data.blocks);
+      } else if (templateChanged && nextTemplateId !== detail.template.id) {
+        // Ao trocar template sem enviar novos blocos, remapeia slots por slotKey e preserva blocos sem slot correspondente como órfãos (template_slot_id = NULL) sem perder conteúdo
+        const newSlots = await db
+          .select()
+          .from(pageTemplateSlots)
+          .where(eq(pageTemplateSlots.pageTemplateId, nextTemplateId))
+          .all();
+        const newSlotIdByKey = new Map(newSlots.map((s) => [s.slotKey, s.id]));
+        for (const blk of detail.blocks) {
+          const mappedSlotId = blk.slotKey ? (newSlotIdByKey.get(blk.slotKey) ?? null) : null;
+          await db
+            .update(pageRevisionBlocks)
+            .set({ templateSlotId: mappedSlotId })
+            .where(eq(pageRevisionBlocks.id, blk.id))
+            .run();
+        }
       }
-    }
 
-    await recordRevisionEvent(db, {
-      pageId: id,
-      pageRevisionId: detail.revision.id,
-      actorId: actor.id,
-      eventType: 'edited',
-      createdAt: now,
+      await recordRevisionEvent(db, {
+        pageId: id,
+        pageRevisionId: detail.revision.id,
+        actorId: actor.id,
+        eventType: 'edited',
+        createdAt: now,
+      });
+
+      await recordAuditLog(db, {
+        actorId: actor.id,
+        actorEmail: actor.email,
+        action: 'page.updated',
+        entityType: 'page',
+        entityId: id,
+        metadata: { fields: Object.keys(parsed.data), templateChanged },
+      });
+
+      return c.json({ page: await hydratePageDetail(db, id) });
     });
-
-    await recordAuditLog(db, {
-      actorId: actor.id,
-      actorEmail: actor.email,
-      action: 'page.updated',
-      entityType: 'page',
-      entityId: id,
-      metadata: { fields: Object.keys(parsed.data), templateChanged },
-    });
-
-    return c.json({ page: await hydratePageDetail(db, id) });
   });
 
   router.post('/:id/status', requireRole('webmaster'), async (c) => {
@@ -539,79 +561,90 @@ export function createPagesRouter(db: CmsDatabase) {
       );
     }
 
-    await db
-      .update(pageRevisions)
-      .set({ workflowStatus: nextStatus, updatedAt: now })
-      .where(eq(pageRevisions.id, detail.revision.id))
-      .run();
-
-    if (nextStatus === 'published') {
+    // Etapa 0.3 (#38): status + editorial_reviews + comentário + evento em UMA transação.
+    return await withTransaction(db, async () => {
       await db
-        .update(pages)
-        .set({ publishedRevisionId: detail.revision.id, lifecycleStatus: 'publicado', updatedAt: now })
-        .where(eq(pages.id, id))
-        .run();
-    } else if (nextStatus === 'archived') {
-      await db
-        .update(pages)
-        .set({ lifecycleStatus: 'arquivado', updatedAt: now })
-        .where(eq(pages.id, id))
-        .run();
-    }
-
-    if (nextStatus === 'changes_requested' || nextStatus === 'published' || nextStatus === 'pr_open') {
-      const reviewId = generateUuidV7();
-      await db
-        .insert(editorialReviews)
-        .values({
-          id: reviewId,
-          contentRevisionId: null,
-          pageRevisionId: detail.revision.id,
-          reviewerId: actor.id,
-          decision: nextStatus === 'changes_requested' ? 'changes_requested' : 'approved',
-          summaryNote: parsed.data.comment ?? '',
-          createdAt: now,
-        })
+        .update(pageRevisions)
+        .set({ workflowStatus: nextStatus, updatedAt: now })
+        .where(eq(pageRevisions.id, detail.revision.id))
         .run();
 
-      if (parsed.data.comment) {
+      if (nextStatus === 'published') {
         await db
-          .insert(reviewComments)
-          .values({
-            id: generateUuidV7(),
-            contentRevisionId: null,
-            pageRevisionId: detail.revision.id,
-            reviewId,
-            authorId: actor.id,
-            body: parsed.data.comment,
-            createdAt: now,
+          .update(pages)
+          .set({
+            publishedRevisionId: detail.revision.id,
+            lifecycleStatus: 'publicado',
             updatedAt: now,
           })
+          .where(eq(pages.id, id))
+          .run();
+      } else if (nextStatus === 'archived') {
+        await db
+          .update(pages)
+          .set({ lifecycleStatus: 'arquivado', updatedAt: now })
+          .where(eq(pages.id, id))
           .run();
       }
-    }
 
-    await recordRevisionEvent(db, {
-      pageId: id,
-      pageRevisionId: detail.revision.id,
-      actorId: actor.id,
-      eventType:
-        nextStatus === 'published'
-          ? 'published'
-          : nextStatus === 'archived'
-            ? 'archived'
-            : nextStatus === 'in_review'
-              ? 'submitted'
-              : nextStatus === 'changes_requested'
-                ? 'changes_requested'
-                : 'restored',
-      fromStatus: detail.revision.workflowStatus,
-      toStatus: nextStatus,
-      note: parsed.data.comment ?? null,
-      createdAt: now,
+      if (
+        nextStatus === 'changes_requested' ||
+        nextStatus === 'published' ||
+        nextStatus === 'pr_open'
+      ) {
+        const reviewId = generateUuidV7();
+        await db
+          .insert(editorialReviews)
+          .values({
+            id: reviewId,
+            contentRevisionId: null,
+            pageRevisionId: detail.revision.id,
+            reviewerId: actor.id,
+            decision: nextStatus === 'changes_requested' ? 'changes_requested' : 'approved',
+            summaryNote: parsed.data.comment ?? '',
+            createdAt: now,
+          })
+          .run();
+
+        if (parsed.data.comment) {
+          await db
+            .insert(reviewComments)
+            .values({
+              id: generateUuidV7(),
+              contentRevisionId: null,
+              pageRevisionId: detail.revision.id,
+              reviewId,
+              authorId: actor.id,
+              body: parsed.data.comment,
+              createdAt: now,
+              updatedAt: now,
+            })
+            .run();
+        }
+      }
+
+      await recordRevisionEvent(db, {
+        pageId: id,
+        pageRevisionId: detail.revision.id,
+        actorId: actor.id,
+        eventType:
+          nextStatus === 'published'
+            ? 'published'
+            : nextStatus === 'archived'
+              ? 'archived'
+              : nextStatus === 'in_review'
+                ? 'submitted'
+                : nextStatus === 'changes_requested'
+                  ? 'changes_requested'
+                  : 'restored',
+        fromStatus: detail.revision.workflowStatus,
+        toStatus: nextStatus,
+        note: parsed.data.comment ?? null,
+        createdAt: now,
+      });
+
+      return c.json({ page: await hydratePageDetail(db, id) });
     });
-
-    return c.json({ page: await hydratePageDetail(db, id) });
   });
 
   router.get('/:id/history', async (c) => {
@@ -659,26 +692,29 @@ export function createPagesRouter(db: CmsDatabase) {
 
     const actor = c.get('user');
     const now = new Date().toISOString();
-    await db
-      .update(pages)
-      .set({ deletedAt: now, deletedBy: actor.id, lifecycleStatus: 'excluido', updatedAt: now })
-      .where(eq(pages.id, id))
-      .run();
+    // Etapa 0.3 (#38): soft delete + evento + auditoria em UMA transação.
+    await withTransaction(db, async () => {
+      await db
+        .update(pages)
+        .set({ deletedAt: now, deletedBy: actor.id, lifecycleStatus: 'excluido', updatedAt: now })
+        .where(eq(pages.id, id))
+        .run();
 
-    await recordRevisionEvent(db, {
-      pageId: id,
-      actorId: actor.id,
-      eventType: 'soft_deleted',
-      createdAt: now,
-    });
+      await recordRevisionEvent(db, {
+        pageId: id,
+        actorId: actor.id,
+        eventType: 'soft_deleted',
+        createdAt: now,
+      });
 
-    await recordAuditLog(db, {
-      actorId: actor.id,
-      actorEmail: actor.email,
-      action: 'page.deleted',
-      entityType: 'page',
-      entityId: id,
-      metadata: { routePath: page.routePath, softDelete: true },
+      await recordAuditLog(db, {
+        actorId: actor.id,
+        actorEmail: actor.email,
+        action: 'page.deleted',
+        entityType: 'page',
+        entityId: id,
+        metadata: { routePath: page.routePath, softDelete: true },
+      });
     });
 
     return c.json({ deleted: true, softDeleted: true, id, deletedAt: now });
@@ -696,22 +732,25 @@ export function createPagesRouter(db: CmsDatabase) {
 
     const actor = c.get('user');
     const now = new Date().toISOString();
-    await db
-      .update(pages)
-      .set({
-        deletedAt: null,
-        deletedBy: null,
-        lifecycleStatus: page.publishedRevisionId ? 'publicado' : 'rascunho',
-        updatedAt: now,
-      })
-      .where(eq(pages.id, id))
-      .run();
+    // Etapa 0.3 (#38): restauração + evento em UMA transação.
+    await withTransaction(db, async () => {
+      await db
+        .update(pages)
+        .set({
+          deletedAt: null,
+          deletedBy: null,
+          lifecycleStatus: page.publishedRevisionId ? 'publicado' : 'rascunho',
+          updatedAt: now,
+        })
+        .where(eq(pages.id, id))
+        .run();
 
-    await recordRevisionEvent(db, {
-      pageId: id,
-      actorId: actor.id,
-      eventType: 'restored',
-      createdAt: now,
+      await recordRevisionEvent(db, {
+        pageId: id,
+        actorId: actor.id,
+        eventType: 'restored',
+        createdAt: now,
+      });
     });
 
     return c.json({ page: await hydratePageDetail(db, id) });
