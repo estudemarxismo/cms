@@ -12,5 +12,10 @@ data/
 coverage/
 .DS_Store
 
+# Playwright / E2E (Issue #53) — ambiente descartável, nunca versionar
+e2e/.artifacts/
+playwright-report/
+test-results/
+
 # Artefato de caminho duplicado (execução com cwd já dentro de apps/api)
 apps/api/apps/

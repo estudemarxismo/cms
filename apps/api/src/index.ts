@@ -4,8 +4,9 @@ import { fileURLToPath } from 'node:url';
 import { serve } from '@hono/node-server';
 import { createApp } from './app.js';
 import { createCloudflareAccessVerifier } from './auth/cloudflare-access.js';
-import { enforceProductionBoot } from './config/boot-guard.js';
+import { enforceProductionBoot, isE2EMockGithubActive } from './config/boot-guard.js';
 import { createDatabase } from './db/client.js';
+import { createE2EMockGitHubClient } from './git/e2e-mock-github.js';
 import { createGitHubAppClient } from './git/github-app.js';
 import { SiteRepoService, resolveAstroCheckTimeoutMs } from './git/site-repo.js';
 
@@ -45,7 +46,12 @@ const githubInstallationId = process.env.GITHUB_APP_INSTALLATION_ID?.trim();
 const githubPrivateKeyBase64 = process.env.GITHUB_APP_PRIVATE_KEY_BASE64?.trim();
 
 // Guard de boot (issue #46): não subir produção com o login dev habilitado.
-enforceProductionBoot({ nodeEnv, devAuthEmail: process.env.DEV_AUTH_EMAIL });
+// Guard de boot (issue #53): nem com o stub de GitHub do E2E ligado.
+enforceProductionBoot({
+  nodeEnv,
+  devAuthEmail: process.env.DEV_AUTH_EMAIL,
+  e2eMockGithub: process.env.E2E_MOCK_GITHUB,
+});
 
 const { db, migrationResult } = createDatabase(resolvedDbPath, {
   initialWebmasterEmail: process.env.INITIAL_WEBMASTER_EMAIL,
@@ -54,8 +60,13 @@ const { db, migrationResult } = createDatabase(resolvedDbPath, {
 const verifier =
   teamDomain && aud ? createCloudflareAccessVerifier({ teamDomain, aud }) : undefined;
 
-const githubClient =
-  githubAppId && githubInstallationId && githubPrivateKeyBase64
+// Issue #53 (E2E): com `E2E_MOCK_GITHUB=1` o cliente do GitHub App é substituído
+// por um stub sem rede. O guard de boot acima já recusa esse modo em produção.
+const e2eMockGithub = isE2EMockGithubActive(process.env.E2E_MOCK_GITHUB);
+
+const githubClient = e2eMockGithub
+  ? createE2EMockGitHubClient()
+  : githubAppId && githubInstallationId && githubPrivateKeyBase64
     ? createGitHubAppClient({
         appId: githubAppId,
         installationId: githubInstallationId,
@@ -64,6 +75,10 @@ const githubClient =
         repo: 'site',
       })
     : undefined;
+
+if (e2eMockGithub) {
+  console.warn('[e2e] E2E_MOCK_GITHUB=1 — GitHub App substituído por stub (nenhum PR real será aberto).');
+}
 
 const siteRepo = new SiteRepoService({
   repoPath: siteRepoPath,

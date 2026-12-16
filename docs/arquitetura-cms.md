@@ -96,6 +96,43 @@ um **Webhook secret** (o mesmo valor de `GITHUB_WEBHOOK_SECRET` no `.env` do CMS
 eventos **Pull requests**. Enquanto o secret não existir, a rota responde 503 (com log claro) e o
 `sync-pr` manual segue funcionando.
 
+### E2E do fluxo editorial e publicador mockado (Issue #53)
+
+O fluxo `login → criar → editar → enviar para revisão → aprovar → publicar` é coberto por
+Playwright em `e2e/` (`npm run test:e2e`), com asserções por role/label (nada de
+`waitForTimeout`) e um smoke de acessibilidade com `@axe-core/playwright`.
+
+**Como o publish é isolado do GitHub (sem tocá-lo):**
+
+1. **GitHub App = stub** (`apps/api/src/git/e2e-mock-github.ts`). No boot, a variável
+   `E2E_MOCK_GITHUB=1` troca o cliente real por um stub que devolve token fixo e números de PR
+   sintéticos a partir de `9000` (URL `https://github.com/estudemarxismo/site/pull/...`). O
+   `enforceProductionBoot` **recusa** essa variável com `NODE_ENV=production`, então o stub nunca é
+   alcançável em produção.
+2. **Git = real, mas local.** `SITE_REPO_PATH`/`SITE_REPO_REMOTE` apontam para um repositório
+   *bare* descartável criado por `e2e/global-setup.ts`. O motor Git de verdade
+   (`SiteRepoService`) cria worktree, commit e push de `editorial/<slug>` — exercitando o código
+   de produção — sem rede e sem `github.com`.
+3. **Merge do PR = webhook assinado.** O teste assina o payload `pull_request.closed/merged` com
+   `GITHUB_WEBHOOK_SECRET` sintético e chama `POST /api/webhooks/github`, exercitando a transição
+   `pr_open → published` e o prune da branch `editorial/*` (também contra o remoto local).
+4. **Banco e mídia descartáveis** (`DATABASE_PATH`, `MEDIA_STORAGE_DIR` em `e2e/.artifacts/`) e
+   `RUN_ASTRO_CHECK=false` (sem toolchain do Astro no ambiente de teste).
+5. **Dados 100% sintéticos** (`e2e/paths.ts`): colaboradores fictícios `@estudemarxismo.test`.
+   Nenhum dado pessoal real entra no ambiente de teste (regra LGPD do projeto).
+
+**Achado de produto (registrado, fora do escopo desta issue):** a UI ainda não expõe um botão
+"Publicar via PR"; por isso o passo (f) é disparado por `POST /api/drafts/:id/publish` com a sessão
+do revisor. O dashboard oferece apenas "Aprovar", que transita direto para `published` e não abre PR.
+
+### CI no padrão do repositório `site` (Issue #53)
+
+`.github/workflows/ci.yml` passou a espelhar o `site`: `concurrency: ci-${{ github.ref }}` com
+`cancel-in-progress`, actions **pinadas por SHA** (checkout `3d3c42e…`/v7.0.1, setup-node
+`8fccf15…`/v7.2.0, upload-artifact `ea165f8…`/v4.6.2), step `npm audit --audit-level=high` e um job
+`e2e` (`needs: quality`) com Chromium + `npm run test:e2e`. O guard de pin do `@estudemarxismo/shared`
+e o `permissions.packages: read`/`NODE_AUTH_TOKEN` foram preservados.
+
 ### Pipeline de mídia no publish (Etapa 0.9 / issue #44)
 
 Decisão do dono (Pedro, 16/12/2026 — ver `docs/adr/adr-0005-hospedagem-de-midia.md`): os assets

@@ -1,0 +1,300 @@
+/**
+ * E2E do fluxo editorial do CMS (Issue #53) — Playwright + axe-core.
+ *
+ * Cobre o caminho completo que a Fase 4 precisa blindar:
+ *   (a) login dev (escritor)
+ *   (b) criação de rascunho (lazy draft → Salvar)
+ *   (c) edição (editor rico + campos obrigatórios da ficha)
+ *   (d) envio para revisão
+ *   (e) revisão/entrega à publicação (revisor, trocando de papel pelo dev-login)
+ *   (f) publicação via Pull Request com GitHub App MOCKADO + webhook de merge
+ *
+ * Nenhuma asserção depende de `waitForTimeout`: todo estado é esperado por
+ * role/label/texto (acessibilidade) ou por resposta de API.
+ */
+import AxeBuilder from '@axe-core/playwright';
+import { expect, test, type APIRequestContext, type Page } from '@playwright/test';
+import { createHmac } from 'node:crypto';
+import {
+  E2E_REVIEWER,
+  E2E_WEBHOOK_SECRET,
+  E2E_WEBMASTER,
+  E2E_WRITER,
+  WEB_BASE_URL,
+} from './paths';
+
+const DRAFT_TITLE = 'A Ideologia Alemã — nota editorial E2E';
+const DRAFT_BODY =
+  'A história de todas as sociedades até hoje é a história da luta de classes.\n';
+
+// Locators reutilizados (sempre por papel/label — nunca por classe ou posição).
+const loginScreen = (page: Page) => page.getByTestId('cms-login-screen');
+const mainNav = (page: Page) => page.getByRole('navigation', { name: 'Navegação do CMS' });
+const toast = (page: Page) => page.getByTestId('cms-toast').first();
+
+async function ensureCollaborators(api: APIRequestContext): Promise<void> {
+  const login = await api.post('/api/auth/dev-login', { data: { email: E2E_WEBMASTER.email } });
+  expect(login.status(), 'dev-login do webmaster de teste').toBe(200);
+
+  for (const collaborator of [E2E_WRITER, E2E_REVIEWER]) {
+    const res = await api.post('/api/users', {
+      data: {
+        email: collaborator.email,
+        name: collaborator.name,
+        role: collaborator.role,
+        active: true,
+      },
+    });
+    // 201 = criado; 409 = já existe (execução anterior no mesmo banco).
+    expect([201, 409], `usuário ${collaborator.email}`).toContain(res.status());
+  }
+}
+
+async function gotoLoginScreen(page: Page): Promise<void> {
+  // Em dev o servidor autentica automaticamente com DEV_AUTH_EMAIL quando não há
+  // cookie; para chegar à tela de login é preciso encerrar a sessão antes (é o
+  // mesmo caminho que o botão "Sair" percorre).
+  const res = await page.request.post('/api/auth/logout');
+  expect(res.status()).toBe(200);
+  await page.goto('/login');
+  await expect(loginScreen(page)).toBeVisible();
+}
+
+async function loginAs(page: Page, name: string): Promise<void> {
+  await gotoLoginScreen(page);
+  await page.getByRole('button', { name: `Entrar como ${name}` }).click();
+  await expect(mainNav(page)).toBeVisible();
+}
+
+async function logout(page: Page): Promise<void> {
+  await page.getByTestId('logout-button').click();
+  await expect(loginScreen(page)).toBeVisible();
+}
+
+async function listMyDrafts(page: Page): Promise<Array<{ id: string; status: string; slug: string; title: string }>> {
+  const res = await page.request.get('/api/drafts?mine=true');
+  expect(res.status()).toBe(200);
+  const body = (await res.json()) as { drafts: Array<{ id: string; status: string; slug: string; title: string }> };
+  return body.drafts;
+}
+
+test.describe.configure({ mode: 'serial' });
+
+test.beforeAll(async ({ playwright }) => {
+  const api = await playwright.request.newContext({ baseURL: WEB_BASE_URL });
+  try {
+    await ensureCollaborators(api);
+  } finally {
+    await api.dispose();
+  }
+});
+
+test('(a–f) fluxo editorial: login → criar → editar → revisar → publicar (PR mockado)', async ({
+  page,
+}) => {
+  // ── (a) Login dev como ESCRITOR ────────────────────────────────────────────
+  await gotoLoginScreen(page);
+  await expect(
+    page.getByRole('heading', { name: 'Entrar no CMS (Modo Desenvolvimento)' }),
+  ).toBeVisible();
+  await page.getByRole('button', { name: `Entrar como ${E2E_WRITER.name}` }).click();
+
+  await expect(mainNav(page)).toBeVisible();
+  const draftsNav = mainNav(page).getByRole('button', { name: 'Rascunhos' });
+  await expect(draftsNav).toHaveAttribute('aria-current', 'page');
+  await expect(page.getByRole('heading', { name: 'Meus Rascunhos' })).toBeVisible();
+  // Escritor não pode ver a fila de revisão nem a área de equipe.
+  await expect(mainNav(page).getByRole('button', { name: 'Revisão' })).toHaveCount(0);
+
+  // ── (b) Criar rascunho (lazy draft, sem autosave) ──────────────────────────
+  await page.getByRole('button', { name: 'Novo Conteúdo' }).click();
+  await expect(page.getByRole('tab', { name: 'Editor & Preview' })).toBeVisible();
+  await expect(page.getByTestId('autosave-status')).toContainText('ainda não salvo');
+
+  // (c) Edição no editor rico: título + corpo MDX
+  await page.locator('#ed-titulo').fill(DRAFT_TITLE);
+  const proseMirror = page.getByTestId('editor-main-column').locator('.ProseMirror');
+  await proseMirror.click();
+  await page.keyboard.type(DRAFT_BODY);
+
+  // (c) Campos obrigatórios da ficha (título, resumo, autor, direitos autorais)
+  await page.getByRole('tab', { name: /Ficha & Metadados/ }).click();
+  await expect(page.getByTestId('metadata-panel')).toBeVisible();
+  await expect(page.locator('#meta-titulo')).toHaveValue(DRAFT_TITLE);
+  await page
+    .locator('#ed-resumo')
+    .fill('Resumo editorial sintético criado pelo teste E2E do CMS, sem dado pessoal real.');
+  await page.locator('#ed-autor').fill('Friedrich Engels');
+  await page.locator('#ed-autor').press('Enter');
+  await expect(page.getByTestId('author-row-0')).toBeVisible();
+  await page.locator('#ed-direitos').check();
+
+  await expect(page.getByTestId('zod-schema-pill')).toContainText('Schema Válido');
+
+  // Salvar (manual — nada foi persistido até aqui)
+  await page.getByRole('button', { name: 'Salvar rascunho' }).click();
+  await expect(toast(page)).toContainText('Rascunho criado e salvo com sucesso.');
+
+  const afterCreate = await listMyDrafts(page);
+  const draft = afterCreate.find((item) => item.title === DRAFT_TITLE);
+  expect(draft, 'rascunho criado e listado pelo autor').toBeTruthy();
+  expect(draft!.status).toBe('draft');
+  const draftId = draft!.id;
+
+  // ── (c) Editar rascunho já persistido ─────────────────────────────────────
+  await page.getByRole('tab', { name: 'Editor & Preview' }).click();
+  await proseMirror.click();
+  await page.keyboard.press('ControlOrMeta+End');
+  await page.keyboard.type('O manuscrito de 1846 permaneceu inédito em vida dos autores.\n');
+  await expect(page.getByTestId('autosave-status')).toContainText('Alterações não salvas');
+
+  await page.getByRole('button', { name: 'Salvar', exact: true }).click();
+  await expect(page.getByTestId('autosave-status')).toContainText('Salvo às');
+
+  const afterEdit = await listMyDrafts(page);
+  expect(afterEdit.find((item) => item.id === draftId)?.status).toBe('draft');
+
+  // ── (d) Enviar para revisão ───────────────────────────────────────────────
+  await page.getByRole('button', { name: 'Enviar para revisão' }).click();
+  await expect(toast(page)).toContainText('Rascunho enviado para a fila de revisão.');
+
+  await expect
+    .poll(async () => (await listMyDrafts(page)).find((item) => item.id === draftId)?.status)
+    .toBe('in_review');
+
+  // ── (e) Trocar de papel: ESCRITOR → REVISOR ───────────────────────────────
+  await logout(page);
+  await loginAs(page, E2E_REVIEWER.name);
+
+  await mainNav(page).getByRole('button', { name: 'Revisão' }).click();
+  await expect(page.getByRole('heading', { name: 'Fila de Revisão' })).toBeVisible();
+
+  const reviewRow = page.getByTestId(`draft-row-${draftId}`);
+  await expect(reviewRow).toBeVisible();
+  await expect(reviewRow).toContainText(DRAFT_TITLE);
+  await expect(reviewRow).toContainText('Em revisão');
+  await expect(reviewRow.getByRole('button', { name: `Aprovar ${DRAFT_TITLE}` })).toBeVisible();
+
+  // ── (f) Publicar via Pull Request (GitHub App mockado / git local) ─────────
+  // A UI ainda não expõe o botão de publicação via PR (achado QA registrado no
+  // card): o caminho real do publicador é `POST /api/drafts/:id/publish`, aqui
+  // acionado com a sessão autenticada do revisor.
+  const publishRes = await page.request.post(`/api/drafts/${draftId}/publish`);
+  expect(publishRes.status()).toBe(200);
+  const publishBody = (await publishRes.json()) as {
+    published: boolean;
+    branchName: string;
+    relativePath: string;
+    commitSha: string;
+    pr: { number: number; url: string };
+  };
+  expect(publishBody.published).toBe(true);
+  // Stub do GitHub: PR fora da faixa real e URL sintética.
+  expect(publishBody.pr.number).toBeGreaterThanOrEqual(9000);
+  expect(publishBody.pr.url).toMatch(/^https:\/\/github\.com\/estudemarxismo\/site\/pull\/\d+$/);
+  expect(publishBody.branchName).toBe(`editorial/textos-${draft!.slug}`);
+  expect(publishBody.relativePath).toBe(`src/content/textos/pt-br/${draft!.slug}.mdx`);
+  expect(publishBody.commitSha).toMatch(/^[0-9a-f]{40}$/);
+
+  // O item sai da fila de revisão (pr_open não é mais in_review).
+  await page.reload();
+  await expect(mainNav(page)).toBeVisible();
+  await mainNav(page).getByRole('button', { name: 'Revisão' }).click();
+  await expect(page.getByRole('heading', { name: 'Fila de Revisão' })).toBeVisible();
+  await expect(page.getByTestId(`draft-row-${draftId}`)).toHaveCount(0);
+
+  // Webhook de merge do GitHub (assinatura HMAC real, segredo sintético).
+  const webhookPayload = JSON.stringify({
+    action: 'closed',
+    number: publishBody.pr.number,
+    pull_request: {
+      number: publishBody.pr.number,
+      merged: true,
+      merge_commit_sha: publishBody.commitSha,
+      html_url: publishBody.pr.url,
+      merged_by: { login: 'estudemarxismo-e2e' },
+      head: { ref: publishBody.branchName, sha: publishBody.commitSha },
+      base: { ref: 'main' },
+      user: { login: 'estudemarxismo-e2e' },
+    },
+    repository: { full_name: 'estudemarxismo/site' },
+  });
+  const signature = `sha256=${createHmac('sha256', E2E_WEBHOOK_SECRET)
+    .update(webhookPayload, 'utf-8')
+    .digest('hex')}`;
+
+  const webhookRes = await page.request.post('/api/webhooks/github', {
+    headers: {
+      'content-type': 'application/json',
+      'x-github-event': 'pull_request',
+      'x-hub-signature-256': signature,
+    },
+    data: webhookPayload,
+  });
+  expect(webhookRes.status()).toBe(200);
+  const webhookBody = (await webhookRes.json()) as {
+    handled: boolean;
+    status?: string;
+    branchPruned?: boolean;
+  };
+  expect(webhookBody).toMatchObject({ handled: true, status: 'published', branchPruned: true });
+
+  // ── Verificação final na UI: escritor vê o conteúdo como PUBLICADO ────────
+  await logout(page);
+  await loginAs(page, E2E_WRITER.name);
+  await expect(page.getByRole('heading', { name: 'Meus Rascunhos' })).toBeVisible();
+
+  const publishedRow = page.getByTestId(`draft-row-${draftId}`);
+  await expect(publishedRow).toContainText(DRAFT_TITLE);
+  await expect(publishedRow).toContainText('Publicado');
+
+  // Histórico editorial (leitura autenticada) fecha o ciclo com rastreabilidade.
+  const historyRes = await page.request.get(`/api/drafts/${draftId}/history`);
+  expect(historyRes.status()).toBe(200);
+  const history = (await historyRes.json()) as {
+    events: Array<{ kind: string; action: string; toStatus?: string | null }>;
+  };
+  const kinds = history.events.map((event) => event.kind);
+  const actions = history.events.map((event) => event.action);
+  const toStatuses = history.events.map((event) => event.toStatus ?? '');
+  expect(kinds).toEqual(expect.arrayContaining(['created', 'submitted', 'pr_opened', 'pr_merged']));
+  expect(actions).toEqual(
+    expect.arrayContaining(['draft.created', 'draft.status_changed', 'draft.pr_opened', 'draft.pr_merged']),
+  );
+  expect(toStatuses).toContain('published');
+});
+
+test('a11y (axe-core): tela de login sem violações sérias/críticas', async ({ page }) => {
+  await gotoLoginScreen(page);
+
+  const results = await new AxeBuilder({ page })
+    .withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa'])
+    .analyze();
+
+  const blocking = results.violations.filter(
+    (violation) => violation.impact === 'serious' || violation.impact === 'critical',
+  );
+  const report = blocking
+    .map((v) => `${v.id} [${v.impact}] ${v.nodes.length} nó(s): ${v.help}`)
+    .join('\n');
+  expect(blocking, `Violações sérias/críticas de a11y no login:\n${report}`).toHaveLength(0);
+});
+
+test('a11y (axe-core): listagem autenticada de rascunhos sem violações sérias/críticas', async ({
+  page,
+}) => {
+  await loginAs(page, E2E_WRITER.name);
+  await expect(page.getByRole('heading', { name: 'Meus Rascunhos' })).toBeVisible();
+
+  const results = await new AxeBuilder({ page })
+    .withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa'])
+    .analyze();
+
+  const blocking = results.violations.filter(
+    (violation) => violation.impact === 'serious' || violation.impact === 'critical',
+  );
+  const report = blocking
+    .map((v) => `${v.id} [${v.impact}] ${v.nodes.length} nó(s): ${v.help}`)
+    .join('\n');
+  expect(blocking, `Violações sérias/críticas de a11y na listagem:\n${report}`).toHaveLength(0);
+});

@@ -10,11 +10,20 @@
 export interface ProductionBootEnv {
   nodeEnv?: string;
   devAuthEmail?: string;
+  /**
+   * `E2E_MOCK_GITHUB` (Issue #53): quando `1`, a API troca o cliente GitHub App
+   * por um stub que não fala com a rede. Nunca pode rodar em produção.
+   */
+  e2eMockGithub?: string;
 }
 
 export interface BootGuardDecision {
   ok: boolean;
   message?: string;
+}
+
+export function isE2EMockGithubActive(raw: string | undefined): boolean {
+  return raw?.trim() === '1';
 }
 
 export function evaluateProductionBoot(env: ProductionBootEnv): BootGuardDecision {
@@ -26,6 +35,14 @@ export function evaluateProductionBoot(env: ProductionBootEnv): BootGuardDecisio
       message:
         'Configuração insegura: DEV_AUTH_EMAIL está definido com NODE_ENV=production. ' +
         'Remova DEV_AUTH_EMAIL (ou deixe vazio) antes de subir a API em produção.',
+    };
+  }
+  if (nodeEnv === 'production' && isE2EMockGithubActive(env.e2eMockGithub)) {
+    return {
+      ok: false,
+      message:
+        'Configuração insegura: E2E_MOCK_GITHUB=1 está definido com NODE_ENV=production. ' +
+        'O stub do GitHub App só pode ser usado em dev/E2E — remova a variável.',
     };
   }
   return { ok: true };

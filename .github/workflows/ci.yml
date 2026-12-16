@@ -6,20 +6,29 @@ on:
   pull_request:
     branches: [main]
 
+# Issue #53 — mesmo padrão do repositório `site`: uma execução por ref, a
+# anterior é cancelada quando chega um push novo.
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   quality:
+    name: Supply-chain, Lint, Typecheck, Unit & Build
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     permissions:
       contents: read
       packages: read
     env:
       NODE_AUTH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
     steps:
+      # Actions pinadas por SHA (mesmas do repo `site`), com a versão em comentário.
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
-      - name: Setup Node.js 24
-        uses: actions/setup-node@v4
+      - name: Setup Node.js (.node-version)
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version-file: .node-version
           cache: npm
@@ -32,14 +41,64 @@ jobs:
           SHARED_PIN_GUARD_TOKEN: ${{ secrets.SHARED_PIN_GUARD_TOKEN }}
         run: node scripts/check-shared-pin.mjs
 
+      # Issue #53 — supply-chain gate no padrão do `site`.
+      # Exceções só com justificativa registrada em docs/arquitetura-cms.md.
+      - name: Supply-chain audit (high/critical)
+        run: npm audit --audit-level=high
+
       - name: Lint
         run: npm run lint
 
       - name: Typecheck
         run: npm run typecheck
 
+      - name: Typecheck (Playwright E2E)
+        run: npm run typecheck:e2e
+
       - name: Unit & Component Tests
         run: npm test
 
       - name: Build
         run: npm run build
+
+  # Issue #53 — E2E do fluxo editorial (Playwright + axe-core). Job separado
+  # porque instala Chromium e sobe API+Vite; só roda se `quality` passar.
+  e2e:
+    name: E2E editorial (Playwright + axe-core)
+    runs-on: ubuntu-latest
+    needs: quality
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      packages: read
+    env:
+      NODE_AUTH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      CI: 'true'
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Setup Node.js (.node-version)
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .node-version
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Install Playwright Chromium
+        run: npx playwright install --with-deps chromium
+
+      # Environment 100% descartável (banco SQLite temporário, bare repo local
+      # como "origin" e GitHub App stubado). Nenhuma credencial real é usada.
+      - name: E2E — fluxo editorial + a11y (axe-core)
+        run: npm run test:e2e
+
+      - name: Upload Playwright report
+        if: failure()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: playwright-report
+          path: playwright-report/
+          retention-days: 7
