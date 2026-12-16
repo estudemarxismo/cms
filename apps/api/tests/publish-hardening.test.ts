@@ -1,0 +1,523 @@
+import { execFileSync } from 'node:child_process';
+import { createHmac } from 'node:crypto';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { describe, expect, it, vi } from 'vitest';
+import { createApp } from '../src/app.js';
+import { createDatabase } from '../src/db/client.js';
+import { auditLogs, publishRequests, revisionEvents } from '../src/db/schema.js';
+import type { GitHubPublisherClient } from '../src/git/github-app.js';
+import {
+  AstroCheckError,
+  buildGitAuthArgs,
+  resolveAstroCheckTimeoutMs,
+  SiteRepoService,
+  withRepoLock,
+  type SiteRepoService as SiteRepoServiceType,
+} from '../src/git/site-repo.js';
+import { verifyGitHubSignature } from '../src/routes/webhooks.js';
+
+/**
+ * Etapa 0.10 (#45) — endurecimento do motor de publicação:
+ * 1. `astro check` on por padrão + erro 422 coerente;
+ * 2. webhook GitHub (merge → published);
+ * 3. mutex por repoPath;
+ * 4. prune de `editorial/*` só após merge;
+ * 5. token do GitHub fora da URL.
+ */
+
+const WEBHOOK_SECRET = 'test-webhook-secret-1234567890';
+const WEBMASTER = 'webmaster@estudemarxismo.com.br';
+
+interface FakeSiteRepoSpies {
+  commitAndPushBranch: ReturnType<typeof vi.fn>;
+  deleteRemoteBranch: ReturnType<typeof vi.fn>;
+}
+
+function createFakeSiteRepo(overrides: Partial<Record<string, unknown>> = {}) {
+  const spies: FakeSiteRepoSpies = {
+    commitAndPushBranch: vi.fn(
+      async (opts: { branchName: string; runAstroCheck?: boolean }) => ({
+        commitSha: 'f'.repeat(40),
+        branchName: opts.branchName,
+      }),
+    ),
+    deleteRemoteBranch: vi.fn(async (_branchName: string) => true),
+  };
+  const service = {
+    repoPath: '/tmp/fake-site-repo',
+    remoteUrl: 'https://github.com/estudemarxismo/site.git',
+    baseBranch: 'main',
+    ...spies,
+    ...overrides,
+  } as unknown as SiteRepoServiceType;
+  return { service, spies };
+}
+
+function createBareFixture() {
+  const root = mkdtempSync(join(tmpdir(), 'estudemarxismo-hardening-'));
+  const bareDir = join(root, 'remote.git');
+  const seedDir = join(root, 'seed');
+  const cloneDir = join(root, 'workspace-site');
+
+  mkdirSync(bareDir, { recursive: true });
+  execFileSync('git', ['init', '--bare', '--initial-branch=main', bareDir]);
+  mkdirSync(seedDir, { recursive: true });
+  execFileSync('git', ['init', '--initial-branch=main'], { cwd: seedDir });
+  writeFileSync(join(seedDir, 'README.md'), '# site\n', 'utf-8');
+  execFileSync('git', ['add', '.'], { cwd: seedDir });
+  execFileSync(
+    'git',
+    ['-c', 'user.name=Seed', '-c', 'user.email=seed@estudemarxismo.com.br', 'commit', '-m', 'seed'],
+    { cwd: seedDir },
+  );
+  execFileSync('git', ['remote', 'add', 'origin', bareDir], { cwd: seedDir });
+  execFileSync('git', ['push', '-u', 'origin', 'main'], { cwd: seedDir });
+
+  return { root, bareDir, cloneDir, cleanup: () => rmSync(root, { recursive: true, force: true }) };
+}
+
+async function setupApp(options: { siteRepo?: SiteRepoServiceType; runAstroCheck?: boolean } = {}) {
+  const { db, close } = createDatabase(':memory:', {
+    initialWebmasterEmail: WEBMASTER,
+    initialWebmasterName: 'Pedro Webmaster',
+  });
+
+  const siteRepo = options.siteRepo ?? createFakeSiteRepo().service;
+  const createPullRequest = vi.fn().mockResolvedValue({
+    number: 123,
+    url: 'https://github.com/estudemarxismo/site/pull/123',
+    state: 'open',
+  });
+  const githubClient: GitHubPublisherClient = {
+    getInstallationToken: vi.fn().mockResolvedValue('mock-token'),
+    createPullRequest,
+    getPullRequest: vi.fn(),
+  };
+
+  const app = createApp({
+    db,
+    nodeEnv: 'production',
+    verifier: async (token) => ({ email: token, sub: token }),
+    siteRepo,
+    githubClient,
+    runAstroCheck: options.runAstroCheck,
+    githubWebhookSecret: WEBHOOK_SECRET,
+  });
+
+  const req = (path: string, method = 'GET', body?: unknown, email = WEBMASTER) =>
+    app.request(path, {
+      method,
+      headers: {
+        'Cf-Access-Jwt-Assertion': email,
+        ...(body !== undefined ? { 'Content-Type': 'application/json' } : {}),
+      },
+      body: body !== undefined ? JSON.stringify(body) : undefined,
+    });
+
+  async function createInReviewGlossario(slug: string): Promise<string> {
+    const createRes = await req('/api/drafts', 'POST', {
+      targetType: 'glossario',
+      slug,
+      title: `Verbete ${slug}`,
+      payload: {
+        termo: `Verbete ${slug}`,
+        definicao_curta: 'Definição curta e válida para o grafo de conhecimento do site.',
+        categoria_principal: 'economia-politica',
+        status: 'publicado',
+        licenca: 'CC BY-SA 4.0',
+        fonte_nome: 'Redação Estude Marxismo',
+        revisao_direitos_autorais: true,
+      },
+      bodyMdx: 'Corpo do verbete.',
+    });
+    expect(createRes.status).toBe(201);
+    const { draft } = (await createRes.json()) as { draft: { id: string } };
+    const submit = await req(`/api/drafts/${draft.id}/status`, 'POST', { status: 'in_review' });
+    expect(submit.status).toBe(200);
+    return draft.id;
+  }
+
+  return { db, close, app, req, siteRepo, githubClient, createInReviewGlossario };
+}
+
+function prMergedBody(prNumber: number, branchName: string): string {
+  return JSON.stringify({
+    action: 'closed',
+    number: prNumber,
+    pull_request: {
+      number: prNumber,
+      merged: true,
+      merge_commit_sha: 'a'.repeat(40),
+      html_url: `https://github.com/estudemarxismo/site/pull/${prNumber}`,
+      head: { ref: branchName },
+      base: { ref: 'main' },
+      merged_by: { login: 'pedro-webmaster' },
+    },
+    repository: { full_name: 'estudemarxismo/site' },
+  });
+}
+
+function signBody(body: string, secret = WEBHOOK_SECRET) {
+  return `sha256=${createHmac('sha256', secret).update(body, 'utf-8').digest('hex')}`;
+}
+
+function webhookHeaders(body: string, event = 'pull_request', secret = WEBHOOK_SECRET) {
+  return {
+    'Content-Type': 'application/json',
+    'X-GitHub-Event': event,
+    'X-Hub-Signature-256': signBody(body, secret),
+  };
+}
+
+describe('#45 — token do GitHub fora da URL do git', () => {
+  it('monta o header AUTHORIZATION em base64 sem expor o token na URL nem em texto claro', () => {
+    const remote = 'https://github.com/estudemarxismo/site.git';
+    const token = 'ghs_super_secret_token_value';
+    const args = buildGitAuthArgs(remote, token);
+
+    expect(args[0]).toBe('-c');
+    expect(args[1].startsWith('http.extraHeader=AUTHORIZATION: basic ')).toBe(true);
+    const encoded = args[1].slice('http.extraHeader=AUTHORIZATION: basic '.length);
+    expect(Buffer.from(encoded, 'base64').toString('utf-8')).toBe(['x-access-token', token].join(':'));
+    // O token nunca aparece literalmente nos argumentos passados ao processo git.
+    expect(args.join(' ')).not.toContain(token);
+    // A URL permanece limpa (sem user:pass embutido).
+    expect(remote).not.toContain('@');
+    expect(remote).not.toContain(token);
+  });
+
+  it('não injeta header quando não há token ou o remoto não é HTTPS', () => {
+    expect(buildGitAuthArgs('https://github.com/x/y.git', undefined)).toEqual([]);
+    expect(buildGitAuthArgs('/tmp/local-remote.git', 'token')).toEqual([]);
+  });
+});
+
+describe('#45 — timeout do astro check', () => {
+  it('usa o default de 120000ms e respeita ASTRO_CHECK_TIMEOUT_MS válido', () => {
+    expect(resolveAstroCheckTimeoutMs(undefined)).toBe(120_000);
+    expect(resolveAstroCheckTimeoutMs('')).toBe(120_000);
+    expect(resolveAstroCheckTimeoutMs('abc')).toBe(120_000);
+    expect(resolveAstroCheckTimeoutMs('0')).toBe(120_000);
+    expect(resolveAstroCheckTimeoutMs('45000')).toBe(45_000);
+  });
+
+  it('executa o check no worktree só com runAstroCheck=true e propaga a falha como AstroCheckError', async () => {
+    const fixture = createBareFixture();
+    try {
+      const runner = vi.fn(async (cwd: string, timeoutMs: number) => {
+        expect(timeoutMs).toBe(30_000);
+        throw new AstroCheckError('error: conteúdo inválido no worktree', timeoutMs);
+      });
+      const service = new SiteRepoService({
+        repoPath: fixture.cloneDir,
+        remoteUrl: fixture.bareDir,
+        astroCheckTimeoutMs: 30_000,
+        astroCheckRunner: runner,
+      });
+
+      const base = {
+        relativePath: 'src/content/glossario/pt-br/astro-teste.mdx',
+        fileContent: '---\ntermo: Astro\n---\n\nCorpo.\n',
+        commitMessage: 'test: astro check',
+        authorName: 'Pedro',
+        authorEmail: 'pedro@estudemarxismo.com.br',
+      };
+
+      // Desligado: não chama o runner e o push é concluído.
+      await expect(
+        service.commitAndPushBranch({
+          ...base,
+          branchName: 'editorial/glossario-astro-sem-check',
+          runAstroCheck: false,
+        }),
+      ).resolves.toMatchObject({ branchName: 'editorial/glossario-astro-sem-check' });
+      expect(runner).not.toHaveBeenCalled();
+
+      // Ligado: chama o runner e propaga a falha sem abrir o PR (branch não é criada).
+      await expect(
+        service.commitAndPushBranch({
+          ...base,
+          branchName: 'editorial/glossario-astro-com-check',
+          runAstroCheck: true,
+        }),
+      ).rejects.toBeInstanceOf(AstroCheckError);
+      expect(runner).toHaveBeenCalledOnce();
+    } finally {
+      fixture.cleanup();
+    }
+  });
+});
+
+describe('#45 — mutex por repoPath', () => {
+  it('serializa duas operações concorrentes no mesmo caminho (sem sobreposição)', async () => {
+    const repoPath = `/tmp/repo-lock-${Date.now()}`;
+    const events: string[] = [];
+    let active = 0;
+
+    const op = (name: string, delay: number) => async () => {
+      active += 1;
+      expect(active).toBe(1); // nunca há duas operações ativas ao mesmo tempo
+      events.push(`${name}:start`);
+      await new Promise((resolve) => setTimeout(resolve, delay));
+      events.push(`${name}:end`);
+      active -= 1;
+    };
+
+    await Promise.all([
+      withRepoLock(repoPath, op('first', 30)),
+      withRepoLock(repoPath, op('second', 5)),
+    ]);
+
+    expect(events).toEqual(['first:start', 'first:end', 'second:start', 'second:end']);
+  });
+
+  it('não serializa caminhos distintos', async () => {
+    const a = withRepoLock(`/tmp/repo-a-${Date.now()}`, async () => {
+      await new Promise((r) => setTimeout(r, 20));
+      return 'a';
+    });
+    const b = withRepoLock(`/tmp/repo-b-${Date.now()}`, async () => 'b');
+    await expect(Promise.all([a, b])).resolves.toEqual(['a', 'b']);
+  });
+});
+
+describe('#45 — prune de editorial/* apenas se merged', () => {
+  it('recusa deletar branch fora do prefixo editorial/', async () => {
+    const service = new SiteRepoService({
+      repoPath: '/tmp/nope',
+      remoteUrl: 'https://github.com/estudemarxismo/site.git',
+    });
+    await expect(service.deleteRemoteBranch('feature/qualquer')).resolves.toBe(false);
+    await expect(service.deleteRemoteBranch('main')).resolves.toBe(false);
+  });
+});
+
+describe('#45 — astro check no publish (ON por padrão)', () => {
+  it('passa runAstroCheck=true por padrão ao motor Git', async () => {
+    const fake = createFakeSiteRepo();
+    const ctx = await setupApp({ siteRepo: fake.service });
+    try {
+      const id = await ctx.createInReviewGlossario('mais-valia-padrao');
+      const res = await ctx.req(`/api/drafts/${id}/publish`, 'POST');
+      expect(res.status).toBe(200);
+      expect(fake.spies.commitAndPushBranch).toHaveBeenCalledOnce();
+      const call = fake.spies.commitAndPushBranch.mock.calls[0][0] as { runAstroCheck?: boolean };
+      expect(call.runAstroCheck).toBe(true);
+    } finally {
+      ctx.close();
+    }
+  });
+
+  it('respeita runAstroCheck=false explícito', async () => {
+    const fake = createFakeSiteRepo();
+    const ctx = await setupApp({ siteRepo: fake.service, runAstroCheck: false });
+    try {
+      const id = await ctx.createInReviewGlossario('mais-valia-desligado');
+      const res = await ctx.req(`/api/drafts/${id}/publish`, 'POST');
+      expect(res.status).toBe(200);
+      const call = fake.spies.commitAndPushBranch.mock.calls[0][0] as { runAstroCheck?: boolean };
+      expect(call.runAstroCheck).toBe(false);
+    } finally {
+      ctx.close();
+    }
+  });
+
+  it('falha do astro check → 422 ASTRO_CHECK_FAILED, sem abrir PR e mantendo in_review', async () => {
+    const fake = createFakeSiteRepo({
+      commitAndPushBranch: vi.fn(async () => {
+        throw new AstroCheckError('error: conteúdo inválido em src/content/textos', 120_000);
+      }),
+    });
+    const ctx = await setupApp({ siteRepo: fake.service });
+    try {
+      const id = await ctx.createInReviewGlossario('mais-valia-quebrado');
+      const res = await ctx.req(`/api/drafts/${id}/publish`, 'POST');
+      expect(res.status).toBe(422);
+      const body = (await res.json()) as { error: string; outputSummary?: string };
+      expect(body.error).toBe('ASTRO_CHECK_FAILED');
+      expect(body.outputSummary).toContain('conteúdo inválido');
+
+      // Nenhum PR aberto e status editorial preservado.
+      expect(ctx.githubClient.createPullRequest).not.toHaveBeenCalled();
+      const detail = await ctx.req(`/api/drafts/${id}`);
+      const detailBody = (await detail.json()) as { draft: { status: string } };
+      expect(detailBody.draft.status).toBe('in_review');
+
+      // Falha registrada em audit_logs.
+      const audits = await ctx.db.select().from(auditLogs).all();
+      expect(audits.some((row) => row.action === 'draft.astro_check_failed')).toBe(true);
+    } finally {
+      ctx.close();
+    }
+  });
+});
+
+describe('#45 — webhook GitHub (merge → published)', () => {
+  it('assinar/verificar HMAC-SHA256 corretamente', () => {
+    const body = '{"ok":true}';
+    expect(verifyGitHubSignature(body, signBody(body), WEBHOOK_SECRET)).toBe(true);
+    expect(verifyGitHubSignature(body, signBody(body, 'outro-secret'), WEBHOOK_SECRET)).toBe(false);
+    expect(verifyGitHubSignature(body, undefined, WEBHOOK_SECRET)).toBe(false);
+    expect(verifyGitHubSignature(body, 'sha1=deadbeef', WEBHOOK_SECRET)).toBe(false);
+  });
+
+  it('PR merged transita pr_open → published, grava eventos/auditoria, poda a branch e é idempotente', async () => {
+    const fake = createFakeSiteRepo();
+    const ctx = await setupApp({ siteRepo: fake.service });
+    try {
+      const id = await ctx.createInReviewGlossario('mais-valia-webhook');
+      const publish = await ctx.req(`/api/drafts/${id}/publish`, 'POST');
+      expect(publish.status).toBe(200);
+      const publishBody = (await publish.json()) as { branchName: string };
+      expect(publishBody.branchName).toBe('editorial/glossario-mais-valia-webhook');
+
+      const preRequest = await ctx.db.select().from(publishRequests).all();
+      expect(preRequest).toHaveLength(1);
+      expect(preRequest[0].prStatus).toBe('open');
+      expect(preRequest[0].prNumber).toBe(123);
+
+      const body = prMergedBody(123, publishBody.branchName);
+      const res = await ctx.app.request('/api/webhooks/github', {
+        method: 'POST',
+        headers: webhookHeaders(body),
+        body,
+      });
+      expect(res.status).toBe(200);
+      const json = (await res.json()) as { handled: boolean; status: string; branchPruned: boolean };
+      expect(json.handled).toBe(true);
+      expect(json.status).toBe('published');
+      expect(json.branchPruned).toBe(true);
+
+      // Estado persistido
+      const request = (await ctx.db.select().from(publishRequests).all())[0];
+      expect(request.prStatus).toBe('merged');
+      expect(request.mergedAt).toBeTruthy();
+
+      const detail = await ctx.req(`/api/drafts/${id}`);
+      const detailBody = (await detail.json()) as { draft: { status: string } };
+      expect(detailBody.draft.status).toBe('published');
+
+      const events = (await ctx.db.select().from(revisionEvents).all()).filter(
+        (row) => row.eventType === 'published',
+      );
+      expect(events).toHaveLength(1);
+      expect(events[0].fromStatus).toBe('pr_open');
+      expect(events[0].toStatus).toBe('published');
+
+      // Prune chamado com o branch editorial correto
+      expect(fake.spies.deleteRemoteBranch).toHaveBeenCalledWith(
+        'editorial/glossario-mais-valia-webhook',
+      );
+
+      // Reenvio do GitHub não duplica nada
+      const resend = await ctx.app.request('/api/webhooks/github', {
+        method: 'POST',
+        headers: webhookHeaders(body),
+        body,
+      });
+      expect(resend.status).toBe(200);
+      const resendJson = (await resend.json()) as { idempotent?: boolean; status: string };
+      expect(resendJson.status).toBe('published');
+      expect(resendJson.idempotent).toBe(true);
+      const eventsAfter = (await ctx.db.select().from(revisionEvents).all()).filter(
+        (row) => row.eventType === 'published',
+      );
+      expect(eventsAfter).toHaveLength(1);
+    } finally {
+      ctx.close();
+    }
+  });
+
+  it('não poda branch fora do prefixo editorial mesmo com PR merged', async () => {
+    const fake = createFakeSiteRepo();
+    const ctx = await setupApp({ siteRepo: fake.service });
+    try {
+      const id = await ctx.createInReviewGlossario('mais-valia-sem-poda');
+      await ctx.req(`/api/drafts/${id}/publish`, 'POST');
+
+      const body = prMergedBody(123, 'feature/nao-editorial');
+      const res = await ctx.app.request('/api/webhooks/github', {
+        method: 'POST',
+        headers: webhookHeaders(body),
+        body,
+      });
+      expect(res.status).toBe(200);
+      expect(fake.spies.deleteRemoteBranch).not.toHaveBeenCalled();
+    } finally {
+      ctx.close();
+    }
+  });
+
+  it('rejeita assinatura inválida com 401', async () => {
+    const ctx = await setupApp();
+    try {
+      const body = prMergedBody(999, 'editorial/glossario-x');
+      const res = await ctx.app.request('/api/webhooks/github', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'X-GitHub-Event': 'pull_request',
+          'X-Hub-Signature-256': 'sha256=0000',
+        },
+        body,
+      });
+      expect(res.status).toBe(401);
+    } finally {
+      ctx.close();
+    }
+  });
+
+  it('ignora eventos não relacionados (não-pull_request e PR fechado sem merge)', async () => {
+    const ctx = await setupApp();
+    try {
+      const body = prMergedBody(1, 'editorial/glossario-y');
+      const eventRes = await ctx.app.request('/api/webhooks/github', {
+        method: 'POST',
+        headers: webhookHeaders(body, 'push'),
+        body,
+      });
+      expect(eventRes.status).toBe(202);
+
+      const notMerged = JSON.stringify({
+        action: 'closed',
+        number: 1,
+        pull_request: { number: 1, merged: false, head: { ref: 'editorial/glossario-y' } },
+      });
+      const actionRes = await ctx.app.request('/api/webhooks/github', {
+        method: 'POST',
+        headers: webhookHeaders(notMerged),
+        body: notMerged,
+      });
+      expect(actionRes.status).toBe(202);
+    } finally {
+      ctx.close();
+    }
+  });
+
+  it('responde 503 quando GITHUB_WEBHOOK_SECRET não está configurado', async () => {
+    const { db, close } = createDatabase(':memory:', { initialWebmasterEmail: WEBMASTER });
+    try {
+      const app = createApp({
+        db,
+        nodeEnv: 'production',
+        verifier: async (token) => ({ email: token, sub: token }),
+        githubWebhookSecret: '',
+      });
+      const body = prMergedBody(1, 'editorial/glossario-z');
+      const res = await app.request('/api/webhooks/github', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'X-GitHub-Event': 'pull_request',
+          'X-Hub-Signature-256': signBody(body),
+        },
+        body,
+      });
+      expect(res.status).toBe(503);
+    } finally {
+      close();
+    }
+  });
+});

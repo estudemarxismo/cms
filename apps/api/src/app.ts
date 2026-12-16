@@ -32,6 +32,7 @@ import { createPagesRouter } from './routes/pages.js';
 import { createPublishRouter } from './routes/publish.js';
 import { createSiteContentRouter } from './routes/site-content.js';
 import { createUsersRouter } from './routes/users.js';
+import { createWebhooksRouter } from './routes/webhooks.js';
 import type { AppEnv } from './types.js';
 
 export interface CreateAppOptions {
@@ -43,6 +44,7 @@ export interface CreateAppOptions {
   githubClient?: GitHubPublisherClient;
   runAstroCheck?: boolean;
   mediaDir?: string;
+  githubWebhookSecret?: string;
 }
 
 export function createApp(options: CreateAppOptions = {}) {
@@ -237,6 +239,17 @@ export function createApp(options: CreateAppOptions = {}) {
   );
   app.route('/api/catalog', createCatalogRouter(db));
   app.route('/api/pages', createPagesRouter(db));
+
+  // Webhook GitHub → CMS (Issue #45). PÚBLICO (sem Cloudflare Access): a origem é
+  // validada por assinatura HMAC-SHA256 do próprio GitHub.
+  app.route(
+    '/api/webhooks',
+    createWebhooksRouter({
+      db,
+      siteRepo: options.siteRepo,
+      webhookSecret: options.githubWebhookSecret,
+    }),
+  );
 
   const webDist = resolve(process.cwd(), 'apps/web/dist');
   if (existsSync(webDist)) {

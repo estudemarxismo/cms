@@ -16,7 +16,7 @@ import {
 import { generateUuidV7 } from '../db/uuid.js';
 import type { GitHubPublisherClient } from '../git/github-app.js';
 import { ContentValidationError, serializeContentEntry } from '../git/serializer.js';
-import type { SiteRepoService } from '../git/site-repo.js';
+import { AstroCheckError, EDITORIAL_BRANCH_PREFIX, type SiteRepoService } from '../git/site-repo.js';
 import { findDraftRecordById, recordRevisionEvent } from '../services/content-repository.js';
 import { canPublishViaPullRequest } from '../services/editorial-workflow.js';
 import { validateDraftRecordGraphIntegrity } from '../services/graph-integrity.js';
@@ -117,15 +117,46 @@ export function createPublishRouter(options: PublishRouterOptions) {
     const branchName = `editorial/${parsedType.data}-${record.draft.slug}`;
     const actor = c.get('user');
 
-    const { commitSha } = await options.siteRepo.commitAndPushBranch({
-      branchName,
-      relativePath,
-      fileContent: serialized.content,
-      commitMessage: `content(${parsedType.data}): publica ${record.draft.slug}`,
-      authorName: actor.name,
-      authorEmail: actor.email,
-      runAstroCheck: options.runAstroCheck ?? false,
-    });
+    // Etapa 0.10 (#45): `astro check` LIGADO por padrão, antes de abrir/atualizar o PR.
+    // Só desligamos com `runAstroCheck: false` explícito (env RUN_ASTRO_CHECK=false em dev).
+    const runAstroCheck = options.runAstroCheck ?? true;
+
+    let commitSha: string;
+    try {
+      ({ commitSha } = await options.siteRepo.commitAndPushBranch({
+        branchName,
+        relativePath,
+        fileContent: serialized.content,
+        commitMessage: `content(${parsedType.data}): publica ${record.draft.slug}`,
+        authorName: actor.name,
+        authorEmail: actor.email,
+        runAstroCheck,
+      }));
+    } catch (err) {
+      if (err instanceof AstroCheckError) {
+        // Falha do check NÃO altera o status editorial (a transação ainda não rodou):
+        // o rascunho permanece em `in_review`/`pr_open` e pode ser corrigido e reenviado.
+        await recordAuditLog(options.db, {
+          actorId: actor.id,
+          actorEmail: actor.email,
+          action: 'draft.astro_check_failed',
+          entityType: 'draft',
+          entityId: id,
+          metadata: { branchName, relativePath, timeoutMs: err.timeoutMs },
+        });
+        return c.json(
+          {
+            error: 'ASTRO_CHECK_FAILED',
+            message:
+              'O `astro check` falhou no conteúdo a publicar. Nenhum Pull Request foi aberto. ' +
+              'Corrija os erros e publique novamente.',
+            outputSummary: err.outputSummary,
+          },
+          422,
+        );
+      }
+      throw err;
+    }
 
     const pr = await options.githubClient.createPullRequest({
       title: `[CMS] ${parsedType.data}: ${record.draft.title}`,
@@ -307,8 +338,23 @@ export function createPublishRouter(options: PublishRouterOptions) {
       });
     }
 
+    // Etapa 0.10 (#45) — poda `editorial/<slug>` SOMENTE após merge confirmado.
+    // Falha na limpeza é logada e não invalida a transição para `published`.
+    if (pr.merged && options.siteRepo && latestPr.branchName.startsWith(EDITORIAL_BRANCH_PREFIX)) {
+      try {
+        await options.siteRepo.deleteRemoteBranch(latestPr.branchName);
+      } catch (error) {
+        console.warn(
+          `[publish] falha ao podar branch ${latestPr.branchName} após merge do PR #${pr.number}: ${
+            error instanceof Error ? error.message : String(error)
+          }`,
+        );
+      }
+    }
+
     return c.json({ pr, status: pr.merged ? 'published' : record.draft.status });
   });
 
   return router;
 }
+

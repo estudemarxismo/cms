@@ -62,6 +62,40 @@ inclui auto-referência A→A). Falha → **HTTP 409 `GRAPH_INTEGRITY`** com a l
 (somente leitura). `content_items` sem nenhuma revisão (stubs criados ao referenciar um slug) ficam
 fora do catálogo — é o que torna uma referência "quebrada" detectável.
 
+### Motor de publicação endurecido (Etapa 0.10 / issue #45)
+
+1. **`astro check` ligado por padrão.** Antes de abrir/atualizar o PR, o motor Git roda
+   `npx astro check` no worktree recém-populado (`apps/api/src/git/site-repo.ts`). Timeout
+   configurável por `ASTRO_CHECK_TIMEOUT_MS` (default `120000` ms). Falha → **HTTP 422
+   `ASTRO_CHECK_FAILED`** com `outputSummary` (resumo da saída), sem abrir PR e sem alterar o
+   status editorial (permanece `in_review`/`pr_open`) + registro `draft.astro_check_failed` no
+   `audit_log`. Desligar apenas em ambientes sem a toolchain do site com `RUN_ASTRO_CHECK=false`.
+2. **Webhook GitHub → CMS** (`POST /api/webhooks/github`, rota **pública** — sem Cloudflare
+   Access, autenticada por assinatura). Valida `X-Hub-Signature-256` (HMAC-SHA256 do corpo cru
+   com `GITHUB_WEBHOOK_SECRET`; secret ausente → **503** e rota inativa). No evento
+   `pull_request` `closed` + `merged: true`, localiza o `publish_requests` por `pr_number` (ou
+   `branch_name`) e transita `pr_open → published` **pela máquina de estados**
+   (`editorial-workflow`), gravando `revision_events` (`published`) e `audit_log`
+   (`draft.pr_merged`, `source: github_webhook`). Idempotente: reenvio do GitHub é no-op
+   (não duplica eventos).
+3. **Mutex por `repoPath`** (`withRepoLock` em `site-repo.ts`): operações Git no mesmo clone
+   (`sync`, `commitAndPushBranch`, `deleteRemoteBranch`) são serializadas por caminho, evitando
+   corrida de `git worktree`/índice entre publishes concorrentes. Caminhos distintos seguem
+   concorrentes.
+4. **Prune de `editorial/*`**: após merge confirmado (webhook ou `POST /api/drafts/:id/sync-pr`),
+   a branch remota `editorial/<slug>` é removida com `git push <remote> --delete`. Guarda de
+   prefixo em `deleteRemoteBranch`; falha na limpeza é logada e não invalida o `published`.
+5. **Token do GitHub fora da URL**: a autenticação Git usa `git -c http.extraHeader="AUTHORIZATION:
+   basic <base64>"` (`buildGitAuthArgs`) por invocação, em vez de `https://x-access-token:***@…`.
+   O token nunca é persistido em `.git/config` nem aparece em logs/argv da URL. A URL do remoto
+   permanece limpa.
+
+**Configuração no GitHub App (ação do dono):** em *Settings → Developer settings → GitHub Apps →
+Webhook*, definir a **Webhook URL** `https://central.estudemarxismo.com.br/api/webhooks/github` e
+um **Webhook secret** (o mesmo valor de `GITHUB_WEBHOOK_SECRET` no `.env` do CMS); habilitar os
+eventos **Pull requests**. Enquanto o secret não existir, a rota responde 503 (com log claro) e o
+`sync-pr` manual segue funcionando.
+
 ---
 
 ## 4. Módulos do MVP

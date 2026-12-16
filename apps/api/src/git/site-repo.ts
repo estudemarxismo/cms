@@ -12,6 +12,98 @@ import { parseMdxDocument } from './serializer.js';
 
 const execFileAsync = promisify(execFile);
 
+/** Timeout padrão do `astro check` (2 min) — sobrescrevível via `ASTRO_CHECK_TIMEOUT_MS`. */
+export const DEFAULT_ASTRO_CHECK_TIMEOUT_MS = 120_000;
+
+/** Prefixo canônico das branches editoriais criadas pelo CMS. */
+export const EDITORIAL_BRANCH_PREFIX = 'editorial/';
+
+/** resolve o timeout do `astro check`, ignorando valores inválidos (<= 0 / não numéricos). */
+export function resolveAstroCheckTimeoutMs(
+  raw: string | undefined = process.env.ASTRO_CHECK_TIMEOUT_MS,
+): number {
+  const parsed = Number(raw);
+  return Number.isFinite(parsed) && parsed > 0
+    ? Math.floor(parsed)
+    : DEFAULT_ASTRO_CHECK_TIMEOUT_MS;
+}
+
+/**
+ * Falha do `astro check` no motor de publish. `outputSummary` carrega um resumo
+ * (head) da saída do check para aparecer na mensagem de erro da API sem inundar
+ * o cliente com centenas de linhas.
+ */
+export class AstroCheckError extends Error {
+  readonly outputSummary: string;
+  readonly timeoutMs: number;
+
+  constructor(outputSummary: string, timeoutMs: number) {
+    super(`astro check falhou (timeout: ${timeoutMs}ms).\n${outputSummary}`);
+    this.name = 'AstroCheckError';
+    this.outputSummary = outputSummary;
+    this.timeoutMs = timeoutMs;
+  }
+}
+
+/** Resume a saída (stdout+stderr) do check, limitando o número de linhas. */
+export function formatAstroCheckOutput(
+  stdout: string | undefined,
+  stderr: string | undefined,
+  fallback: string,
+  maxLines = 40,
+): string {
+  const raw = [stdout, stderr]
+    .filter((part): part is string => Boolean(part && part.trim()))
+    .join('\n')
+    .trim();
+  const body = raw || fallback;
+  const lines = body.split('\n');
+  if (lines.length <= maxLines) return body;
+  return [...lines.slice(0, maxLines), `... (${lines.length - maxLines} linhas omitidas)`].join('\n');
+}
+
+/**
+ * Argumentos globais de autenticação Git SEM embutir o token na URL.
+ *
+ * A URL do remoto permanece limpa (`https://github.com/...`), então o token
+ * nunca é persistido em `.git/config` nem aparece em logs de erro do git
+ * (que imprimem a URL). O header HTTP `AUTHORIZATION` é passado por `-c`
+ * apenas nesta invocação do processo git.
+ */
+export function buildGitAuthArgs(remoteUrl: string, token?: string): string[] {
+  if (!token || !remoteUrl.startsWith('https://')) {
+    return [];
+  }
+  const basic = Buffer.from(`x-access-token:${token}`, 'utf-8').toString('base64');
+  return ['-c', `http.extraHeader=AUTHORIZATION: basic ${basic}`];
+}
+
+/**
+ * Mutex por caminho de clone (Issue #45).
+ *
+ * Operações Git no mesmo repositório (`worktree add`, índice, `fetch`) não são
+ * seguras em paralelo. Cada `repoPath` tem sua própria fila de promises: uma
+ * operação só começa quando a anterior da MESMA chave termina. Repositórios
+ * distintos seguem concorrentes.
+ */
+const repoOperationQueues = new Map<string, Promise<unknown>>();
+
+export function withRepoLock<T>(repoPath: string, task: () => Promise<T>): Promise<T> {
+  const key = repoPath;
+  const previous = repoOperationQueues.get(key) ?? Promise.resolve();
+  // `then(task, task)` garante que a tarefa roda mesmo se a anterior falhar.
+  const result = previous.then(task, task);
+  const tail = result.then(
+    () => undefined,
+    () => undefined,
+  );
+  repoOperationQueues.set(key, tail);
+  tail.then(() => {
+    if (repoOperationQueues.get(key) === tail) repoOperationQueues.delete(key);
+  });
+  return result;
+}
+
 export interface SiteContentSummary {
   type: SiteContentType;
   slug: string;
@@ -30,6 +122,10 @@ export interface SiteRepoOptions {
   remoteUrl: string;
   baseBranch?: string;
   getAuthToken?: () => Promise<string>;
+  /** Timeout do `astro check`; default `resolveAstroCheckTimeoutMs()`. */
+  astroCheckTimeoutMs?: number;
+  /** Injeção para testes: substitui a execução real de `npx astro check`. */
+  astroCheckRunner?: (cwd: string, timeoutMs: number) => Promise<void>;
 }
 
 export interface CommitBranchOptions {
@@ -40,16 +136,6 @@ export interface CommitBranchOptions {
   authorName: string;
   authorEmail: string;
   runAstroCheck?: boolean;
-}
-
-function withTokenInHttpsUrl(remoteUrl: string, token?: string): string {
-  if (!token || !remoteUrl.startsWith('https://')) {
-    return remoteUrl;
-  }
-  const url = new URL(remoteUrl);
-  url.username = 'x-access-token';
-  url.password = token;
-  return url.toString();
 }
 
 function collectFilesRecursive(dir: string, extensions: string[]): string[] {
@@ -75,13 +161,17 @@ export class SiteRepoService {
   readonly repoPath: string;
   readonly remoteUrl: string;
   readonly baseBranch: string;
+  readonly astroCheckTimeoutMs: number;
   private readonly getAuthToken?: () => Promise<string>;
+  private readonly astroCheckRunner?: (cwd: string, timeoutMs: number) => Promise<void>;
 
   constructor(options: SiteRepoOptions) {
     this.repoPath = options.repoPath;
     this.remoteUrl = options.remoteUrl;
     this.baseBranch = options.baseBranch ?? 'main';
     this.getAuthToken = options.getAuthToken;
+    this.astroCheckTimeoutMs = options.astroCheckTimeoutMs ?? resolveAstroCheckTimeoutMs();
+    this.astroCheckRunner = options.astroCheckRunner;
   }
 
   private async runGit(args: string[], cwd = this.repoPath): Promise<string> {
@@ -92,25 +182,33 @@ export class SiteRepoService {
     return stdout.trim();
   }
 
-  async sync(): Promise<{ headSha: string }> {
+  /** Como `runGit`, mas injetando o header de autenticação (token fora da URL). */
+  private async runGitRemote(args: string[], cwd = this.repoPath): Promise<string> {
     const token = this.getAuthToken ? await this.getAuthToken() : undefined;
-    const authRemote = withTokenInHttpsUrl(this.remoteUrl, token);
+    const authArgs = buildGitAuthArgs(this.remoteUrl, token);
+    return this.runGit([...authArgs, ...args], cwd);
+  }
 
+  private async syncInternal(): Promise<{ headSha: string }> {
     if (!existsSync(join(this.repoPath, '.git'))) {
       mkdirSync(dirname(this.repoPath), { recursive: true });
-      await this.runGit(['clone', '--branch', this.baseBranch, authRemote, this.repoPath], dirname(this.repoPath));
-      if (token) {
-        // Nunca persiste o token efêmero em .git/config
-        await this.runGit(['remote', 'set-url', 'origin', this.remoteUrl]);
-      }
+      // O remoto clonado é a URL limpa: nenhum token é persistido em .git/config.
+      await this.runGitRemote(
+        ['clone', '--branch', this.baseBranch, this.remoteUrl, this.repoPath],
+        dirname(this.repoPath),
+      );
     } else {
-      await this.runGit(['fetch', authRemote, this.baseBranch]);
+      await this.runGitRemote(['fetch', this.remoteUrl, this.baseBranch]);
       await this.runGit(['checkout', this.baseBranch]);
       await this.runGit(['reset', '--hard', 'FETCH_HEAD']);
     }
 
     const headSha = await this.runGit(['rev-parse', 'HEAD']);
     return { headSha };
+  }
+
+  async sync(): Promise<{ headSha: string }> {
+    return withRepoLock(this.repoPath, () => this.syncInternal());
   }
 
   listContent(type: SiteContentType): SiteContentSummary[] {
@@ -158,54 +256,99 @@ export class SiteRepoService {
     };
   }
 
-  async commitAndPushBranch(options: CommitBranchOptions): Promise<{ commitSha: string; branchName: string }> {
-    if (!existsSync(join(this.repoPath, '.git'))) {
-      await this.sync();
+  /** Executa `astro check` no worktree recém-populado. Lança `AstroCheckError` em falha. */
+  private async runAstroCheckIn(worktreeDir: string): Promise<void> {
+    const timeout = this.astroCheckTimeoutMs;
+    if (this.astroCheckRunner) {
+      return this.astroCheckRunner(worktreeDir, timeout);
     }
 
-    const worktreeDir = mkdtempSync(join(tmpdir(), 'estudemarxismo-wt-'));
     try {
-      await this.runGit(['worktree', 'add', '-B', options.branchName, worktreeDir, this.baseBranch]);
-
-      const targetFullPath = join(worktreeDir, options.relativePath);
-      mkdirSync(dirname(targetFullPath), { recursive: true });
-      writeFileSync(targetFullPath, options.fileContent, 'utf-8');
-
-      if (options.runAstroCheck) {
-        await execFileAsync('npx', ['astro', 'check'], { cwd: worktreeDir });
-      }
-
-      await this.runGit(['add', options.relativePath], worktreeDir);
-      await this.runGit(
-        [
-          '-c',
-          `user.name=${options.authorName}`,
-          '-c',
-          `user.email=${options.authorEmail}`,
-          'commit',
-          '-m',
-          options.commitMessage,
-        ],
-        worktreeDir,
-      );
-
-      const commitSha = await this.runGit(['rev-parse', 'HEAD'], worktreeDir);
-      const token = this.getAuthToken ? await this.getAuthToken() : undefined;
-      const authRemote = withTokenInHttpsUrl(this.remoteUrl, token);
-
-      await this.runGit(
-        ['push', '--force-with-lease', authRemote, `HEAD:refs/heads/${options.branchName}`],
-        worktreeDir,
-      );
-
-      return { commitSha, branchName: options.branchName };
-    } finally {
-      try {
-        await this.runGit(['worktree', 'remove', '--force', worktreeDir]);
-      } catch {
-        // Fallback se o worktree já tiver sido limpo ou não criado
-      }
-      rmSync(worktreeDir, { recursive: true, force: true });
+      await execFileAsync('npx', ['astro', 'check'], {
+        cwd: worktreeDir,
+        timeout,
+        maxBuffer: 10 * 1024 * 1024,
+        env: { ...process.env, GIT_TERMINAL_PROMPT: '0' },
+      });
+    } catch (error) {
+      const err = error as {
+        stdout?: string;
+        stderr?: string;
+        message?: string;
+        killed?: boolean;
+      };
+      const fallback = err.killed
+        ? `Processo excedeu o timeout de ${timeout}ms e foi encerrado.`
+        : (err.message ?? 'Erro desconhecido ao executar astro check.');
+      throw new AstroCheckError(formatAstroCheckOutput(err.stdout, err.stderr, fallback), timeout);
     }
+  }
+
+  async commitAndPushBranch(options: CommitBranchOptions): Promise<{ commitSha: string; branchName: string }> {
+    return withRepoLock(this.repoPath, async () => {
+      if (!existsSync(join(this.repoPath, '.git'))) {
+        await this.syncInternal();
+      }
+
+      const worktreeDir = mkdtempSync(join(tmpdir(), 'estudemarxismo-wt-'));
+      try {
+        await this.runGit(['worktree', 'add', '-B', options.branchName, worktreeDir, this.baseBranch]);
+
+        const targetFullPath = join(worktreeDir, options.relativePath);
+        mkdirSync(dirname(targetFullPath), { recursive: true });
+        writeFileSync(targetFullPath, options.fileContent, 'utf-8');
+
+        if (options.runAstroCheck) {
+          await this.runAstroCheckIn(worktreeDir);
+        }
+
+        await this.runGit(['add', options.relativePath], worktreeDir);
+        await this.runGit(
+          [
+            '-c',
+            `user.name=${options.authorName}`,
+            '-c',
+            `user.email=${options.authorEmail}`,
+            'commit',
+            '-m',
+            options.commitMessage,
+          ],
+          worktreeDir,
+        );
+
+        const commitSha = await this.runGit(['rev-parse', 'HEAD'], worktreeDir);
+
+        // Push autenticado por header HTTP efêmero — o token NUNCA entra na URL
+        // nem é persistido em .git/config (Issue #45).
+        await this.runGitRemote(
+          ['push', '--force-with-lease', this.remoteUrl, `HEAD:refs/heads/${options.branchName}`],
+          worktreeDir,
+        );
+
+        return { commitSha, branchName: options.branchName };
+      } finally {
+        try {
+          await this.runGit(['worktree', 'remove', '--force', worktreeDir]);
+        } catch {
+          // Fallback se o worktree já tiver sido limpo ou não criado
+        }
+        rmSync(worktreeDir, { recursive: true, force: true });
+      }
+    });
+  }
+
+  /**
+   * Remove a branch remota `editorial/<slug>` (Issue #45). Nunca toca em branches
+   * fora do prefixo `editorial/`. Deve ser chamada APENAS quando já houver merge
+   * confirmado — o guard de "somente se merged" mora no chamador (webhook/sync-pr).
+   */
+  async deleteRemoteBranch(branchName: string): Promise<boolean> {
+    if (!branchName.startsWith(EDITORIAL_BRANCH_PREFIX)) {
+      return false;
+    }
+    return withRepoLock(this.repoPath, async () => {
+      await this.runGitRemote(['push', this.remoteUrl, '--delete', branchName]);
+      return true;
+    });
   }
 }

@@ -7,7 +7,7 @@ import { createCloudflareAccessVerifier } from './auth/cloudflare-access.js';
 import { enforceProductionBoot } from './config/boot-guard.js';
 import { createDatabase } from './db/client.js';
 import { createGitHubAppClient } from './git/github-app.js';
-import { SiteRepoService } from './git/site-repo.js';
+import { SiteRepoService, resolveAstroCheckTimeoutMs } from './git/site-repo.js';
 
 const apiPackageDir = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const invokeCwd = process.env.INIT_CWD?.trim() || process.cwd();
@@ -69,6 +69,7 @@ const siteRepo = new SiteRepoService({
   repoPath: siteRepoPath,
   remoteUrl: siteRepoRemote,
   getAuthToken: githubClient ? () => githubClient.getInstallationToken() : undefined,
+  astroCheckTimeoutMs: resolveAstroCheckTimeoutMs(),
 });
 
 const app = createApp({
@@ -78,7 +79,10 @@ const app = createApp({
   devAuthEmail: process.env.DEV_AUTH_EMAIL,
   siteRepo,
   githubClient,
-  runAstroCheck: process.env.RUN_ASTRO_CHECK === 'true',
+  // Etapa 0.10 (#45): `astro check` LIGADO por padrão. Desligue explicitamente com
+  // RUN_ASTRO_CHECK=false (ex.: ambiente de desenvolvimento sem toolchain do site).
+  runAstroCheck: process.env.RUN_ASTRO_CHECK !== 'false',
+  githubWebhookSecret: process.env.GITHUB_WEBHOOK_SECRET,
   mediaDir,
 });
 

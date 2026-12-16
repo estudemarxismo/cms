@@ -100,6 +100,8 @@ describe('Fase 1.3 & 1.4 — Clone Git local, validação Zod, GitHub App e aber
       verifier: async (token) => ({ email: token, sub: token }),
       siteRepo,
       githubClient,
+      // Este teste exercita o fluxo Git/PR, não o toolchain Astro do site real.
+      runAstroCheck: false,
     });
 
     const req = (path: string, email: string, method = 'GET', body?: unknown) =>
