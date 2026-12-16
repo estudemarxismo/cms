@@ -51,6 +51,17 @@ flowchart LR
 2. **Em revisão (`in_review`)** — revisor visualiza o *Live Preview* fiel e o diff contra `main`.
 3. **Aprovado (`pr_open` / `published`)** — backend cria branch `editorial/<tipo>-<slug>`, gera os arquivos `.mdx`/`.json`, valida com Zod/`astro check` e abre Pull Request (ou realiza merge direto, se configurado para o papel) em `estudemarxismo/site`, acionando o CI + Deploy automático.
 
+### Gate de integridade do Grafo de Conhecimento (Etapa 0.8 / issue #43)
+Antes de criar branch/PR no `site`, o backend roda o validador referencial do grafo
+(`apps/api/src/services/graph-integrity.ts`) sobre o catálogo do SQLite + a revisão em edição.
+As mesmas 4 regras do build do site (`site/src/lib/content-graph.ts` → `assertValidKnowledgeGraph`)
+são aplicadas no CMS: referência para slug inexistente, `conceitos_chave` que não aponta para
+`glossario`, slug duplicado entre as 5 coleções e ciclo de pré-requisitos (DFS de 3 cores,
+inclui auto-referência A→A). Falha → **HTTP 409 `GRAPH_INTEGRITY`** com a lista de problemas e
+**nada é enviado ao Git**. O editor consulta o mesmo payload via `POST /api/drafts/:id/validate-graph`
+(somente leitura). `content_items` sem nenhuma revisão (stubs criados ao referenciar um slug) ficam
+fora do catálogo — é o que torna uma referência "quebrada" detectável.
+
 ---
 
 ## 4. Módulos do MVP

@@ -30,6 +30,7 @@ import {
 } from '../db/schema.js';
 import { generateUuidV7 } from '../db/uuid.js';
 import { canEditRevision, canTransitionStatus } from '../services/editorial-workflow.js';
+import { validateDraftRecordGraphIntegrity } from '../services/graph-integrity.js';
 import {
   findDraftRecordById,
   hydrateContentRevisionsAsDrafts,
@@ -558,6 +559,42 @@ export function createDraftsRouter(db: CmsDatabase) {
       draft: record.draft,
       events,
     });
+  });
+
+  // Etapa 0.8 (#43) — validação referencial do Grafo de Conhecimento para o editor.
+  // Somente leitura: não grava nada, apenas devolve o mesmo relatório que o gate do
+  // `/publish` usa, permitindo à UI mostrar os erros antes da publicação.
+  router.post('/:id/validate-graph', async (c) => {
+    const user = c.get('user');
+    const id = c.req.param('id');
+    const record = await findDraftRecordById(db, id);
+
+    if (!record || record.draft.deletedAt) {
+      return c.json({ error: 'DRAFT_NOT_FOUND', message: 'Rascunho não encontrado.' }, 404);
+    }
+
+    if (user.role === 'escritor' && record.draft.authorId !== user.id) {
+      return c.json({ error: 'FORBIDDEN_DRAFT', message: 'Acesso negado a este rascunho.' }, 403);
+    }
+
+    if (record.kind !== 'content' || !isContentType(record.draft.targetType)) {
+      return c.json(
+        {
+          error: 'UNSUPPORTED_VALIDATION_TARGET',
+          message:
+            'A validação do Grafo de Conhecimento se aplica apenas às coleções editoriais.',
+        },
+        400,
+      );
+    }
+
+    const report = await validateDraftRecordGraphIntegrity(db, {
+      slug: record.draft.slug,
+      targetType: record.draft.targetType,
+      payload: record.draft.payload,
+    });
+
+    return c.json(report);
   });
 
   router.patch('/:id', async (c) => {

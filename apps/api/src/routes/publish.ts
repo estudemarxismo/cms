@@ -19,6 +19,7 @@ import { ContentValidationError, serializeContentEntry } from '../git/serializer
 import type { SiteRepoService } from '../git/site-repo.js';
 import { findDraftRecordById, recordRevisionEvent } from '../services/content-repository.js';
 import { canPublishViaPullRequest } from '../services/editorial-workflow.js';
+import { validateDraftRecordGraphIntegrity } from '../services/graph-integrity.js';
 import type { AppEnv } from '../types.js';
 
 export interface PublishRouterOptions {
@@ -58,6 +59,30 @@ export function createPublishRouter(options: PublishRouterOptions) {
     const statusCheck = canPublishViaPullRequest(record.draft.status);
     if (!statusCheck.allowed) {
       return c.json({ error: 'INVALID_STATUS_TRANSITION', message: statusCheck.reason }, 409);
+    }
+
+    // Etapa 0.8 (#43) — Gate do Grafo de Conhecimento. A validação referencial roda
+    // ANTES de qualquer escrita no Git/GitHub (branch, worktree, PR). Um draft
+    // "válido" no CMS que referencie slug inexistente, aponte `conceitos_chave`
+    // para não-glossário, duplique namespace ou crie ciclo de pré-requisitos
+    // quebraria o build do site — então rejeitamos com 409 GRAPH_INTEGRITY e a
+    // lista de problemas, sem tocar no repositório. A checagem precede a de
+    // configuração do publicador para ser observável mesmo com o motor Git desligado.
+    const graphReport = await validateDraftRecordGraphIntegrity(options.db, {
+      slug: record.draft.slug,
+      targetType: parsedType.data,
+      payload: record.draft.payload,
+    });
+    if (!graphReport.ok) {
+      return c.json(
+        {
+          error: 'GRAPH_INTEGRITY',
+          message:
+            'O Grafo de Conhecimento possui referências inválidas. Corrija os problemas antes de publicar.',
+          errors: graphReport.errors,
+        },
+        409,
+      );
     }
 
     if (!options.siteRepo || !options.githubClient) {
