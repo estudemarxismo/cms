@@ -10,6 +10,7 @@ Este diretório reúne as definições globais consolidadas de arquitetura, mode
 | [identidade-visual-estudio-modular.md](./identidade-visual-estudio-modular.md) | Diretrizes de interface e identidade visual (*Estúdio Modular* / Conceito 3). |
 | [auditoria-ux-formularios.md](./auditoria-ux-formularios.md) | Auditoria de UX de formulários, acessibilidade, validação e especificação dos lotes P0/P1/P2. |
 | [padroes-componentes-e-decisoes.md](./padroes-componentes-e-decisoes.md) | Inventário de `components/forms/*` e decisões consolidadas de criação, salvamento, teclado (`Esc`) e autenticação (`#31`, `#34`, `#35`). |
+| [RECONSTRUCAO.md](./RECONSTRUCAO.md) | Guia de reconstrução do CMS **do zero ao deploy**: pré-requisitos, setup local, tabela de envs, estrutura, fluxo Git/PR, autenticação, deploy e troubleshooting. |
 
 ## ADRs (Architecture Decision Records)
 
