@@ -36,6 +36,10 @@ CMS estiver em beta — ver
 
 <!-- Mudanças em funcionalidades existentes. -->
 
+- chore(deps): bump `@hono/node-server` 1.19.19 → 1.19.20 (pin exato) — corrige
+  *Host header spoofing* percent-encoded sob proxy (GHSA-9p9w-j23h-x3px) e o
+  bypass de middleware em dot-segments, relevantes atrás do `cloudflared`.
+
 ### Fixed
 
 <!-- Correções de bugs. -->
