@@ -4,6 +4,7 @@ import {
   ArchiveRestore,
   BookOpen,
   CheckCircle2,
+  ChevronDown,
   ClipboardCheck,
   Eye,
   FileEdit,
@@ -52,7 +53,7 @@ import {
   buildDescribedBy,
 } from './components/forms/index.js';
 import { ToastProvider, useToast } from './components/ToastProvider.js';
-import { ApiError, cmsApi, onAuthFailure, type DraftListItem } from './lib/api.js';
+import { ApiError, DRAFTS_PAGE_SIZE, cmsApi, onAuthFailure, type DraftListItem } from './lib/api.js';
 import { isPrimaryActionShortcut } from './lib/shortcuts.js';
 
 // Fase 4.7 (#57) — code-splitting do chunk inicial (entry).
@@ -149,6 +150,12 @@ function AppShell() {
   // Estado do dashboard editorial
   const [drafts, setDrafts] = useState<DraftListItem[]>([]);
   const [loadingDrafts, setLoadingDrafts] = useState(false);
+  // Paginação incremental da lista (Issue #70): `loadingMoreDrafts` cobre o rodapé
+  // "Carregar mais"; `draftsHasMore` indica se a última página veio cheia (pode haver
+  // mais); `draftsOffset` é o cursor de offset já consumido do backend.
+  const [loadingMoreDrafts, setLoadingMoreDrafts] = useState(false);
+  const [draftsHasMore, setDraftsHasMore] = useState(false);
+  const [draftsOffset, setDraftsOffset] = useState(0);
   const [searchQuery, setSearchQuery] = useState('');
   const [typeFilter, setTypeFilter] = useState<string>('all');
   const [categoryFilter, setCategoryFilter] = useState<string>('all');
@@ -199,6 +206,8 @@ function AppShell() {
       setSessionChecked(true);
       closeActiveDraft();
       setDrafts([]);
+      setDraftsHasMore(false);
+      setDraftsOffset(0);
       setDashboardError(null);
       setHistoryTarget(null);
       setConfirmDeleteId(null);
@@ -348,18 +357,59 @@ function AppShell() {
     setLoadingDrafts(true);
     setDashboardError(null);
     try {
+      // Issue #70: a listagem é paginada. A UI envia `limit`/`offset` explícitos
+      // (primeira página começa em 0) para não depender do default do backend.
       const res = await cmsApi.listDrafts({
         mine: activeSection === 'drafts' ? true : undefined,
         status: activeSection === 'review' ? 'in_review' : undefined,
         onlyDeleted: viewingDeletedDrafts ? true : undefined,
+        limit: DRAFTS_PAGE_SIZE,
+        offset: 0,
       });
       setDrafts(res.drafts);
+      setDraftsOffset(res.drafts.length);
+      setDraftsHasMore(res.drafts.length === DRAFTS_PAGE_SIZE);
     } catch (err) {
       setDashboardError(err instanceof Error ? err.message : 'Falha ao carregar rascunhos.');
+      setDraftsHasMore(false);
     } finally {
       setLoadingDrafts(false);
     }
   }, [session, activeSection, viewingDeletedDrafts]);
+
+  /**
+   * Carrega a próxima página de rascunhos (rodapé "Carregar mais") e a acrescenta à
+   * lista atual, deduplicando por id. O cursor (`offset`) avança pelo tamanho da
+   * página efetivamente retornada, e `hasMore` é `true` apenas quando a página veio
+   * cheia (pode haver itens além dos devolvidos).
+   */
+  const loadMoreDrafts = useCallback(async () => {
+    if (!session || loadingMoreDrafts || !draftsHasMore) return;
+    setLoadingMoreDrafts(true);
+    setDashboardError(null);
+    try {
+      const res = await cmsApi.listDrafts({
+        mine: activeSection === 'drafts' ? true : undefined,
+        status: activeSection === 'review' ? 'in_review' : undefined,
+        onlyDeleted: viewingDeletedDrafts ? true : undefined,
+        limit: DRAFTS_PAGE_SIZE,
+        offset: draftsOffset,
+      });
+      setDrafts((prev) => {
+        const seen = new Set(prev.map((item) => item.id));
+        const next = res.drafts.filter((item) => !seen.has(item.id));
+        return [...prev, ...next];
+      });
+      setDraftsOffset((prev) => prev + res.drafts.length);
+      setDraftsHasMore(res.drafts.length === DRAFTS_PAGE_SIZE);
+    } catch (err) {
+      setDashboardError(
+        err instanceof Error ? err.message : 'Falha ao carregar mais rascunhos.',
+      );
+    } finally {
+      setLoadingMoreDrafts(false);
+    }
+  }, [session, activeSection, viewingDeletedDrafts, draftsOffset, draftsHasMore, loadingMoreDrafts]);
 
   useEffect(() => {
     if (session && (activeSection === 'drafts' || activeSection === 'review')) {
@@ -1598,6 +1648,29 @@ function AppShell() {
                     );
                   })}
                 </ul>
+              )}
+
+              {!loadingDrafts && draftsHasMore && (
+                <div
+                  data-testid="drafts-pagination"
+                  className="flex flex-col items-center gap-1.5 border-t border-[var(--border-hairline)] px-5 py-3.5"
+                >
+                  <button
+                    type="button"
+                    data-testid="load-more-drafts"
+                    disabled={loadingMoreDrafts}
+                    aria-label="Carregar mais rascunhos"
+                    onClick={() => void loadMoreDrafts()}
+                    className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--border-control)] bg-[var(--surface-pure)] px-4 py-2 text-xs font-semibold text-[var(--ink)] transition-colors hover:border-[var(--accent)] hover:text-[var(--accent)] disabled:opacity-60"
+                  >
+                    <ChevronDown className="h-3.5 w-3.5" aria-hidden="true" />
+                    {loadingMoreDrafts ? 'Carregando...' : 'Carregar mais rascunhos'}
+                  </button>
+                  <p className="text-[11px] text-[var(--ink-muted)]" aria-live="polite">
+                    Exibindo {drafts.length} {drafts.length === 1 ? 'rascunho' : 'rascunhos'} · há
+                    mais itens neste acervo
+                  </p>
+                </div>
               )}
             </div>
           </div>

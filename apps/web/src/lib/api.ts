@@ -21,6 +21,14 @@ import { detectMediaDescriptor } from '@estudemarxismo/shared';
 export type DraftListItem = Omit<Draft, 'bodyMdx'>;
 
 /**
+ * Tamanho de página usado pela UI nas listagens paginadas do CMS (Issue #70 /
+ * Fase 6). Coincide com o `DEFAULT_LIMIT` do backend (`apps/api/src/http/pagination.ts`),
+ * mas é enviado **explicitamente** como `limit` para que a paginação incremental
+ * ("Carregar mais") funcione de forma determinística. O backend faz clamp em `1..500`.
+ */
+export const DRAFTS_PAGE_SIZE = 100;
+
+/**
  * Resumo de um item de conteúdo do site (`GET /api/site/content/:type`). */
 export interface SiteContentSummary {
   type: ContentType;
@@ -243,6 +251,35 @@ export async function readImageDimensions(
 }
 
 /**
+ * Monta a query string de `GET /api/drafts` (filtros + paginação). Extraído para
+ * manter `listDrafts` simples (regra de complexidade do ESLint; Fase 6 / #70).
+ */
+function buildDraftsQuery(params?: {
+  status?: EditorialStatus;
+  targetType?: string;
+  mine?: boolean;
+  onlyDeleted?: boolean;
+  includeDeleted?: boolean;
+  limit?: number;
+  offset?: number;
+}): string {
+  const qs = new URLSearchParams();
+  // Só inclui o parâmetro quando ele é relevante (não-undefined/vazio/false).
+  const set = (key: string, value: string | number | boolean | undefined) => {
+    if (value !== undefined && value !== false && value !== '') qs.set(key, String(value));
+  };
+  set('status', params?.status);
+  set('targetType', params?.targetType);
+  set('mine', params?.mine);
+  set('onlyDeleted', params?.onlyDeleted);
+  set('includeDeleted', params?.includeDeleted);
+  set('limit', params?.limit);
+  set('offset', params?.offset);
+  const encoded = qs.toString();
+  return encoded ? `?${encoded}` : '';
+}
+
+/**
  * Cliente tipado da API do CMS: um método por endpoint, todos devolvendo as
  * formas de resposta já usadas pelas telas. Erros viram `ApiError` (disparando
  * `onAuthFailure` em sessão inválida, exceto o `dev-login`).
@@ -282,14 +319,12 @@ export const cmsApi = {
     mine?: boolean;
     onlyDeleted?: boolean;
     includeDeleted?: boolean;
+    /** Máximo de itens por página (`1..500`; default do backend: 100). */
+    limit?: number;
+    /** Itens ignorados a partir do início (`>= 0`). */
+    offset?: number;
   }) => {
-    const qs = new URLSearchParams();
-    if (params?.status) qs.set('status', params.status);
-    if (params?.targetType) qs.set('targetType', params.targetType);
-    if (params?.mine) qs.set('mine', 'true');
-    if (params?.onlyDeleted) qs.set('onlyDeleted', 'true');
-    if (params?.includeDeleted) qs.set('includeDeleted', 'true');
-    const suffix = qs.toString() ? `?${qs.toString()}` : '';
+    const suffix = buildDraftsQuery(params);
     return requestJson<{ drafts: DraftListItem[] }>(`/api/drafts${suffix}`);
   },
   getDraft: (id: string) =>
