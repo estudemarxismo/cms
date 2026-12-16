@@ -1,5 +1,6 @@
 import type { MigrationDefinition } from './types.js';
 
+/** DDL completa do esquema relacional 4FN (48 tabelas, 5 domínios) da migração 0001. */
 export const NORMALIZED_SCHEMA_SQL = `
 -- =============================================================================
 -- DOMÍNIO 1: IDENTIDADE, RBAC, AUDITORIA & OPERAÇÕES (6 tabelas)
@@ -804,6 +805,7 @@ CREATE TABLE IF NOT EXISTS site_settings (
 ) STRICT;
 `;
 
+/** Migração 0001: cria o esquema normalizado base (executa `NORMALIZED_SCHEMA_SQL`). */
 export const migration0001NormalizedSchema: MigrationDefinition = {
   version: '0001',
   name: 'normalized_schema_48_tables_bcnf_4fn',

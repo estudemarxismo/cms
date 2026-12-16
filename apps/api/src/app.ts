@@ -40,7 +40,13 @@ import { createWebhooksRouter } from './routes/webhooks.js';
 import type { AppEnv } from './types.js';
 import { buildVersionInfo } from './version.js';
 
+/**
+ * Dependências injetáveis da aplicação Hono. Todas opcionais: em testes sem
+ * `db`, `createApp` sobe um SQLite `:memory:`; sem `siteRepo`/`githubClient` as
+ * rotas de publicação degradam para operações locais.
+ */
 export interface CreateAppOptions {
+  /** Banco SQLite/Drizzle; default: `:memory:` (usado em testes). */
   db?: CmsDatabase;
   verifier?: AccessTokenVerifier;
   nodeEnv?: string;
@@ -61,6 +67,22 @@ export interface CreateAppOptions {
   alertSink?: AlertSink;
 }
 
+/**
+ * Monta a aplicação Hono do CMS: middlewares globais (observabilidade, error
+ * boundary), endpoints públicos e os routers autenticados.
+ *
+ * Rotas públicas: `GET /api/health`, `GET /api/version`, `GET /api/meta`,
+ * `GET /api/auth/config`, `POST /api/auth/logout`, `POST /api/auth/dev-login` e
+ * `POST /api/webhooks/*`. Demais rotas passam pelo `createAuthMiddleware`.
+ *
+ * @param options Dependências injetáveis (banco, verificador, site repo, logger, alert sink…).
+ * @returns Instância `Hono<AppEnv>` pronta para `serve()`.
+ * @example
+ * ```ts
+ * GET /api/health  → 200 { "status":"ok", "checks":{ "db":{…}, "wal":{…} } }
+ * GET /api/version → 200 { "version":"0.1.0", "commit":"1577e3d", "env":"production" }
+ * ```
+ */
 export function createApp(options: CreateAppOptions = {}) {
   const app = new Hono<AppEnv>();
   const fallbackContext = options.db ? undefined : createDatabase(':memory:');

@@ -47,6 +47,13 @@ import {
 } from '../db/schema.js';
 import { generateUuidV7 } from '../db/uuid.js';
 
+/**
+ * Gera um slug estável a partir de texto livre (sem acentos, minúsculo, hífens).
+ *
+ * @param raw Texto de entrada.
+ * @param fallback Valor usado quando o slug fica vazio; default `'item'`.
+ * @returns Slug normalizado (máx. 80 caracteres).
+ */
 export function slugifyIdentifier(raw: string, fallback = 'item'): string {
   const slug = raw
     .normalize('NFD')
@@ -58,10 +65,25 @@ export function slugifyIdentifier(raw: string, fallback = 'item'): string {
   return slug || fallback;
 }
 
+/**
+ * Type guard que confirma se `value` é um `ContentType` válido.
+ *
+ * @param value Valor a checar.
+ * @returns `true` quando `value` é um tipo de conteúdo conhecido.
+ */
 export function isContentType(value: string): value is ContentType {
   return (CONTENT_TYPES as readonly string[]).includes(value);
 }
 
+/**
+ * Resolve o id de uma categoria pelo slug, caindo na categoria padrão
+ * `materialismo-historico` quando o slug é vazio/inexistente.
+ *
+ * @param db Banco do CMS.
+ * @param rawSlug Slug (de valor desconhecido) vindo do payload.
+ * @returns Id da categoria resolvida.
+ * @throws Error quando nem a categoria padrão existe no banco.
+ */
 export async function resolveCategoryIdBySlug(db: CmsDatabase, rawSlug: unknown): Promise<string> {
   const candidate =
     typeof rawSlug === 'string' && rawSlug.trim() ? rawSlug.trim() : 'materialismo-historico';
@@ -141,6 +163,16 @@ export async function resolveOrCreateSourceId(
   return resolved.id;
 }
 
+/**
+ * Resolve-or-create idempotente de autor pelo slug (à prova de corrida:
+ * `ON CONFLICT DO NOTHING` + releitura).
+ *
+ * @param db Banco do CMS.
+ * @param author Nome e slug do autor.
+ * @param now Timestamp ISO a gravar.
+ * @returns Id do autor (existente ou recém-criado).
+ * @throws Error quando o slug ativo não é encontrado após a inserção.
+ */
 export async function resolveOrCreateAuthorId(
   db: CmsDatabase,
   author: { nome: string; slug: string },
@@ -178,6 +210,15 @@ export async function resolveOrCreateAuthorId(
   return resolved.id;
 }
 
+/**
+ * Resolve-or-create idempotente de colaborador pelo nome (slug derivado).
+ *
+ * @param db Banco do CMS.
+ * @param rawName Nome do colaborador.
+ * @param now Timestamp ISO a gravar.
+ * @returns Id do colaborador (existente ou recém-criado).
+ * @throws Error quando o slug ativo não é encontrado após a inserção.
+ */
 export async function resolveOrCreateContributorId(
   db: CmsDatabase,
   rawName: string,
@@ -216,6 +257,14 @@ export async function resolveOrCreateContributorId(
   return resolved.id;
 }
 
+/**
+ * Resolve o id de um template de conteúdo pelo código, restrito ao tipo.
+ *
+ * @param db Banco do CMS.
+ * @param contentType Tipo ao qual o template pertence.
+ * @param templateCode Código do template (ou `null` para "sem template").
+ * @returns Id do template ativo, ou `null` quando nulo/vazio/inexistente.
+ */
 export async function resolveContentTemplateId(
   db: CmsDatabase,
   contentType: ContentType,
@@ -239,6 +288,20 @@ export async function resolveContentTemplateId(
   return null;
 }
 
+/**
+ * Resolve-or-create idempotente do item-alvo de uma aresta do Grafo do
+ * Conhecimento: tenta o tipo preferido, depois qualquer tipo no mesmo idioma, e
+ * cria um stub `rascunho` se nada existir.
+ *
+ * @param db Banco do CMS.
+ * @param targetSlug Slug do item-alvo.
+ * @param preferredType Tipo preferido do alvo.
+ * @param languageCode Idioma do item.
+ * @param actorId Autor do stub (quando criado).
+ * @param now Timestamp ISO a gravar.
+ * @returns Id do `content_items` alvo.
+ * @throws Error quando o alvo não é resolvido após a reconciliação.
+ */
 export async function resolveOrCreateTargetContentItem(
   db: CmsDatabase,
   targetSlug: string,
@@ -911,6 +974,13 @@ async function writeContentRevisionChildren(
   }
 }
 
+/**
+ * Registra um evento no histórico editorial (`revision_events`).
+ *
+ * @param db Banco do CMS.
+ * @param params Item/revisão afetados, ator, tipo do evento e status de/para.
+ * @returns Promise resolvida após o `INSERT`.
+ */
 export async function recordRevisionEvent(
   db: CmsDatabase,
   params: {
@@ -955,6 +1025,14 @@ export async function recordRevisionEvent(
     .run();
 }
 
+/**
+ * Converte uma linha de `revision_events` no evento de histórico do rascunho
+ * (`DraftHistoryEvent`), resolvendo rótulo/kind/ação pelo tipo do evento.
+ *
+ * @param row Linha do evento.
+ * @param actor Ator resolvido (nome/e-mail) ou `null`.
+ * @returns Evento de histórico pronto para a UI.
+ */
 export function mapRevisionEventToHistory(
   row: {
     id: string;
@@ -1030,6 +1108,14 @@ export function mapRevisionEventToHistory(
   };
 }
 
+/**
+ * Hidrata revisões de conteúdo em objetos `Draft` completos (payload, autores,
+ * revisão mais recente, PR e último comentário), em lote.
+ *
+ * @param db Banco do CMS.
+ * @param revisionIds Ids de `content_revisions`.
+ * @returns Mapa `revisionId → Draft` (vazio para lista vazia).
+ */
 export async function hydrateContentRevisionsAsDrafts(
   db: CmsDatabase,
   revisionIds: string[],
@@ -1516,6 +1602,14 @@ export async function hydrateContentRevisionsAsDrafts(
   return result;
 }
 
+/**
+ * Hidrata revisões de páginas do webmaster em objetos `Draft` completos
+ * (template, payload, autores, revisão mais recente, PR e último comentário).
+ *
+ * @param db Banco do CMS.
+ * @param revisionIds Ids de `page_revisions`.
+ * @returns Mapa `revisionId → Draft` (vazio para lista vazia).
+ */
 export async function hydrateWebmasterPageRevisionsAsDrafts(
   db: CmsDatabase,
   revisionIds: string[],
@@ -1660,6 +1754,7 @@ export async function hydrateWebmasterPageRevisionsAsDrafts(
   return result;
 }
 
+/** Rascunho resolvido apontando para sua origem: revisão de conteúdo ou de página. */
 export type ResolvedDraftRecord =
   | {
       kind: 'content';
@@ -1674,6 +1769,14 @@ export type ResolvedDraftRecord =
       draft: Draft;
     };
 
+/**
+ * Localiza um rascunho pelo id da revisão, testando a origem conteúdo e a de
+ * página do webmaster.
+ *
+ * @param db Banco do CMS.
+ * @param id Id da revisão.
+ * @returns Registro resolvido (`kind: 'content' | 'page'`) ou `null`.
+ */
 export async function findDraftRecordById(
   db: CmsDatabase,
   id: string,
@@ -1711,6 +1814,14 @@ export async function findDraftRecordById(
   return null;
 }
 
+/**
+ * Lista rascunhos aplicando filtros (autor, status, tipo, lixeira), combinando
+ * as revisões de conteúdo e as páginas do webmaster.
+ *
+ * @param db Banco do CMS.
+ * @param filters Filtros de listagem.
+ * @returns `Draft` já hidratados, do mais recente para o mais antigo por `updatedAt`.
+ */
 export async function listDraftsFiltered(
   db: CmsDatabase,
   filters: {

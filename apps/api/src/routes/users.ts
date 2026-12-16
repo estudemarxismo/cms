@@ -7,6 +7,18 @@ import { users } from '../db/schema.js';
 import { generateUuidV7 } from '../db/uuid.js';
 import type { AppEnv } from '../types.js';
 
+/**
+ * Router de colaboradores montado em `/api/users` (somente `webmaster`).
+ *
+ * @param db Banco do CMS.
+ * @returns Hono router com listagem/criação/edição de colaboradores (auditadas).
+ * @example
+ * ```http
+ * GET   /api/users                    → 200 { "users": [ { "id": "…", "role": "revisor" } ] }
+ * POST  /api/users { "email":"…" }     → 201 { "user": { … } }
+ * PATCH /api/users/:id { "active":false } → 200 { "user": { … } }
+ * ```
+ */
 export function createUsersRouter(db: CmsDatabase) {
   const router = new Hono<AppEnv>();
 

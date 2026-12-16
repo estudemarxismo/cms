@@ -11,6 +11,7 @@ import {
 // DOMÍNIO 1: IDENTIDADE, RBAC, AUDITORIA & OPERAÇÕES (6 tabelas)
 // =============================================================================
 
+/** Controle do runner de migrações (versão aplicada + checksum por conteúdo). */
 export const schemaMigrations = sqliteTable('schema_migrations', {
   version: text('version').primaryKey(),
   name: text('name').notNull(),
@@ -18,6 +19,7 @@ export const schemaMigrations = sqliteTable('schema_migrations', {
   appliedAt: text('applied_at').notNull(),
 });
 
+/** Catálogo de papéis (RBAC): escritor, revisor, webmaster. */
 export const roles = sqliteTable('roles', {
   code: text('code').primaryKey(),
   label: text('label').notNull(),
@@ -30,6 +32,7 @@ export const roles = sqliteTable('roles', {
 // resolvidas em runtime por `ROLE_PERMISSIONS` (@estudemarxismo/shared); a tabela
 // é descartada pela migração 0005.
 
+/** Colaboradores do CMS (identidade + papel + estado ativo). */
 export const users = sqliteTable('users', {
   id: text('id').primaryKey(),
   email: text('email').notNull().unique(),
@@ -44,6 +47,7 @@ export const users = sqliteTable('users', {
   updatedAt: text('updated_at').notNull(),
 });
 
+/** Trilha de auditoria append-only (ações executadas no CMS). */
 export const auditLogs = sqliteTable('audit_logs', {
   id: text('id').primaryKey(),
   actorId: text('actor_id').references(() => users.id),
@@ -59,6 +63,7 @@ export const auditLogs = sqliteTable('audit_logs', {
 // SQLite para o Cloudflare R2). A tabela é criada pela migração 0001 e faz parte
 // do modelo documentado (docs/modelagem-dados-der.md), mas ainda não é lida nem
 // escrita em runtime. Mantida intencionalmente; nenhum código a consulta hoje.
+/** Execuções de backup do SQLite (agendado/manual) para local/Cloudflare R2. */
 export const backupRuns = sqliteTable('backup_runs', {
   id: text('id').primaryKey(),
   triggerType: text('trigger_type').notNull(),
@@ -78,6 +83,7 @@ export const backupRuns = sqliteTable('backup_runs', {
 // DOMÍNIO 2: CATÁLOGOS CANÔNICOS, CONTENT TEMPLATES & NÚCLEO EDITORIAL (13 tabelas)
 // =============================================================================
 
+/** Idiomas suportados do site (pt-br padrão; es; en). */
 export const languages = sqliteTable('languages', {
   code: text('code').primaryKey(),
   name: text('name').notNull(),
@@ -85,6 +91,7 @@ export const languages = sqliteTable('languages', {
   isActive: integer('is_active', { mode: 'boolean' }).notNull().default(true),
 });
 
+/** Categorias do Atlas Dialético (cor, token CSS, posição). */
 export const categories = sqliteTable('categories', {
   id: text('id').primaryKey(),
   slug: text('slug').notNull(),
@@ -101,6 +108,7 @@ export const categories = sqliteTable('categories', {
   updatedAt: text('updated_at').notNull(),
 });
 
+/** Licenças de conteúdo (Domínio Público, CC BY-SA 4.0). */
 export const licenses = sqliteTable('licenses', {
   code: text('code').primaryKey(),
   displayName: text('display_name').notNull(),
@@ -109,6 +117,7 @@ export const licenses = sqliteTable('licenses', {
   isActive: integer('is_active', { mode: 'boolean' }).notNull().default(true),
 });
 
+/** Fontes canônicas de proveniência (MIA, redação própria). */
 export const sources = sqliteTable('sources', {
   id: text('id').primaryKey(),
   slug: text('slug').notNull(),
@@ -121,6 +130,7 @@ export const sources = sqliteTable('sources', {
   updatedAt: text('updated_at').notNull(),
 });
 
+/** Catálogo de MIME types permitidos e limites por tipo de mídia. */
 export const mediaMimeTypes = sqliteTable('media_mime_types', {
   mimeType: text('mime_type').primaryKey(),
   kind: text('kind').notNull(),
@@ -129,6 +139,7 @@ export const mediaMimeTypes = sqliteTable('media_mime_types', {
   isActive: integer('is_active', { mode: 'boolean' }).notNull().default(true),
 });
 
+/** Assets de mídia (imagem/gif/áudio/vídeo/documento), deduplicados por `sha256`. */
 export const mediaAssets = sqliteTable('media_assets', {
   id: text('id').primaryKey(),
   sha256: text('sha256').notNull(),
@@ -154,6 +165,7 @@ export const mediaAssets = sqliteTable('media_assets', {
   updatedAt: text('updated_at').notNull(),
 });
 
+/** Templates de conteúdo editorial por tipo (layout Astro + opções). */
 export const contentTemplates = sqliteTable('content_templates', {
   id: text('id').primaryKey(),
   code: text('code').notNull(),
@@ -171,6 +183,7 @@ export const contentTemplates = sqliteTable('content_templates', {
   updatedAt: text('updated_at').notNull(),
 });
 
+/** Núcleo editorial: item de conteúdo (por tipo, idioma e slug). */
 export const contentItems = sqliteTable('content_items', {
   id: text('id').primaryKey(),
   contentType: text('content_type').notNull(),
@@ -194,6 +207,7 @@ export const contentItems = sqliteTable('content_items', {
   updatedAt: text('updated_at').notNull(),
 });
 
+/** Destaques de conteúdo por categoria (conceito/entrada + posição). */
 export const categoryHighlights = sqliteTable(
   'category_highlights',
   {
@@ -209,6 +223,7 @@ export const categoryHighlights = sqliteTable(
   (table) => [primaryKey({ columns: [table.categoryId, table.contentItemId, table.highlightKind] })],
 );
 
+/** Autores (biografia, anos de nascimento/morte). */
 export const authors = sqliteTable('authors', {
   id: text('id').primaryKey(),
   slug: text('slug').notNull(),
@@ -223,6 +238,7 @@ export const authors = sqliteTable('authors', {
   updatedAt: text('updated_at').notNull(),
 });
 
+/** Contribuidores (tradutor, transcritor MIA, narrador). */
 export const contributors = sqliteTable('contributors', {
   id: text('id').primaryKey(),
   slug: text('slug').notNull(),
@@ -234,6 +250,7 @@ export const contributors = sqliteTable('contributors', {
   updatedAt: text('updated_at').notNull(),
 });
 
+/** Revisões versionadas de um `content_item`, com estado de workflow editorial. */
 export const contentRevisions = sqliteTable('content_revisions', {
   id: text('id').primaryKey(),
   contentItemId: text('content_item_id')
@@ -270,6 +287,7 @@ export const contentRevisions = sqliteTable('content_revisions', {
   updatedAt: text('updated_at').notNull(),
 });
 
+/** Join revisão ↔ autores (com ordem de exibição). */
 export const revisionAuthors = sqliteTable(
   'revision_authors',
   {
@@ -284,6 +302,7 @@ export const revisionAuthors = sqliteTable(
   (table) => [primaryKey({ columns: [table.revisionId, table.authorId] })],
 );
 
+/** Join revisão ↔ contribuidores (papel de contribuição + ordem). */
 export const revisionContributors = sqliteTable(
   'revision_contributors',
   {
@@ -301,6 +320,7 @@ export const revisionContributors = sqliteTable(
   ],
 );
 
+/** Arestas do Grafo do Conhecimento (pré-requisito, próximo tópico, conceito-chave, relacionado). */
 export const revisionRelations = sqliteTable(
   'revision_relations',
   {
@@ -324,6 +344,7 @@ export const revisionRelations = sqliteTable(
 // DOMÍNIO 3: ESPECIALIZAÇÕES DE CONTEÚDO EDITORIAL (10 tabelas)
 // =============================================================================
 
+/** Detalhes de textos/análises (nível de leitura, tempo, áudio, ano). */
 export const revisionTextDetails = sqliteTable('revision_text_details', {
   revisionId: text('revision_id')
     .primaryKey()
@@ -341,6 +362,7 @@ export const revisionTextDetails = sqliteTable('revision_text_details', {
     .default(false),
 });
 
+/** Recursos externos (podcast, aula, acervo) anexados a um texto. */
 export const revisionExternalResources = sqliteTable('revision_external_resources', {
   id: text('id').primaryKey(),
   revisionId: text('revision_id')
@@ -355,6 +377,7 @@ export const revisionExternalResources = sqliteTable('revision_external_resource
   position: integer('position').notNull().default(0),
 });
 
+/** Diagramas de estudo (DMD/jornada) anexados a um texto. */
 export const revisionStudyDiagrams = sqliteTable('revision_study_diagrams', {
   id: text('id').primaryKey(),
   revisionId: text('revision_id')
@@ -366,6 +389,7 @@ export const revisionStudyDiagrams = sqliteTable('revision_study_diagrams', {
   position: integer('position').notNull().default(0),
 });
 
+/** Vídeos de estudo (YouTube/Vimeo) anexados a um texto. */
 export const revisionStudyVideos = sqliteTable('revision_study_videos', {
   id: text('id').primaryKey(),
   revisionId: text('revision_id')
@@ -381,6 +405,7 @@ export const revisionStudyVideos = sqliteTable('revision_study_videos', {
   position: integer('position').notNull().default(0),
 });
 
+/** Detalhes de verbete de glossário (definição curta, tempo de leitura). */
 export const revisionGlossaryDetails = sqliteTable('revision_glossary_details', {
   revisionId: text('revision_id')
     .primaryKey()
@@ -390,6 +415,7 @@ export const revisionGlossaryDetails = sqliteTable('revision_glossary_details', 
   readingTimeMin: integer('reading_time_min').notNull().default(3),
 });
 
+/** Detalhes de trilha (perfil, ritmo sugerido, tempo total). */
 export const revisionTrackDetails = sqliteTable('revision_track_details', {
   revisionId: text('revision_id')
     .primaryKey()
@@ -399,6 +425,7 @@ export const revisionTrackDetails = sqliteTable('revision_track_details', {
   totalTimeMin: integer('total_time_min').notNull(),
 });
 
+/** Etapas de uma trilha (ordem, item-alvo, tempo estimado, objetivo). */
 export const revisionTrackSteps = sqliteTable(
   'revision_track_steps',
   {
@@ -421,6 +448,7 @@ export const revisionTrackSteps = sqliteTable(
   ],
 );
 
+/** Quizzes de verificação de uma etapa de trilha. */
 export const trackStepQuizzes = sqliteTable('track_step_quizzes', {
   id: text('id').primaryKey(),
   trackStepId: text('track_step_id')
@@ -431,6 +459,7 @@ export const trackStepQuizzes = sqliteTable('track_step_quizzes', {
   explanation: text('explanation').notNull(),
 });
 
+/** Opções de resposta de um quiz (exatamente uma correta). */
 export const trackQuizOptions = sqliteTable('track_quiz_options', {
   id: text('id').primaryKey(),
   quizId: text('quiz_id')
@@ -441,6 +470,7 @@ export const trackQuizOptions = sqliteTable('track_quiz_options', {
   isCorrect: integer('is_correct', { mode: 'boolean' }).notNull().default(false),
 });
 
+/** Detalhes de marco da linha do tempo (período, trilha temporal, ISOTYPE). */
 export const revisionTimelineDetails = sqliteTable('revision_timeline_details', {
   revisionId: text('revision_id')
     .primaryKey()
@@ -461,6 +491,7 @@ export const revisionTimelineDetails = sqliteTable('revision_timeline_details', 
 // DOMÍNIO 4: PÁGINAS & PAGE TEMPLATES (6 tabelas)
 // =============================================================================
 
+/** Templates de página do site (layout Astro + opções). */
 export const pageTemplates = sqliteTable('page_templates', {
   id: text('id').primaryKey(),
   code: text('code').notNull(),
@@ -477,6 +508,7 @@ export const pageTemplates = sqliteTable('page_templates', {
   updatedAt: text('updated_at').notNull(),
 });
 
+/** Slots de um template de página (tipo de bloco permitido, obrigatoriedade). */
 export const pageTemplateSlots = sqliteTable('page_template_slots', {
   id: text('id').primaryKey(),
   pageTemplateId: text('page_template_id')
@@ -490,6 +522,7 @@ export const pageTemplateSlots = sqliteTable('page_template_slots', {
   position: integer('position').notNull().default(0),
 });
 
+/** Páginas do site (rota, hierarquia, páginas de sistema). */
 export const pages = sqliteTable('pages', {
   id: text('id').primaryKey(),
   languageCode: text('language_code')
@@ -515,6 +548,7 @@ export const pages = sqliteTable('pages', {
   updatedAt: text('updated_at').notNull(),
 });
 
+/** Revisões versionadas de uma página, com estado de workflow editorial. */
 export const pageRevisions = sqliteTable('page_revisions', {
   id: text('id').primaryKey(),
   pageId: text('page_id')
@@ -546,6 +580,7 @@ export const pageRevisions = sqliteTable('page_revisions', {
   updatedAt: text('updated_at').notNull(),
 });
 
+/** Blocos de conteúdo de uma revisão de página (rich_text, cta, card_grid, mídia…). */
 export const pageRevisionBlocks = sqliteTable('page_revision_blocks', {
   id: text('id').primaryKey(),
   pageRevisionId: text('page_revision_id')
@@ -563,6 +598,7 @@ export const pageRevisionBlocks = sqliteTable('page_revision_blocks', {
   isVisible: integer('is_visible', { mode: 'boolean' }).notNull().default(true),
 });
 
+/** Join revisão de página ↔ mídia (papel de uso + alt customizado). */
 export const pageRevisionMedia = sqliteTable(
   'page_revision_media',
   {
@@ -585,6 +621,7 @@ export const pageRevisionMedia = sqliteTable(
 // DOMÍNIO 5: MÍDIA (JOIN), REVISÃO, HISTÓRICO, PUBLICAÇÃO & WEBMASTER (11 + 2 acima = 13)
 // =============================================================================
 
+/** Join revisão de conteúdo ↔ mídia (papel de uso + alt customizado). */
 export const revisionMedia = sqliteTable(
   'revision_media',
   {
@@ -601,6 +638,7 @@ export const revisionMedia = sqliteTable(
   (table) => [primaryKey({ columns: [table.revisionId, table.mediaAssetId, table.usageRole] })],
 );
 
+/** Pareceres de revisão editorial (aprovado / ajustes solicitados / comentado). */
 export const editorialReviews = sqliteTable('editorial_reviews', {
   id: text('id').primaryKey(),
   contentRevisionId: text('content_revision_id').references(() => contentRevisions.id),
@@ -616,6 +654,7 @@ export const editorialReviews = sqliteTable('editorial_reviews', {
   createdAt: text('created_at').notNull(),
 });
 
+/** Comentários de revisão (por campo, com thread e resolução). */
 export const reviewComments = sqliteTable('review_comments', {
   id: text('id').primaryKey(),
   contentRevisionId: text('content_revision_id').references(() => contentRevisions.id),
@@ -635,6 +674,7 @@ export const reviewComments = sqliteTable('review_comments', {
   updatedAt: text('updated_at').notNull(),
 });
 
+/** Histórico editorial append-only (eventos de revisão/página). */
 export const revisionEvents = sqliteTable('revision_events', {
   id: text('id').primaryKey(),
   contentItemId: text('content_item_id').references(() => contentItems.id),
@@ -651,6 +691,7 @@ export const revisionEvents = sqliteTable('revision_events', {
   createdAt: text('created_at').notNull(),
 });
 
+/** Solicitações de publicação via Pull Request (branch, commit, PR, CI). */
 export const publishRequests = sqliteTable('publish_requests', {
   id: text('id').primaryKey(),
   scope: text('scope').notNull(),
@@ -671,6 +712,7 @@ export const publishRequests = sqliteTable('publish_requests', {
   updatedAt: text('updated_at').notNull(),
 });
 
+/** Menus de navegação do site (cabeçalho, rodapé). */
 export const navigationMenus = sqliteTable('navigation_menus', {
   id: text('id').primaryKey(),
   code: text('code').notNull(),
@@ -682,6 +724,7 @@ export const navigationMenus = sqliteTable('navigation_menus', {
   updatedAt: text('updated_at').notNull(),
 });
 
+/** Itens de um menu de navegação (link/grupo/CTA, hierarquia, visibilidade). */
 export const navigationItems = sqliteTable('navigation_items', {
   id: text('id').primaryKey(),
   menuId: text('menu_id')
@@ -703,6 +746,7 @@ export const navigationItems = sqliteTable('navigation_items', {
   updatedAt: text('updated_at').notNull(),
 });
 
+/** Prefixos de path associados a um item de navegação (destacamento por rota). */
 export const navigationItemPrefixes = sqliteTable(
   'navigation_item_prefixes',
   {
@@ -714,6 +758,7 @@ export const navigationItemPrefixes = sqliteTable(
   (table) => [primaryKey({ columns: [table.navigationItemId, table.pathPrefix] })],
 );
 
+/** Grupos de FAQ (eyebrow + título + posição). */
 export const faqGroups = sqliteTable('faq_groups', {
   id: text('id').primaryKey(),
   slug: text('slug').notNull(),
@@ -726,6 +771,7 @@ export const faqGroups = sqliteTable('faq_groups', {
   updatedAt: text('updated_at').notNull(),
 });
 
+/** Perguntas e respostas de um grupo de FAQ. */
 export const faqItems = sqliteTable('faq_items', {
   id: text('id').primaryKey(),
   groupId: text('group_id')
@@ -743,6 +789,7 @@ export const faqItems = sqliteTable('faq_items', {
   updatedAt: text('updated_at').notNull(),
 });
 
+/** Configurações institucionais do site (brand, footer_legal, seo, maintenance). */
 export const siteSettings = sqliteTable('site_settings', {
   key: text('key').primaryKey(),
   groupCode: text('group_code').notNull(),
@@ -755,10 +802,17 @@ export const siteSettings = sqliteTable('site_settings', {
 
 // Tipos inferidos principais (apenas os efetivamente consumidos pelo código;
 // aliases `*Row` sem uso foram removidos na limpeza da Fase 6 — Issue #68).
+/** Linha da tabela `users` (tipo inferido do schema Drizzle). */
 export type UserRow = typeof users.$inferSelect;
+/** Linha da tabela `categories` (tipo inferido do schema Drizzle). */
 export type CategoryRow = typeof categories.$inferSelect;
+/** Linha da tabela `authors` (tipo inferido do schema Drizzle). */
 export type AuthorRow = typeof authors.$inferSelect;
+/** Linha da tabela `media_mime_types` (tipo inferido do schema Drizzle). */
 export type MediaMimeTypeRow = typeof mediaMimeTypes.$inferSelect;
+/** Linha da tabela `media_assets` (tipo inferido do schema Drizzle). */
 export type MediaAssetRow = typeof mediaAssets.$inferSelect;
+/** Linha da tabela `review_comments` (tipo inferido do schema Drizzle). */
 export type ReviewCommentRow = typeof reviewComments.$inferSelect;
+/** Linha da tabela `audit_logs` (tipo inferido do schema Drizzle). */
 export type AuditLogRow = typeof auditLogs.$inferSelect;

@@ -43,10 +43,15 @@ export const SYSTEM_ACTOR_EMAIL = 'system';
 /** Ação registrada em `audit_logs` para toda exceção que chega ao boundary. */
 export const UNHANDLED_ERROR_ACTION = 'system.unhandled_error';
 
+/** Erro já traduzido para o contrato `{ error, message, …extra }` da API. */
 export interface ErrorDescriptor {
+  /** Status HTTP a devolver (400/422 para erros conhecidos, 500 para o resto). */
   status: ContentfulStatusCode;
+  /** Código estável do erro (ex.: `CONTENT_VALIDATION_ERROR`). */
   code: string;
+  /** Mensagem pronta para o cliente (sem stack em produção). */
   message: string;
+  /** Campos extras mesclados no corpo (ex.: `fieldErrors`). */
   extra: Record<string, unknown>;
 }
 
@@ -93,9 +98,13 @@ export function describeError(error: unknown): ErrorDescriptor {
   };
 }
 
+/** Dependências do error boundary central (`createErrorHandler`). */
 export interface ErrorBoundaryOptions {
+  /** Logger estruturado; recebe `request.error*` com o `reqId`. */
   logger: Logger;
+  /** Banco para registrar o erro em `audit_logs` (best-effort). */
   db?: CmsDatabase;
+  /** Ambiente (`production` esconde `detail`/`stack` da resposta). */
   nodeEnv?: string;
   /**
    * Sink de alertas (Fase 4.9 / #59). Injetado pelo `app.ts`; quando ausente
@@ -104,6 +113,17 @@ export interface ErrorBoundaryOptions {
   alert?: AlertSink;
 }
 
+/**
+ * Cria o handler de erro global (`app.onError`): loga com `reqId`, audita em
+ * `audit_logs` (best-effort), emite alerta em 5xx e devolve o JSON de erro.
+ *
+ * @param options Logger, banco, ambiente e sink de alertas.
+ * @returns ErrorHandler Hono que preserva `HTTPException` e mapeia o resto via `describeError`.
+ * @example
+ * ```ts
+ * app.onError(createErrorHandler({ logger, db, nodeEnv: 'production', alert: sink }));
+ * ```
+ */
 export function createErrorHandler(options: ErrorBoundaryOptions): ErrorHandler<AppEnv> {
   const { logger, db, alert } = options;
   const nodeEnv = options.nodeEnv ?? process.env.NODE_ENV ?? 'development';

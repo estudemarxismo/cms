@@ -27,8 +27,10 @@ import { readFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
+/** Ambiente de execução exposto no contrato público de versão. */
 export type RuntimeEnv = 'production' | 'development';
 
+/** Contrato de `GET /api/version` — metadados de build/rastreabilidade (não sensíveis). */
 export interface VersionInfo {
   version: string;
   /** SHA curto (7 hex) ou `null` quando o build não injetou `APP_COMMIT_SHA`. */
@@ -104,6 +106,18 @@ export function resolveRuntimeEnv(raw?: string): RuntimeEnv {
   return raw?.trim().toLowerCase() === 'production' ? 'production' : 'development';
 }
 
+/**
+ * Monta o `VersionInfo` a partir das variáveis de build (todas sanitizadas;
+ * valores ausentes/inválidos viram `null`, nunca um valor inventado).
+ *
+ * @param source Fonte das variáveis; default: `process.env`.
+ * @returns `{ version, commit, builtAt, env }` para o endpoint `/api/version`.
+ * @example
+ * ```ts
+ * buildVersionInfo({ APP_COMMIT_SHA: '1577e3d9f…' });
+ * // → { version: '0.1.0', commit: '1577e3d', builtAt: null, env: 'development' }
+ * ```
+ */
 export function buildVersionInfo(source: VersionEnvSource = process.env): VersionInfo {
   return {
     version: resolveVersion(source.APP_VERSION),

@@ -25,6 +25,7 @@ import type { AppEnv } from '../types.js';
 /** E-mail sintético gravado em `audit_logs.actor_email_snapshot` para eventos do webhook. */
 export const GITHUB_WEBHOOK_ACTOR_EMAIL = 'github-webhook@estudemarxismo.com.br';
 
+/** Subconjunto do payload do evento `pull_request` do GitHub consumido pelo webhook. */
 export interface GitHubPullRequestPayload {
   action?: string;
   number?: number;
@@ -59,6 +60,7 @@ export function verifyGitHubSignature(
   return timingSafeEqual(received, wanted);
 }
 
+/** Dependências do router de webhooks. */
 export interface WebhooksRouterOptions {
   db: CmsDatabase;
   siteRepo?: SiteRepoService;
@@ -67,6 +69,21 @@ export interface WebhooksRouterOptions {
   logger?: { warn: (message: string) => void };
 }
 
+/**
+ * Router de webhooks montado em `/api/webhooks` — PÚBLICO, validado por HMAC.
+ *
+ * `POST /github` (evento `pull_request`): no merge de um PR `editorial/*`,
+ * transita `pr_open → published` pela máquina de estados, gravando
+ * `revision_events` + `audit_log`. Idempotente para reenvios.
+ *
+ * @param options Banco, motor Git do site, segredo do webhook e logger.
+ * @returns Hono router do webhook (`503` quando o segredo não está configurado).
+ * @example
+ * ```http
+ * POST /api/webhooks/github   (X-Hub-Signature-256: sha256=…)
+ * → 200 { "handled": true, "status": "published", "prNumber": 12 }
+ * ```
+ */
 export function createWebhooksRouter(options: WebhooksRouterOptions) {
   const router = new Hono<AppEnv>();
   const logger = options.logger ?? console;

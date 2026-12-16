@@ -17,15 +17,37 @@ export interface ProductionBootEnv {
   e2eMockGithub?: string;
 }
 
+/**
+ * Veredito do guard de boot.
+ */
 export interface BootGuardDecision {
+  /** `true` quando a configuração é segura para subir. */
   ok: boolean;
+  /** Motivo legível quando `ok === false` (exibido no log fatal). */
   message?: string;
 }
 
+/**
+ * Indica se o stub de GitHub App do E2E está ligado (`E2E_MOCK_GITHUB === '1'`).
+ *
+ * @param raw Valor cru de `E2E_MOCK_GITHUB`.
+ * @returns `true` apenas quando o valor, sem espaços, é exatamente `'1'`.
+ */
 export function isE2EMockGithubActive(raw: string | undefined): boolean {
   return raw?.trim() === '1';
 }
 
+/**
+ * Avalia a configuração de boot sem efeitos colaterais (função pura, testável).
+ *
+ * @param env Ambiente relevante (`NODE_ENV`, `DEV_AUTH_EMAIL`, `E2E_MOCK_GITHUB`).
+ * @returns `{ ok: true }` se seguro; senão `{ ok: false, message }` explicando o risco.
+ * @example
+ * ```ts
+ * evaluateProductionBoot({ nodeEnv: 'production', devAuthEmail: 'x@y.z' });
+ * // → { ok: false, message: 'Configuração insegura: DEV_AUTH_EMAIL …' }
+ * ```
+ */
 export function evaluateProductionBoot(env: ProductionBootEnv): BootGuardDecision {
   const nodeEnv = env.nodeEnv?.trim() || 'development';
   const devAuthEmail = env.devAuthEmail?.trim();
@@ -48,11 +70,24 @@ export function evaluateProductionBoot(env: ProductionBootEnv): BootGuardDecisio
   return { ok: true };
 }
 
+/**
+ * Pontos de injeção para `enforceProductionBoot` (facilitam testar sem encerrar o processo).
+ */
 export interface EnforceBootOptions {
+  /** Destino da mensagem fatal; default: `console.error`. */
   log?: (message: string) => void;
+  /** Encerramento; default: `process.exit`. */
   exit?: (code: number) => void;
 }
 
+/**
+ * Aplica o guard de boot: avalia a configuração e, se insegura, loga o motivo e
+ * encerra o processo com código `1` (sem efeitos quando a config é válida).
+ *
+ * @param env Ambiente relevante para a decisão.
+ * @param options Injeção de `log`/`exit` (default: console + `process.exit`).
+ * @returns Nada — retorna silenciosamente quando `ok`; caso contrário não retorna (sai).
+ */
 export function enforceProductionBoot(
   env: ProductionBootEnv,
   options: EnforceBootOptions = {},

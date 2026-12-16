@@ -39,6 +39,7 @@ export const DEFAULT_ALERT_MIN_INTERVAL_MS = 600_000;
 /** Timeout curto do POST — nunca segurar o chamador por mais que isso. */
 export const DEFAULT_ALERT_TIMEOUT_MS = 5_000;
 
+/** Severidade do alerta operacional (`error` para 5xx, `warn` para degradação). */
 export type AlertLevel = 'error' | 'warn';
 
 /** Evento operacional normalizado que vira uma mensagem no canal de alerta. */
@@ -58,6 +59,10 @@ export interface AlertEvent {
   url?: string;
 }
 
+/**
+ * Canal de alertas operacionais. Best-effort: `notify` **nunca** rejeita e
+ * **nunca** bloqueia o chamador (ver contrato no cabeçalho do arquivo).
+ */
 export interface AlertSink {
   /** `false` quando não há `url` configurada (sink no-op). */
   readonly enabled: boolean;
@@ -65,6 +70,7 @@ export interface AlertSink {
   notify(event: AlertEvent): Promise<void>;
 }
 
+/** Opções de construção do sink de alertas (`createAlertSink`). */
 export interface CreateAlertSinkOptions {
   /** `ALERT_WEBHOOK_URL` (Bot API do Telegram ou webhook genérico). Ausente → no-op. */
   url?: string;
@@ -128,6 +134,18 @@ function renderText(payload: Record<string, unknown>): string {
   return lines.join('\n');
 }
 
+/**
+ * Cria o sink de alertas a partir das credenciais de env. Sem `url` nasce
+ * desabilitado (no-op silencioso); com `chatId` fala em modo Telegram.
+ *
+ * @param options URL/chatId, logger e injeções de relógio/`fetch`/timeout.
+ * @returns `AlertSink` com `enabled` indicando se há canal configurado.
+ * @example
+ * ```ts
+ * const sink = createAlertSink({ url: process.env.ALERT_WEBHOOK_URL, logger });
+ * await sink.notify({ event: 'request.error', code: 'INTERNAL_ERROR', level: 'error' });
+ * ```
+ */
 export function createAlertSink(options: CreateAlertSinkOptions): AlertSink {
   const logger = options.logger;
   const url = options.url?.trim();

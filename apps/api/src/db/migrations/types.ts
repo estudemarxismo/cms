@@ -1,7 +1,9 @@
 import { createHash } from 'node:crypto';
 import type { DatabaseSync } from 'node:sqlite';
 
+/** Definição de uma migração versionada do SQLite (aplicada em ordem pelo runner). */
 export interface MigrationDefinition {
+  /** Versão ordenável (ex.: `'0001'`) — chave de `schema_migrations`. */
   version: string;
   name: string;
   /**

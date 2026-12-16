@@ -9,6 +9,7 @@
  */
 import { generateUuidV7 } from '../db/uuid.js';
 
+/** Nome do header HTTP que carrega o id de correlação do request. */
 export const REQUEST_ID_HEADER = 'X-Request-Id';
 
 /**

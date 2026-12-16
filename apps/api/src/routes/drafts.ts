@@ -95,6 +95,21 @@ async function fetchRevisionComments(
 }
 
 // Máquina de estados editorial centralizada em `services/editorial-workflow.ts` (Issue #39).
+/**
+ * Router de rascunhos montado em `/api/drafts` (autenticado).
+ *
+ * Rotas: `GET /`, `POST /`, `GET /:id`, `GET /:id/history`, `POST /:id/validate-graph`,
+ * `PATCH /:id`, `POST /:id/status`, `DELETE /:id`, `POST /:id/restore`, `POST /:id/comments`.
+ * A máquina de estados editorial vive em `services/editorial-workflow.ts`.
+ *
+ * @param db Banco do CMS.
+ * @returns Hono router de CRUD/estado/histórico de rascunhos.
+ * @example
+ * ```http
+ * GET  /api/drafts?status=rascunho     → 200 { "drafts": [ { "id": "…", "status": "rascunho" } ] }
+ * POST /api/drafts { "targetType":"…" } → 201 { "draft": { … } }
+ * ```
+ */
 export function createDraftsRouter(db: CmsDatabase) {
   const router = new Hono<AppEnv>();
 

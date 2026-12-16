@@ -44,11 +44,20 @@ export const READ_ONLY_WORKFLOW_STATUSES: readonly EditorialStatus[] = ['publish
 /** Status a partir dos quais é permitido abrir/atualizar Pull Request. */
 export const PUBLISH_VIA_PR_STATUSES: readonly EditorialStatus[] = ['in_review', 'pr_open'];
 
+/** Resultado de uma checagem de transição/permissão de status editorial. */
 export interface StatusCheck {
+  /** `true` quando a operação é permitida. */
   allowed: boolean;
+  /** Motivo legível quando `allowed === false`. */
   reason?: string;
 }
 
+/**
+ * Rótulo PT-BR de um status editorial (usado em mensagens e na UI).
+ *
+ * @param status Status editorial.
+ * @returns Rótulo amigável; fallback no próprio valor quando desconhecido.
+ */
 export function labelStatus(status: EditorialStatus): string {
   return EDITORIAL_STATUS_LABELS[status] ?? status;
 }

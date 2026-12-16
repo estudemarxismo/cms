@@ -12,6 +12,7 @@ import type { MigrationDefinition } from './types.js';
  */
 const MIGRATION_0005_SQL = 'DROP TABLE IF EXISTS role_permissions;';
 
+/** Migração 0005: remove a tabela morta `role_permissions` (permissões vêm de `ROLE_PERMISSIONS`). */
 export const migration0005DropRolePermissions: MigrationDefinition = {
   version: '0005',
   name: 'drop_dead_role_permissions_table',

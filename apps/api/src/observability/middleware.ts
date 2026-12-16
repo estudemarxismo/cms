@@ -39,12 +39,21 @@ export function requestLogLevel(status: number, path: string): LogLevel {
   return 'info';
 }
 
+/** Dependências do middleware de observabilidade por request. */
 export interface RequestObservabilityOptions {
+  /** Logger que recebe a linha `request` de cada resposta. */
   logger: Logger;
   /** Relógio monotônico injetável (testes). Default: `performance.now`. */
   now?: () => number;
 }
 
+/**
+ * Cria o middleware que propaga o `X-Request-Id` e emite uma linha JSON por
+ * request concluído (com status, duração e `userId` quando autenticado).
+ *
+ * @param options Logger e relógio injetáveis.
+ * @returns Middleware Hono; deve ser registrado como o **primeiro** do app.
+ */
 export function createRequestObservability(
   options: RequestObservabilityOptions,
 ): MiddlewareHandler<AppEnv> {

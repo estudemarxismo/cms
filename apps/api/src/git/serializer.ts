@@ -5,11 +5,21 @@ import {
   type SiteContentType,
 } from '@estudemarxismo/shared';
 
+/** Documento MDX já separado em frontmatter (`data`) e corpo (`body`). */
 export interface ParsedMdxDocument {
+  /** Frontmatter YAML parseado. */
   data: Record<string, unknown>;
+  /** Corpo MDX (sem o bloco de frontmatter). */
   body: string;
 }
 
+/**
+ * Separa um MDX em frontmatter YAML + corpo.
+ *
+ * @param raw Conteúdo MDX cru (`---\n…\n---\ncorpo`).
+ * @returns `{ data, body }` com o frontmatter parseado.
+ * @throws Error quando não há bloco de frontmatter válido ou ele não é um objeto.
+ */
 export function parseMdxDocument(raw: string): ParsedMdxDocument {
   const normalized = raw.replace(/\r\n/g, '\n');
   const match = normalized.match(/^---\n([\s\S]*?)\n---\n?([\s\S]*)$/);
@@ -28,7 +38,9 @@ export function parseMdxDocument(raw: string): ParsedMdxDocument {
   };
 }
 
+/** Erro de validação Zod do conteúdo, com erros por campo prontos para a UI. */
 export class ContentValidationError extends Error {
+  /** Erros por campo (nome cru do schema → lista de mensagens). */
   readonly fieldErrors: Record<string, string[]>;
 
   constructor(fieldErrors: Record<string, string[]>) {
@@ -48,6 +60,16 @@ function stripUndefined(obj: Record<string, unknown>): Record<string, unknown> {
   return cleaned;
 }
 
+/**
+ * Valida contra os schemas do `site` (`packages/shared`) e serializa o conteúdo
+ * no formato da coleção: frontmatter YAML + corpo MDX, ou JSON puro.
+ *
+ * @param type Tipo de conteúdo do site (define o schema e o formato).
+ * @param payload Payload bruto vindo do CMS.
+ * @param bodyMdx Corpo MDX (para os tipos em formato `mdx`).
+ * @returns `{ content, validated, format }` — texto pronto para o arquivo do site.
+ * @throws ContentValidationError quando o payload não passa na validação Zod.
+ */
 export function serializeContentEntry(
   type: SiteContentType,
   payload: unknown,

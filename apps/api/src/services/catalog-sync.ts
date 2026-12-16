@@ -10,8 +10,11 @@ import {
   syncContentRevisionChildren,
 } from './content-repository.js';
 
+/** Resumo de uma sincronização do acervo do site (`POST /api/site/sync`). */
 export interface CatalogSyncSummary {
+  /** Total de itens sincronizados no lote. */
   syncedItems: number;
+  /** Contagem de itens por tipo de conteúdo. */
   byType: Record<ContentType, number>;
 }
 

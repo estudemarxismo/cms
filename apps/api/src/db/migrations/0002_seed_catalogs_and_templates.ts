@@ -189,6 +189,7 @@ const SEED_CONTENT = JSON.stringify({
   pageTemplates: INITIAL_PAGE_TEMPLATES,
 });
 
+/** Migração 0002: semeia papéis, idiomas, licenças, fontes, categorias, MIME types, templates e menus. */
 export const migration0002SeedCatalogsAndTemplates: MigrationDefinition = {
   version: '0002',
   name: 'seed_catalogs_roles_mime_types_and_templates',

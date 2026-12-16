@@ -14,6 +14,7 @@ import type { MigrationDefinition } from './types.js';
  */
 const MIGRATION_0007_SQL = 'ALTER TABLE users DROP COLUMN last_login_at;';
 
+/** Migração 0007: remove a coluna morta `users.last_login_at` (idempotente). */
 export const migration0007DropDeadUsersLastLoginAt: MigrationDefinition = {
   version: '0007',
   name: 'drop_dead_users_last_login_at_column',

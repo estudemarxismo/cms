@@ -21,6 +21,7 @@
 
 export const LOG_LEVELS = ['debug', 'info', 'warn', 'error'] as const;
 
+/** Nível de log suportado, em ordem crescente de severidade. */
 export type LogLevel = (typeof LOG_LEVELS)[number];
 
 const LEVEL_WEIGHT: Record<LogLevel, number> = {
@@ -30,6 +31,12 @@ const LEVEL_WEIGHT: Record<LogLevel, number> = {
   error: 40,
 };
 
+/**
+ * Type guard que confirma se `value` é um `LogLevel` válido.
+ *
+ * @param value Valor cru (ex.: vindo de `LOG_LEVEL`).
+ * @returns `true` quando `value` é um dos níveis suportados.
+ */
 export function isLogLevel(value: string): value is LogLevel {
   return (LOG_LEVELS as readonly string[]).includes(value);
 }
@@ -53,14 +60,24 @@ export function maskEmail(email: string): string {
   return `${email.slice(0, 1)}***${email.slice(at)}`;
 }
 
+/**
+ * Destino de uma linha já serializada (`JSON.stringify`) e seu nível.
+ *
+ * @param line Linha JSON pronta para escrita.
+ * @param level Nível da entrada (permite rotear `warn`/`error` para stderr).
+ */
 export type LogSink = (line: string, level: LogLevel) => void;
 
+/** Dicionário arbitrário de campos anexados a uma linha de log. */
 export interface LogContext {
   [key: string]: unknown;
 }
 
+/** Logger estruturado em JSON, com contexto herdável via `child`. */
 export interface Logger {
+  /** Nível mínimo efetivo (linhas abaixo dele são descartadas). */
   readonly level: LogLevel;
+  /** Deriva um logger com contexto adicional mesclado em todas as linhas. */
   child(context: LogContext): Logger;
   debug(message: string, context?: LogContext): void;
   info(message: string, context?: LogContext): void;
@@ -68,6 +85,7 @@ export interface Logger {
   error(message: string, context?: LogContext): void;
 }
 
+/** Opções de construção de um `Logger`. */
 export interface CreateLoggerOptions {
   /** Valor cru de `LOG_LEVEL` (default `info`). */
   level?: string;
@@ -85,6 +103,17 @@ function defaultSink(line: string, level: LogLevel): void {
   stream.write(`${line}\n`);
 }
 
+/**
+ * Cria um `Logger` estruturado (uma linha JSON por evento).
+ *
+ * @param options Nível (`LOG_LEVEL`), sink e contexto base injetáveis.
+ * @returns Logger pronto para uso; abaixo do nível configurado nada é emitido.
+ * @example
+ * ```ts
+ * const logger = createLogger({ level: process.env.LOG_LEVEL });
+ * logger.info('server.listening', { url: 'http://0.0.0.0:3000' });
+ * ```
+ */
 export function createLogger(options: CreateLoggerOptions = {}): Logger {
   const level = resolveLogLevel(options.level);
   const sink = options.sink ?? defaultSink;

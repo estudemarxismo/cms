@@ -24,6 +24,7 @@
     "test:e2e:ui": "playwright test --ui",
     "typecheck:e2e": "tsc -p e2e/tsconfig.json",
     "check:bundle": "node scripts/check-bundle-budget.mjs",
+    "check:exports-doc": "node scripts/check-exports-doc.mjs",
     "prepare": "husky"
   },
   "devDependencies": {

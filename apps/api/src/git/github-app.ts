@@ -1,31 +1,48 @@
 import { createPrivateKey } from 'node:crypto';
 import { importPKCS8, SignJWT } from 'jose';
 
+/** Resultado de uma operação de Pull Request na API do GitHub. */
 export interface PullRequestResult {
+  /** Número do PR no repositório. */
   number: number;
+  /** URL (`html_url`) do PR. */
   url: string;
+  /** Estado (`open`/`closed`). */
   state: string;
+  /** Presente em consultas: se já foi mergeado. */
   merged?: boolean;
 }
 
+/** Contrato do cliente GitHub (mínimo necessário ao fluxo editorial). */
 export interface GitHubPublisherClient {
+  /** Devolve um installation token válido (com cache até perto de expirar). */
   getInstallationToken(): Promise<string>;
+  /** Abre (ou reutiliza) um PR para a branch `head`. */
   createPullRequest(input: {
     title: string;
     head: string;
     base: string;
     body: string;
   }): Promise<PullRequestResult>;
+  /** Consulta o PR pelo número. */
   getPullRequest(prNumber: number): Promise<PullRequestResult>;
 }
 
+/** Configuração do GitHub App (credenciais + repositório-alvo). */
 export interface GitHubAppConfig {
+  /** `GITHUB_APP_ID`. */
   appId: string;
+  /** `GITHUB_APP_INSTALLATION_ID`. */
   installationId: string;
+  /** Chave privada do App (PEM ou base64 de PEM). */
   privateKeyBase64: string;
+  /** Org dona do repositório-alvo. */
   owner: string;
+  /** Nome do repositório-alvo (ex.: `site`). */
   repo: string;
+  /** Base da API do GitHub (default: `https://api.github.com`). */
   apiBaseUrl?: string;
+  /** `fetch` injetável para testes. */
   fetchImpl?: typeof fetch;
 }
 
@@ -40,6 +57,13 @@ function decodePrivateKeyPem(base64OrPem: string): string {
   return keyObj.export({ type: 'pkcs8', format: 'pem' }).toString();
 }
 
+/**
+ * Cria o cliente do GitHub App (JWT RS256 → installation token → API de PRs).
+ *
+ * @param config Credenciais do App, repositório-alvo e injeções (`apiBaseUrl`/`fetchImpl`).
+ * @returns `GitHubPublisherClient` com cache de installation token (renova a ~2min de expirar).
+ * @throws Error ao gerar token ou operar PR quando a API responde com erro.
+ */
 export function createGitHubAppClient(config: GitHubAppConfig): GitHubPublisherClient {
   const apiBase = (config.apiBaseUrl ?? 'https://api.github.com').replace(/\/+$/, '');
   const fetchFn = config.fetchImpl ?? fetch;

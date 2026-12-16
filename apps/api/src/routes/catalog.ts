@@ -61,6 +61,20 @@ function mapAuthor(row: AuthorRow): CatalogAuthor {
   };
 }
 
+/**
+ * Router de catálogo montado em `/api/catalog` (autenticado; escrita só `webmaster`/`revisor`).
+ *
+ * Rotas: `GET/POST/PATCH/DELETE /categories`, `GET/POST/PATCH /authors`,
+ * `GET /contributors`, `GET /sources`, `GET /templates`.
+ *
+ * @param db Banco do CMS.
+ * @returns Hono router do catálogo (categorias, autores, contribuidores, fontes, templates).
+ * @example
+ * ```http
+ * GET /api/catalog/categories → 200 { "categories": [ { "slug": "marxismo", "title": "…" } ] }
+ * POST /api/catalog/categories { "slug":"…" } → 201 { "category": { … } }
+ * ```
+ */
 export function createCatalogRouter(db: CmsDatabase) {
   const router = new Hono<AppEnv>();
 

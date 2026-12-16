@@ -97,6 +97,13 @@ export function buildGitAuthArgs(remoteUrl: string, token?: string): string[] {
  */
 const repoOperationQueues = new Map<string, Promise<unknown>>();
 
+/**
+ * Serializa operações Git por caminho de clone (mutex in-process).
+ *
+ * @param repoPath Caminho do clone que define a chave do lock.
+ * @param task Operação a executar quando for a vez desta chave.
+ * @returns Resultado de `task` (a fila não engole erros — repassa o reject).
+ */
 export function withRepoLock<T>(repoPath: string, task: () => Promise<T>): Promise<T> {
   const key = repoPath;
   const previous = repoOperationQueues.get(key) ?? Promise.resolve();
@@ -113,23 +120,37 @@ export function withRepoLock<T>(repoPath: string, task: () => Promise<T>): Promi
   return result;
 }
 
+/** Resumo de um item de conteúdo lido do clone do site (sem o corpo). */
 export interface SiteContentSummary {
+  /** Tipo de conteúdo (coleção no site). */
   type: SiteContentType;
+  /** Slug canônico derivado do caminho relativo. */
   slug: string;
+  /** Título extraído do frontmatter (`titulo`/`termo`/`title`), com fallback no slug. */
   title: string;
+  /** Caminho relativo ao clone (POSIX). */
   relativePath: string;
+  /** Frontmatter (ou JSON) parseado. */
   data: Record<string, unknown>;
 }
 
+/** Item de conteúdo completo (resumo + corpo MDX + texto cru). */
 export interface SiteContentEntry extends SiteContentSummary {
+  /** Corpo MDX (vazio para coleções em formato `json`). */
   bodyMdx: string;
+  /** Conteúdo cru do arquivo. */
   raw: string;
 }
 
+/** Configuração da `SiteRepoService`. */
 export interface SiteRepoOptions {
+  /** Caminho local do clone de `estudemarxismo/site`. */
   repoPath: string;
+  /** URL do remoto (limpa, sem token). */
   remoteUrl: string;
+  /** Branch base; default `main`. */
   baseBranch?: string;
+  /** Token de instalação por requisição (injetado no header HTTP, não na URL). */
   getAuthToken?: () => Promise<string>;
   /** Timeout do `astro check`; default `resolveAstroCheckTimeoutMs()`. */
   astroCheckTimeoutMs?: number;
@@ -137,13 +158,21 @@ export interface SiteRepoOptions {
   astroCheckRunner?: (cwd: string, timeoutMs: number) => Promise<void>;
 }
 
+/** Parâmetros de `commitAndPushBranch`. */
 export interface CommitBranchOptions {
+  /** Branch editorial a criar/atualizar (ex.: `editorial/<slug>`). */
   branchName: string;
+  /** Caminho do arquivo dentro do site a escrever. */
   relativePath: string;
+  /** Conteúdo serializado do arquivo. */
   fileContent: string;
+  /** Mensagem de commit. */
   commitMessage: string;
+  /** Autor do commit (name). */
   authorName: string;
+  /** Autor do commit (email). */
   authorEmail: string;
+  /** Executa `astro check` no worktree antes do commit. */
   runAstroCheck?: boolean;
   /**
    * Etapa 0.9 (#44): assets de mídia a materializar no worktree antes do commit.
@@ -173,6 +202,18 @@ function extractTitle(data: Record<string, unknown>, fallbackSlug: string): stri
   return typeof candidate === 'string' && candidate.trim() ? candidate.trim() : fallbackSlug;
 }
 
+/**
+ * Motor Git do CMS: sincroniza o clone do `site`, lê as coleções, cria branch
+ * isolada via `worktree`, commita (com assets de mídia opcionais) e faz push —
+ * tudo serializado por `withRepoLock`, com o token fora da URL.
+ *
+ * @example
+ * ```ts
+ * const repo = new SiteRepoService({ repoPath: '/workspace/site', remoteUrl });
+ * await repo.sync();
+ * const { commitSha, branchName } = await repo.commitAndPushBranch({ … });
+ * ```
+ */
 export class SiteRepoService {
   readonly repoPath: string;
   readonly remoteUrl: string;

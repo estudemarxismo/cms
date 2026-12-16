@@ -82,6 +82,25 @@ CMS estiver em beta — ver
   (`docs/modelagem-dados-der.md`) foi atualizado. A tabela **`backup_runs`**
   permanece (reservada à Fase 4.1 / #16 — backup R2), agora com comentário explícito
   no `schema.ts`.
+- **Gate de documentação de exports** (Fase 6 / #66): novo script leve
+  `npm run check:exports-doc` (`scripts/check-exports-doc.mjs`, Node + `typescript`,
+  sem dependência nova) que falha (exit 1) se algum export público de
+  `apps/api/src` ou `apps/web/src/lib` ficar sem TSDoc/JSDoc. Não entra no `eslint`
+  (gate global é a #71); roda isolado no CI/local. Comportamento inalterado.
+
+### Docs
+
+<!-- Documentação (código, docs/ e afins). -->
+
+- **TSDoc em 100% dos exports públicos** (Fase 6 / #66): todos os **268 exports**
+  públicos de `apps/api/src/**` (rotas, services, camada Git, observabilidade, DB,
+  migrações e schema) e `apps/web/src/lib/**` agora carregam TSDoc com descrição e,
+  quando aplicável, `@param`/`@returns`/`@throws` — além de exemplos
+  request/response nas rotas principais (`/api/pages`, `/api/drafts`,
+  `/api/publish` via `/api/drafts/:id/publish`, `/api/version`, `/api/health`,
+  `/api/media`, `/api/site`, `/api/users`, `/api/audit-logs`, `/api/webhooks`).
+  Objetivo do dono: "replicar lendo só a documentação". Apenas comentários — nenhuma
+  mudança de comportamento; exports de teste (`apps/*/tests`) e `e2e/` ficaram fora.
 
 ### Fixed
 

@@ -45,6 +45,7 @@ CREATE UNIQUE INDEX IF NOT EXISTS ux_revision_track_steps_order
   ON revision_track_steps(revision_id, step_order);
 `;
 
+/** Migração 0004: cria o índice único nomeado `(revision_id, step_order)` em `revision_track_steps`. */
 export const migration0004RevisionTrackStepsUniqueOrder: MigrationDefinition = {
   version: '0004',
   name: 'revision_track_steps_unique_order',

@@ -12,6 +12,7 @@ import {
   type MigrationDefinition,
 } from './types.js';
 
+/** Todas as migrações conhecidas, em ordem de aplicação. */
 export const ALL_MIGRATIONS: readonly MigrationDefinition[] = [
   migration0001NormalizedSchema,
   migration0002SeedCatalogsAndTemplates,
@@ -67,11 +68,22 @@ function detectAndStageLegacySchema(sqlite: DatabaseSync): boolean {
   return true;
 }
 
+/** Resultado de uma execução do runner de migrações. */
 export interface MigrationRunResult {
+  /** Versões efetivamente aplicadas nesta execução. */
   appliedVersions: string[];
+  /** `true` quando um esquema legado (pré-versionado) foi detectado e migrado. */
   migratedFromLegacy: boolean;
 }
 
+/**
+ * Aplica as migrações pendentes numa transação, com checksum por conteúdo e
+ * auto-cura de bases legadas (#58), validando as FKs ao final.
+ *
+ * @param sqlite Conexão `node:sqlite` (`DatabaseSync`).
+ * @returns Versões aplicadas e se houve migração de esquema legado.
+ * @throws Error em `checksum mismatch` (migração já aplicada foi alterada) ou violação de FK.
+ */
 export function runMigrations(sqlite: DatabaseSync): MigrationRunResult {
   const appliedVersions: string[] = [];
 

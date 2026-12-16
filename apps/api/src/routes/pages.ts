@@ -221,6 +221,20 @@ async function hydratePageDetail(db: CmsDatabase, pageId: string) {
   };
 }
 
+/**
+ * Router de páginas do site montado em `/api/pages` (autenticado; escrita `webmaster`).
+ *
+ * Rotas: `GET /`, `POST /`, `GET /:id`, `PATCH /:id`, `POST /:id/status`,
+ * `GET /:id/history`, `DELETE /:id`, `POST /:id/restore`.
+ *
+ * @param db Banco do CMS.
+ * @returns Hono router de páginas (templates + blocos + revisões).
+ * @example
+ * ```http
+ * GET  /api/pages        → 200 { "pages": [ { "id": "…", "slug": "sobre" } ] }
+ * POST /api/pages { … }  → 201 { "page": { … } }
+ * ```
+ */
 export function createPagesRouter(db: CmsDatabase) {
   const router = new Hono<AppEnv>();
 

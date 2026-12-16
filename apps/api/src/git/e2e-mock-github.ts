@@ -20,11 +20,24 @@ import type { GitHubPublisherClient, PullRequestResult } from './github-app.js';
 /** Primeiro número de PR entregue pelo stub (fora da faixa de PRs reais do repo). */
 export const E2E_MOCK_PR_START_NUMBER = 9000;
 
+/** Cliente do stub E2E: além do contrato real, expõe os PRs "abertos". */
 export interface E2EMockGitHubClient extends GitHubPublisherClient {
   /** PRs "abertos" pelo stub, em ordem de criação (para asserções). */
   readonly openedPullRequests: ReadonlyArray<PullRequestResult & { title: string; head: string }>;
 }
 
+/**
+ * Cria o stub de `GitHubPublisherClient` (sem rede) usado nos E2E.
+ *
+ * @param startNumber Primeiro número de PR; default `E2E_MOCK_PR_START_NUMBER`.
+ * @returns Cliente que registra PRs em memória (idempotente por `head`).
+ * @example
+ * ```ts
+ * const mock = createE2EMockGitHubClient();
+ * await mock.createPullRequest({ title: 'x', head: 'cms/abc', base: 'main', body: '' });
+ * mock.openedPullRequests; // → [{ number: 9000, … }]
+ * ```
+ */
 export function createE2EMockGitHubClient(
   startNumber: number = E2E_MOCK_PR_START_NUMBER,
 ): E2EMockGitHubClient {

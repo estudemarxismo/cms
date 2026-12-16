@@ -58,6 +58,7 @@ export const IMMUTABILITY_TRIGGERS = [
   'trg_revision_events_immutable_delete',
 ] as const;
 
+/** Migração 0006: torna `audit_logs` e `revision_events` append-only via triggers. */
 export const migration0006ImmutableAuditTables: MigrationDefinition = {
   version: '0006',
   name: 'immutable_audit_logs_and_revision_events',

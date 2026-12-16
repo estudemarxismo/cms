@@ -8,15 +8,33 @@ import { runMigrations, type MigrationRunResult } from './migrations/runner.js';
 import * as schema from './schema.js';
 import { generateUuidV7 } from './uuid.js';
 
+/** Banco do CMS: drizzle sobre `node:sqlite` (proxy), tipado pelo schema. */
 export type CmsDatabase = SqliteRemoteDatabase<typeof schema>;
 
+/** Contexto do banco: instância drizzle + conexão nativa + resultado das migrações. */
 export interface DatabaseContext {
+  /** Instância drizzle usada pelas rotas/serviços. */
   db: CmsDatabase;
+  /** Conexão `node:sqlite` crua (usada por PRAGMAs/transações). */
   sqlite: DatabaseSync;
+  /** Resultado das migrações aplicadas no boot. */
   migrationResult: MigrationRunResult;
+  /** Fecha a conexão SQLite. */
   close: () => void;
 }
 
+/**
+ * Abre o SQLite (WAL, foreign_keys ON), aplica as migrações e (opcionalmente)
+ * semeia o webmaster inicial.
+ *
+ * @param dbPath Caminho do arquivo ou `:memory:` (usado em testes).
+ * @param options Semente opcional do webmaster inicial (e-mail/nome).
+ * @returns `DatabaseContext` com `db`, `sqlite`, `migrationResult` e `close`.
+ * @example
+ * ```ts
+ * const { db, close } = createDatabase(':memory:');
+ * ```
+ */
 export function createDatabase(
   dbPath: string,
   options: { initialWebmasterEmail?: string; initialWebmasterName?: string } = {},
@@ -195,6 +213,17 @@ export async function withTransaction<T>(db: CmsDatabase, task: () => Promise<T>
   return next;
 }
 
+/**
+ * Insere uma linha em `audit_logs` (trilha de auditoria imutável).
+ *
+ * @param db Banco do CMS.
+ * @param entry Ator, ação, entidade e metadados do evento.
+ * @returns Promise resolvida após o `INSERT` (sem retorno útil).
+ * @example
+ * ```ts
+ * await recordAuditLog(db, { actorId, actorEmail, action: 'user.bootstrap_webmaster', entityType: 'user', entityId });
+ * ```
+ */
 export async function recordAuditLog(
   db: CmsDatabase,
   entry: {

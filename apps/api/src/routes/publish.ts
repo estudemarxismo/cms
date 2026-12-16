@@ -30,15 +30,31 @@ import {
 } from '../services/media-publish.js';
 import type { AppEnv } from '../types.js';
 
+/** Dependências do router de publicação. */
 export interface PublishRouterOptions {
   db: CmsDatabase;
   siteRepo?: SiteRepoService;
   githubClient?: GitHubPublisherClient;
+  /** Executa `astro check` no worktree antes do commit. */
   runAstroCheck?: boolean;
   /** Sink de alertas (Fase 4.9 / #59). Ausente → nenhum alerta é emitido. */
   alert?: AlertSink;
 }
 
+/**
+ * Router de publicação montado em `/api/drafts` (autenticado; `revisor`/`webmaster`).
+ *
+ * Rotas: `POST /:id/publish` (serializa + branch + `astro check` + PR) e
+ * `POST /:id/sync-pr` (reconcilia o estado do PR já aberto).
+ *
+ * @param options Banco, motor Git do site, cliente GitHub, `astro check` e sink de alertas.
+ * @returns Hono router do fluxo de publicação via Pull Request.
+ * @example
+ * ```http
+ * POST /api/drafts/:id/publish → 200 { "published": true, "branchName": "editorial/…", "pr": { "number": 12, "url": "…" } }
+ * POST /api/drafts/:id/sync-pr → 200 { "pr": { … }, "status": "published" | "pr_open" }
+ * ```
+ */
 export function createPublishRouter(options: PublishRouterOptions) {
   const router = new Hono<AppEnv>();
 

@@ -4,6 +4,7 @@ import {
   type MediaKind,
 } from '@estudemarxismo/shared';
 
+/** Nó de markdown inline reconhecido pelo preview (texto, ênfase, link, Termo, nota). */
 export type InlineNode =
   | { type: 'text'; value: string }
   | { type: 'strong'; children: InlineNode[] }
@@ -13,6 +14,7 @@ export type InlineNode =
   | { type: 'termo'; id: string; label: string; definicao?: string }
   | { type: 'notaref'; n: number };
 
+/** Bloco de nível superior do preview MDX (título, parágrafo, lista, mídia, embed…). */
 export type PreviewBlock =
   | { type: 'heading'; level: 1 | 2 | 3 | 4; children: InlineNode[] }
   | { type: 'paragraph'; children: InlineNode[] }
@@ -48,11 +50,13 @@ export type PreviewBlock =
       title?: string;
     };
 
+/** Aviso/erro produzido ao interpretar o MDX para o preview. */
 export interface MdxPreviewDiagnostic {
   severity: 'error' | 'warning';
   message: string;
 }
 
+/** Resultado do parse seguro do MDX: blocos, diagnósticos e flag de passagens paralelas. */
 export interface ParsedMdxPreview {
   blocks: PreviewBlock[];
   diagnostics: MdxPreviewDiagnostic[];
@@ -111,6 +115,13 @@ function normalizeMediaKind(raw: string, src: string): MediaKind {
   return /\.gif(\?|$)/i.test(src) ? 'gif' : 'image';
 }
 
+/**
+ * Interpreta markdown inline (negrito, itálico, `code`, links, `<Termo>`, `<NotaRef/>`)
+ * em uma lista de `InlineNode` para o preview.
+ *
+ * @param text Trecho inline (sem blocos).
+ * @returns Nós inline na ordem de aparição.
+ */
 export function parseInlineMarkdown(text: string): InlineNode[] {
   const nodes: InlineNode[] = [];
   const tokenRe =
@@ -315,6 +326,14 @@ function parsePlainBlocks(lines: string[]): PreviewBlock[] {
   return blocks;
 }
 
+/**
+ * Interpreta o MDX de forma **segura** para o preview: descarta tags perigosas
+ * (`<script>`, `<iframe>`, handlers `on*`…) — registrando diagnósticos — e devolve
+ * os blocos, os avisos e se há passagens paralelas (`<TextoParalelo>`).
+ *
+ * @param source Corpo MDX (editável) a interpretar.
+ * @returns `ParsedMdxPreview` com blocos, diagnósticos e a flag de paralelas.
+ */
 export function parseSafeMdxPreview(source: string): ParsedMdxPreview {
   const diagnostics: MdxPreviewDiagnostic[] = [];
   const normalized = source.replace(/\r\n/g, '\n');

@@ -6,6 +6,13 @@ import { users, type UserRow } from '../db/schema.js';
 import type { AppEnv } from '../types.js';
 import type { AccessTokenVerifier } from './cloudflare-access.js';
 
+/**
+ * Converte uma linha de `users` (SQLite/Drizzle) no `User` do contrato público
+ * (`@estudemarxismo/shared`): mapeia `role_code`→`role` e `is_active`→`active`.
+ *
+ * @param row Linha crua da tabela `users`.
+ * @returns Usuário no formato exposto à API/front.
+ */
 export function mapUserRow(row: UserRow): User {
   return {
     id: row.id,
@@ -18,9 +25,18 @@ export function mapUserRow(row: UserRow): User {
   };
 }
 
+/** Nome do cookie que guarda o e-mail do login dev (apenas em desenvolvimento). */
 export const DEV_AUTH_COOKIE_NAME = 'cms_dev_email';
+/** Valor sentinela gravado no cookie após logout dev — força nova escolha de usuário. */
 export const DEV_LOGGED_OUT_SENTINEL = '__logged_out__';
 
+/**
+ * Lê um valor de cookie do header `Cookie`, sem dependência externa.
+ *
+ * @param cookieHeader Header `Cookie` cru (ou `undefined`).
+ * @param name Nome do cookie a extrair.
+ * @returns Valor decodificado (`decodeURIComponent`) ou `null` se ausente.
+ */
 export function parseCookieValue(cookieHeader: string | undefined, name: string): string | null {
   if (!cookieHeader) return null;
   for (const part of cookieHeader.split(';')) {
@@ -38,13 +54,34 @@ export function parseCookieValue(cookieHeader: string | undefined, name: string)
   return null;
 }
 
+/**
+ * Dependências do middleware de autenticação.
+ */
 export interface AuthMiddlewareOptions {
+  /** Banco para localizar o colaborador provisionado pelo e-mail autenticado. */
   db: CmsDatabase;
+  /** Verificador do Cloudflare Access; ausente → só login dev em desenvolvimento. */
   verifier?: AccessTokenVerifier;
+  /** Ambiente (`NODE_ENV`); `development` habilita o login dev. */
   nodeEnv?: string;
+  /** E-mail do login dev (`DEV_AUTH_EMAIL`); ausente → login dev desligado. */
   devAuthEmail?: string;
 }
 
+/**
+ * Middleware de autenticação + provisionamento (RBAC na camada de dados).
+ *
+ * Ordem de resolução da identidade: JWT do Cloudflare Access quando presente;
+ * senão cookie de login dev (somente `NODE_ENV=development`). O e-mail é então
+ * casado com um colaborador ativo de `users`; quem não existe (ou está inativo)
+ * recebe `403`.
+ *
+ * @param options Banco e configuração de autenticação.
+ * @returns Middleware Hono que injeta `user` no contexto ou responde `401`/`403`/`503`.
+ * @example Respostas de erro: `AUTH_MISCONFIGURED` (503), `INVALID_ACCESS_TOKEN`
+ * / `MISSING_ACCESS_TOKEN` / `LOGGED_OUT` (401), `USER_NOT_PROVISIONED` /
+ * `USER_INACTIVE` (403).
+ */
 export function createAuthMiddleware(options: AuthMiddlewareOptions): MiddlewareHandler<AppEnv> {
   const nodeEnv = options.nodeEnv ?? process.env.NODE_ENV ?? 'development';
   const normalizedDevEmail = options.devAuthEmail?.trim().toLowerCase();
@@ -129,6 +166,13 @@ export function createAuthMiddleware(options: AuthMiddlewareOptions): Middleware
   };
 }
 
+/**
+ * Guard de autorização por papel: só permite a rota quando o `user` do contexto
+ * tem um dos papéis listados.
+ *
+ * @param allowedRoles Papéis autorizados (`UserRole`).
+ * @returns Middleware Hono que responde `403 FORBIDDEN_ROLE` ou segue adiante.
+ */
 export function requireRole(...allowedRoles: UserRole[]): MiddlewareHandler<AppEnv> {
   return async (c, next) => {
     const user = c.get('user');

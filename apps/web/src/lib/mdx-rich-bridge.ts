@@ -5,6 +5,12 @@ import {
   type PreviewBlock,
 } from './mdx-preview.js';
 
+/**
+ * Escapa `&`, `<` e `>` para inserir texto em HTML com segurança.
+ *
+ * @param value Texto cru.
+ * @returns Texto com as entidades HTML escapadas.
+ */
 export function escapeHtml(value: string): string {
   return value
     .replace(/&/g, '&amp;')
@@ -12,6 +18,12 @@ export function escapeHtml(value: string): string {
     .replace(/>/g, '&gt;');
 }
 
+/**
+ * Escapa um valor para uso dentro de um atributo HTML (como `escapeHtml` + `"`).
+ *
+ * @param value Texto cru.
+ * @returns Texto seguro para interpolação em atributos entre aspas duplas.
+ */
 export function escapeAttr(value: string): string {
   return escapeHtml(value).replace(/"/g, '&quot;');
 }

@@ -1,5 +1,9 @@
 const IMPORT_LINE_RE = /^import\s+[\s\S]*?\s+from\s+['"][^'"]+['"];?\s*$/;
 
+/**
+ * Imports canônicos dos componentes MDX do site: componente, padrão de uso no
+ * corpo e a linha `import` a injetar quando o componente é usado.
+ */
 export const CANONICAL_MDX_IMPORTS: {
   component: string;
   usagePattern: RegExp;
@@ -37,6 +41,7 @@ export const CANONICAL_MDX_IMPORTS: {
   },
 ];
 
+/** Resultado da separação de um corpo MDX em imports preservados + corpo editável. */
 export interface ExtractedMdxImports {
   preservedImports: string[];
   editableBody: string;

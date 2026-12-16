@@ -38,10 +38,13 @@ import type { CmsDatabase } from './db/client.js';
 import { ALL_MIGRATIONS } from './db/migrations/runner.js';
 import { schemaMigrations } from './db/schema.js';
 
+/** Versão do contrato do healthcheck, exposta em `DeepHealthReport.version`. */
 export const CMS_API_VERSION = '0.2.0';
 
+/** Estado agregado do healthcheck: `ok` (200) ou `degraded` (503). */
 export type HealthStatus = 'ok' | 'degraded';
 
+/** Verificação de conectividade do SQLite (`SELECT 1`). Crítica. */
 export interface DbCheck {
   ok: boolean;
   critical: true;
@@ -49,6 +52,7 @@ export interface DbCheck {
   detail?: string;
 }
 
+/** Verificação do `journal_mode` (deve ser `wal`, exceto em `:memory:`). Crítica. */
 export interface WalCheck {
   ok: boolean;
   critical: true;
@@ -57,6 +61,7 @@ export interface WalCheck {
   detail?: string;
 }
 
+/** Verificação de que todas as migrações conhecidas estão aplicadas. Crítica. */
 export interface MigrationsCheck {
   ok: boolean;
   critical: true;
@@ -67,6 +72,7 @@ export interface MigrationsCheck {
   detail?: string;
 }
 
+/** Estado do clone local de `estudemarxismo/site`. Informativo (não derruba o health). */
 export interface RepoCheck {
   ok: boolean;
   critical: false;
@@ -76,6 +82,7 @@ export interface RepoCheck {
   detail?: string;
 }
 
+/** Relatório completo de `GET /api/health` (contrato público do endpoint). */
 export interface DeepHealthReport {
   status: HealthStatus;
   service: 'estudemarxismo-cms';
@@ -89,10 +96,12 @@ export interface DeepHealthReport {
   };
 }
 
+/** Dependências de `buildHealthReport` (banco e caminhos a inspecionar). */
 export interface HealthDeps {
   db: CmsDatabase;
   /** Caminho do clone local de `estudemarxismo/site` (`SiteRepoService.repoPath`). */
   siteRepoPath?: string;
+  /** Relógio injetável para `timestamp` determinístico em testes. */
   now?: () => Date;
 }
 
@@ -204,6 +213,13 @@ function checkRepo(siteRepoPath: string | undefined): RepoCheck {
   };
 }
 
+/**
+ * Executa as quatro verificações em paralelo e monta o relatório de health.
+ * Qualquer check `critical` que falhe torna o resultado `degraded` (→ HTTP 503).
+ *
+ * @param deps Banco a inspecionar e (opcional) caminho do clone do site.
+ * @returns Relatório com `status`, `version`, `timestamp` e `checks`.
+ */
 export async function buildHealthReport(deps: HealthDeps): Promise<DeepHealthReport> {
   const [db, wal, migrations] = await Promise.all([
     checkDb(deps.db),
@@ -224,6 +240,12 @@ export async function buildHealthReport(deps: HealthDeps): Promise<DeepHealthRep
   };
 }
 
+/**
+ * Mapeia o status do relatório no código HTTP do endpoint de health.
+ *
+ * @param report Relatório de `buildHealthReport`.
+ * @returns `200` quando `ok`, `503` quando `degraded`.
+ */
 export function healthHttpStatus(report: DeepHealthReport): 200 | 503 {
   return report.status === 'ok' ? 200 : 503;
 }

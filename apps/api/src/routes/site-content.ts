@@ -6,6 +6,22 @@ import type { SiteRepoService } from '../git/site-repo.js';
 import { syncSiteCatalogToDatabase } from '../services/catalog-sync.js';
 import type { AppEnv } from '../types.js';
 
+/**
+ * Router de conteúdo do site montado em `/api/site` (autenticado).
+ *
+ * Rotas: `POST /validate/:type`, `POST /sync` (revisor/webmaster),
+ * `GET /content/:type`, `GET /content/:type/:slug`.
+ *
+ * @param siteRepo Motor Git do site (leitura de coleções/sync); ausente → `503`.
+ * @param db Banco; quando presente, o `sync` também atualiza o catálogo local.
+ * @returns Hono router das rotas de conteúdo do site.
+ * @example
+ * ```http
+ * GET /api/site/content/glossario            → 200 { "items": [ { "slug": "mais-valia", "title": "…" } ] }
+ * GET /api/site/content/glossario/mais-valia → 200 { "entry": { "slug": "…", "bodyMdx": "…" } }
+ * POST /api/site/sync                        → 200 { "synced": true, "headSha": "…" }
+ * ```
+ */
 export function createSiteContentRouter(siteRepo?: SiteRepoService, db?: CmsDatabase) {
   const router = new Hono<AppEnv>();
 

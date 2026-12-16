@@ -29,8 +29,10 @@ import { contentItems, contentRevisions, revisionRelations, revisionTrackSteps }
  * mensagens PT-BR prontas para exibição na UI do editor.
  */
 
+/** Tipo de nó do grafo (mesma taxonomia das coleções de conteúdo). */
 export type GraphNodeType = ContentType;
 
+/** Campo editorial que carrega referências do grafo (ou o próprio `slug`). */
 export type GraphReferenceField =
   | 'pre_requisitos'
   | 'proximo_topico'
@@ -39,6 +41,7 @@ export type GraphReferenceField =
   | 'etapas'
   | 'slug';
 
+/** Tipo da aresta direcionada entre dois nós do grafo. */
 export type GraphEdgeType =
   | 'pre_requisito'
   | 'proximo_topico'
@@ -46,12 +49,14 @@ export type GraphEdgeType =
   | 'relacionado'
   | 'etapa_trilha';
 
+/** Código estável de um problema de integridade do grafo. */
 export type GraphIssueCode =
   | 'BROKEN_REFERENCE'
   | 'NON_GLOSSARY_KEY_CONCEPT'
   | 'DUPLICATE_SLUG'
   | 'PREREQUISITE_CYCLE';
 
+/** Problema de integridade do grafo, com mensagem PT-BR pronta para a UI. */
 export interface GraphIssue {
   code: GraphIssueCode;
   message: string;
@@ -62,6 +67,7 @@ export interface GraphIssue {
   sourceSlug?: string;
 }
 
+/** Detalhe de uma referência quebrada (slug-alvo inexistente ou tipo errado). */
 export interface BrokenReference {
   sourceSlug: string;
   sourceType: GraphNodeType;
@@ -70,6 +76,7 @@ export interface BrokenReference {
   reason: string;
 }
 
+/** Relatório completo de integridade do grafo (`ok` + sub-listas por categoria). */
 export interface GraphIntegrityReport {
   ok: boolean;
   errors: GraphIssue[];
@@ -79,6 +86,7 @@ export interface GraphIntegrityReport {
   prerequisiteCycles: string[][];
 }
 
+/** Referências de saída de um nó do grafo (extraídas do payload ou do banco). */
 export interface GraphNodeRefs {
   preRequisitos: string[];
   proximoTopico: string | null;
@@ -88,18 +96,21 @@ export interface GraphNodeRefs {
   etapas: string[];
 }
 
+/** Nó do grafo do catálogo (slug + tipo + arestas). */
 export interface GraphNodeInput {
   slug: string;
   type: GraphNodeType;
   refs: GraphNodeRefs;
 }
 
+/** Nó em edição (revisão no editor), que substitui o de mesmo slug/tipo no catálogo. */
 export interface GraphDraftInput {
   slug: string;
   type: GraphNodeType;
   refs: GraphNodeRefs;
 }
 
+/** Rótulos PT-BR dos campos de referência (para mensagens da UI). */
 export const GRAPH_FIELD_LABELS: Record<Exclude<GraphReferenceField, 'slug'>, string> = {
   pre_requisitos: 'Pré-requisitos',
   proximo_topico: 'Próximo tópico',
@@ -108,6 +119,7 @@ export const GRAPH_FIELD_LABELS: Record<Exclude<GraphReferenceField, 'slug'>, st
   etapas: 'Etapas da trilha',
 };
 
+/** Rótulos PT-BR dos tipos de nó do grafo. */
 export const GRAPH_TYPE_LABELS: Record<GraphNodeType, string> = {
   textos: 'Texto clássico',
   analises: 'Análise & Dossiê',

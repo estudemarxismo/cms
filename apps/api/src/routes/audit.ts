@@ -26,6 +26,17 @@ function mapAuditRow(row: AuditLogRow): AuditLog {
   };
 }
 
+/**
+ * Router de auditoria montado em `/api/audit-logs` (autenticado; `revisor`/`webmaster`).
+ *
+ * @param db Banco do CMS.
+ * @returns Hono router que expõe a leitura da trilha de auditoria.
+ * @example
+ * ```http
+ * GET /api/audit-logs?entityType=draft&entityId=<id>&limit=50
+ * 200 → { "logs": [ { "id": "…", "action": "draft.updated", "createdAt": "…" } ] }
+ * ```
+ */
 export function createAuditRouter(db: CmsDatabase) {
   const router = new Hono<AppEnv>();
 

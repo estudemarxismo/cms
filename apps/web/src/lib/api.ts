@@ -17,6 +17,7 @@ import type {
 } from '@estudemarxismo/shared';
 import { detectMediaDescriptor } from '@estudemarxismo/shared';
 
+/** Resumo de um item de conteúdo do site (`GET /api/site/content/:type`). */
 export interface SiteContentSummary {
   type: ContentType;
   slug: string;
@@ -25,6 +26,7 @@ export interface SiteContentSummary {
   data: Record<string, unknown>;
 }
 
+/** Item de conteúdo completo (resumo + corpo MDX + texto cru). */
 export interface SiteContentEntry extends SiteContentSummary {
   bodyMdx: string;
   raw: string;
@@ -56,6 +58,7 @@ export async function fetchApiVersion(): Promise<ApiVersionInfo | null> {
   }
 }
 
+/** Erro de API normalizado (`status`/`code`/`fieldErrors`) lançado por `cmsApi`. */
 export class ApiError extends Error {
   readonly status: number;
   readonly code: string;
@@ -78,6 +81,13 @@ export class ApiError extends Error {
 type AuthFailureListener = (error: ApiError) => void;
 const authFailureListeners = new Set<AuthFailureListener>();
 
+/**
+ * Indica se o erro significa sessão inválida (deve limpar a sessão e ir ao login):
+ * `401`, ou `403` com `USER_INACTIVE`/`USER_NOT_PROVISIONED`.
+ *
+ * @param error Erro normalizado da API.
+ * @returns `true` quando a sessão não é mais válida.
+ */
 export function isSessionInvalidError(error: ApiError): boolean {
   if (error.status === 401) return true;
   if (
@@ -89,6 +99,13 @@ export function isSessionInvalidError(error: ApiError): boolean {
   return false;
 }
 
+/**
+ * Registra um listener acionado quando um request detecta sessão inválida
+ * (o app usa isso para limpar a sessão e redirecionar ao login).
+ *
+ * @param listener Callback invocado com o `ApiError`.
+ * @returns Função para remover o listener.
+ */
 export function onAuthFailure(listener: AuthFailureListener): () => void {
   authFailureListeners.add(listener);
   return () => {
@@ -221,6 +238,17 @@ export async function readImageDimensions(
   });
 }
 
+/**
+ * Cliente tipado da API do CMS: um método por endpoint, todos devolvendo as
+ * formas de resposta já usadas pelas telas. Erros viram `ApiError` (disparando
+ * `onAuthFailure` em sessão inválida, exceto o `dev-login`).
+ *
+ * @example
+ * ```ts
+ * const { drafts } = await cmsApi.listDrafts({ status: 'in_review' });
+ * const { pr } = await cmsApi.publishDraft(id);
+ * ```
+ */
 export const cmsApi = {
   health: () => requestJson<{ status: string }>('/api/health'),
   me: () => requestJson<MeResponse>('/api/me'),

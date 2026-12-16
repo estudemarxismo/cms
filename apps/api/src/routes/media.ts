@@ -93,6 +93,21 @@ async function computeUsageCounts(db: CmsDatabase, assetIds: string[]): Promise<
   return counts;
 }
 
+/**
+ * Router de mídia montado em `/api/media` (autenticado).
+ *
+ * Rotas: `GET /` (lista), `POST /` (upload multipart), `GET /files/:filename`,
+ * `DELETE /:id` (soft delete), `POST /:id/restore`. Assets deduplicados por `sha256`.
+ *
+ * @param db Banco do CMS.
+ * @param mediaDir Diretório onde os arquivos são gravados.
+ * @returns Hono router de assets de mídia.
+ * @example
+ * ```http
+ * GET  /api/media                   → 200 { "assets": [ { "id": "…", "kind": "image" } ] }
+ * POST /api/media (multipart file)  → 201 { "asset": { "sha256": "…", "url": "/api/media/files/…" } }
+ * ```
+ */
 export function createMediaRouter(db: CmsDatabase, mediaDir: string) {
   const router = new Hono<AppEnv>();
   const resolvedDir = resolve(mediaDir);

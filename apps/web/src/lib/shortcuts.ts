@@ -1,3 +1,4 @@
+/** Mínimo de um evento de teclado para reconhecer o atalho de ação principal. */
 export interface PrimaryShortcutEventLike {
   key: string;
   ctrlKey: boolean;
