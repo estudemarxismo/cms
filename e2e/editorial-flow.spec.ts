@@ -30,7 +30,34 @@ const DRAFT_BODY =
 // Locators reutilizados (sempre por papel/label — nunca por classe ou posição).
 const loginScreen = (page: Page) => page.getByTestId('cms-login-screen');
 const mainNav = (page: Page) => page.getByRole('navigation', { name: 'Navegação do CMS' });
-const toast = (page: Page) => page.getByTestId('cms-toast').first();
+
+/**
+ * Asserção de toast determinística.
+ *
+ * O `ToastProvider` mantém vários toasts vivos ao mesmo tempo (5000ms cada) e
+ * renderiza a lista na ordem mais antigo → mais novo. Um locator posicional
+ * (`.first()`) apontava para o toast MAIS ANTIGO ainda vivo, então a asserção
+ * dependia de todos os toasts anteriores já terem expirado quando o novo
+ * aparecia — uma corrida de timing (flake observada 1×).
+ *
+ * Aqui o locator é ancorado no TEXTO da mensagem e no TOM do toast — e usa
+ * `.last()` (o toast mais recente dentro do conjunto casado, já que a lista é
+ * anexada no fim), nunca a posição absoluta. Assim esperamos exatamente o toast
+ * do passo em questão, independentemente do que veio antes.
+ */
+const toastWithText = (page: Page, message: string) =>
+  page.getByTestId('cms-toast').filter({ hasText: message }).last();
+
+async function expectToast(
+  page: Page,
+  message: string,
+  tone: 'success' | 'error' | 'info' = 'success',
+): Promise<void> {
+  const toast = toastWithText(page, message);
+  await expect(toast).toBeVisible();
+  await expect(toast).toHaveAttribute('data-toast-tone', tone);
+  await expect(toast).toContainText(message);
+}
 
 async function ensureCollaborators(api: APIRequestContext): Promise<void> {
   const login = await api.post('/api/auth/dev-login', { data: { email: E2E_WEBMASTER.email } });
@@ -133,7 +160,7 @@ test('(a–f) fluxo editorial: login → criar → editar → revisar → public
 
   // Salvar (manual — nada foi persistido até aqui)
   await page.getByRole('button', { name: 'Salvar rascunho' }).click();
-  await expect(toast(page)).toContainText('Rascunho criado e salvo com sucesso.');
+  await expectToast(page, 'Rascunho criado e salvo com sucesso.');
 
   const afterCreate = await listMyDrafts(page);
   const draft = afterCreate.find((item) => item.title === DRAFT_TITLE);
@@ -156,7 +183,7 @@ test('(a–f) fluxo editorial: login → criar → editar → revisar → public
 
   // ── (d) Enviar para revisão ───────────────────────────────────────────────
   await page.getByRole('button', { name: 'Enviar para revisão' }).click();
-  await expect(toast(page)).toContainText('Rascunho enviado para a fila de revisão.');
+  await expectToast(page, 'Rascunho enviado para a fila de revisão.');
 
   await expect
     .poll(async () => (await listMyDrafts(page)).find((item) => item.id === draftId)?.status)
