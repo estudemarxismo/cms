@@ -30,6 +30,7 @@ import { AstroCheckError } from '../git/site-repo.js';
 import { ContentValidationError } from '../git/serializer.js';
 import { MediaPublishError } from '../services/media-publish.js';
 import type { AppEnv } from '../types.js';
+import type { AlertSink } from './alert.js';
 import { maskEmail, type Logger } from './logger.js';
 import { REQUEST_ID_HEADER, resolveRequestId } from './request-id.js';
 
@@ -96,10 +97,15 @@ export interface ErrorBoundaryOptions {
   logger: Logger;
   db?: CmsDatabase;
   nodeEnv?: string;
+  /**
+   * Sink de alertas (Fase 4.9 / #59). Injetado pelo `app.ts`; quando ausente
+   * (testes, ambientes sem credencial) o boundary segue apenas logando.
+   */
+  alert?: AlertSink;
 }
 
 export function createErrorHandler(options: ErrorBoundaryOptions): ErrorHandler<AppEnv> {
-  const { logger, db } = options;
+  const { logger, db, alert } = options;
   const nodeEnv = options.nodeEnv ?? process.env.NODE_ENV ?? 'development';
   const isProduction = nodeEnv === 'production';
 
@@ -142,6 +148,20 @@ export function createErrorHandler(options: ErrorBoundaryOptions): ErrorHandler<
     });
 
     await recordBoundaryAudit({ db, logger, reqId, method, path, descriptor, err, user });
+
+    // Fase 4.9 (#59): um 5xx é o sinal mais forte de falha real do servidor →
+    // alerta no canal do dono. Best-effort (o sink nunca lança e o `void` não
+    // atrasa a resposta); dedupe por `code`+path evita enxurrada em loop de erro.
+    if (isServerFault && alert) {
+      void alert.notify({
+        event: 'request.error',
+        code: descriptor.code,
+        level: 'error',
+        reqId,
+        entityId: path,
+        summary: `${method} ${path} → ${descriptor.status} ${descriptor.code}`,
+      });
+    }
 
     const body: Record<string, unknown> = {
       error: descriptor.code,

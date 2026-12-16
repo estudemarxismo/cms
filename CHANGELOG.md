@@ -32,6 +32,15 @@ CMS estiver em beta — ver
 
 <!-- Novas funcionalidades. -->
 
+- **Alertas operacionais (egress best-effort)** (Fase 4.9 / #59): novo sink
+  `apps/api/src/observability/alert.ts` (`createAlertSink`) que posta em
+  `ALERT_WEBHOOK_URL` (bot de Telegram ou webhook genérico) com **dedupe** por
+  `code`+`entityId` (`ALERT_MIN_INTERVAL_MS`, default 10 min) e **1 retry** — nunca
+  lança nem bloqueia a request; sem credencial é no-op silencioso. Ligado ao
+  boundary de erro (5xx), à rota de publicação (`astro_check_failed` e
+  `PUBLISHER_NOT_CONFIGURED`) e a um step `if: failure()` no CI. Runbook em
+  `docs/runbook-observabilidade.md`; envs documentadas em `.env.example`.
+
 - **Acessibilidade automatizada e teclado** (Fase 4.4 / #54): a suíte Vitest ganhou
   auditoria com `axe-core` (WCAG 2.1 A/AA) sobre os fluxos de maior complexidade
   (Estúdio 50/50, painel de rascunhos, drawer de histórico) e sobre os **3 temas do

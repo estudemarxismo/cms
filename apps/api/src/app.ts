@@ -24,6 +24,7 @@ import { categories, users } from './db/schema.js';
 import type { GitHubPublisherClient } from './git/github-app.js';
 import type { SiteRepoService } from './git/site-repo.js';
 import { buildHealthReport, healthHttpStatus } from './health.js';
+import type { AlertSink } from './observability/alert.js';
 import { createErrorHandler } from './observability/errors.js';
 import { createLogger, type Logger } from './observability/logger.js';
 import { createRequestObservability } from './observability/middleware.js';
@@ -52,6 +53,11 @@ export interface CreateAppOptions {
   logger?: Logger;
   /** Nível cru de `LOG_LEVEL` quando o logger não é injetado. */
   logLevel?: string;
+  /**
+   * Sink de alertas operacionais (Fase 4.9 / #59), construído a partir do env em
+   * `index.ts` e injetado aqui. Ausente → alertas desligados (no-op silencioso).
+   */
+  alertSink?: AlertSink;
 }
 
 export function createApp(options: CreateAppOptions = {}) {
@@ -69,7 +75,8 @@ export function createApp(options: CreateAppOptions = {}) {
 
   // Error boundary central: qualquer exceção não tratada vira JSON com `code`,
   // linha de log com o `reqId` e registro em `audit_logs` (ver observability/errors.ts).
-  app.onError(createErrorHandler({ logger, db, nodeEnv: resolvedNodeEnv }));
+  // Fase 4.9 (#59): o mesmo boundary emite alerta no canal do dono em 5xx.
+  app.onError(createErrorHandler({ logger, db, nodeEnv: resolvedNodeEnv, alert: options.alertSink }));
 
   // Endpoints públicos (healthcheck Coolify/Docker e metadados)
   app.get('/api/health', async (c) => {
@@ -248,6 +255,7 @@ export function createApp(options: CreateAppOptions = {}) {
       siteRepo: options.siteRepo,
       githubClient: options.githubClient,
       runAstroCheck: options.runAstroCheck,
+      alert: options.alertSink,
     }),
   );
   app.route('/api/drafts', createDraftsRouter(db));

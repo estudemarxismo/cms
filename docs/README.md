@@ -11,6 +11,7 @@ Este diretório reúne as definições globais consolidadas de arquitetura, mode
 | [auditoria-ux-formularios.md](./auditoria-ux-formularios.md) | Auditoria de UX de formulários, acessibilidade, validação e especificação dos lotes P0/P1/P2. |
 | [padroes-componentes-e-decisoes.md](./padroes-componentes-e-decisoes.md) | Inventário de `components/forms/*` e decisões consolidadas de criação, salvamento, teclado (`Esc`) e autenticação (`#31`, `#34`, `#35`). |
 | [RECONSTRUCAO.md](./RECONSTRUCAO.md) | Guia de reconstrução do CMS **do zero ao deploy**: pré-requisitos, setup local, tabela de envs, estrutura, fluxo Git/PR, autenticação, deploy e troubleshooting. |
+| [runbook-observabilidade.md](./runbook-observabilidade.md) | Runbook de observabilidade e alertas (Fase 4.9 / #59): o que é monitorado, onde chegam os alertas, como testar, rotação de credenciais, diagnóstico e escalonamento. |
 
 ## ADRs (Architecture Decision Records)
 

@@ -21,6 +21,7 @@ import { AstroCheckError, EDITORIAL_BRANCH_PREFIX, type SiteRepoService } from '
 import { findDraftRecordById, recordRevisionEvent } from '../services/content-repository.js';
 import { canPublishViaPullRequest } from '../services/editorial-workflow.js';
 import { validateDraftRecordGraphIntegrity } from '../services/graph-integrity.js';
+import type { AlertSink } from '../observability/alert.js';
 import {
   buildMediaUrlMap,
   MediaPublishError,
@@ -34,6 +35,8 @@ export interface PublishRouterOptions {
   siteRepo?: SiteRepoService;
   githubClient?: GitHubPublisherClient;
   runAstroCheck?: boolean;
+  /** Sink de alertas (Fase 4.9 / #59). Ausente → nenhum alerta é emitido. */
+  alert?: AlertSink;
 }
 
 export function createPublishRouter(options: PublishRouterOptions) {
@@ -93,6 +96,15 @@ export function createPublishRouter(options: PublishRouterOptions) {
     }
 
     if (!options.siteRepo || !options.githubClient) {
+      // Fase 4.9 (#59): motor Git/GitHub fora de config em produção indica env
+      // quebrado (não erro do editor) → alerta, deduplicado por rascunho.
+      void options.alert?.notify({
+        event: 'publish.publisher_not_configured',
+        code: 'PUBLISHER_NOT_CONFIGURED',
+        level: 'error',
+        entityId: id,
+        summary: `Motor Git/GitHub não configurado ao publicar o rascunho ${record.draft.slug}`,
+      });
       return c.json(
         {
           error: 'PUBLISHER_NOT_CONFIGURED',
@@ -181,6 +193,15 @@ export function createPublishRouter(options: PublishRouterOptions) {
           entityType: 'draft',
           entityId: id,
           metadata: { branchName, relativePath, timeoutMs: err.timeoutMs },
+        });
+        // Fase 4.9 (#59): falha do `astro check` hoje é silenciosa para quem opera
+        // o CMS → alerta (deduplicado por rascunho). Fora de qualquer transação.
+        void options.alert?.notify({
+          event: 'publish.astro_check_failed',
+          code: 'ASTRO_CHECK_FAILED',
+          level: 'error',
+          entityId: id,
+          summary: `astro check falhou no rascunho ${record.draft.slug}`,
         });
         return c.json(
           {

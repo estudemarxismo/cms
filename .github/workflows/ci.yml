@@ -75,6 +75,23 @@ jobs:
       - name: Bundle budget do CMS web
         run: npm run check:bundle
 
+      # Fase 4.9 (#59) — alerta de falha do CI no canal do dono (Telegram/webhook).
+      # Guard: sem o secret ALERT_WEBHOOK_URL o passo é um no-op (nunca quebra o job).
+      - name: Alerta de falha do CI (ALERT_WEBHOOK_URL)
+        if: failure()
+        env:
+          ALERT_WEBHOOK_URL: ${{ secrets.ALERT_WEBHOOK_URL }}
+        run: |
+          if [ -z "$ALERT_WEBHOOK_URL" ]; then
+            echo "ALERT_WEBHOOK_URL não configurado — alerta de CI ignorado."
+            exit 0
+          fi
+          SHORT_SHA="${GITHUB_SHA::7}"
+          TS="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+          curl -fsS --max-time 15 -X POST "$ALERT_WEBHOOK_URL" \
+            -H 'Content-Type: application/json' \
+            -d "{\"service\":\"estudemarxismo-cms\",\"level\":\"error\",\"event\":\"ci.failure\",\"code\":\"CI_FAILURE\",\"summary\":\"CI falhou: ${GITHUB_WORKFLOW} / ${GITHUB_JOB} (${SHORT_SHA})\",\"url\":\"${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}\",\"text\":\"🚨 CI CMS falhou: ${GITHUB_WORKFLOW} / ${GITHUB_JOB} (${SHORT_SHA})\\n${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}\",\"ts\":\"${TS}\"}"
+
   # Issue #53 — E2E do fluxo editorial (Playwright + axe-core). Job separado
   # porque instala Chromium e sobe API+Vite; só roda se `quality` passar.
   e2e:
@@ -116,3 +133,19 @@ jobs:
           name: playwright-report
           path: playwright-report/
           retention-days: 7
+
+      # Fase 4.9 (#59) — mesmo alerta de falha do job `quality`, para o E2E.
+      - name: Alerta de falha do CI (ALERT_WEBHOOK_URL)
+        if: failure()
+        env:
+          ALERT_WEBHOOK_URL: ${{ secrets.ALERT_WEBHOOK_URL }}
+        run: |
+          if [ -z "$ALERT_WEBHOOK_URL" ]; then
+            echo "ALERT_WEBHOOK_URL não configurado — alerta de CI ignorado."
+            exit 0
+          fi
+          SHORT_SHA="${GITHUB_SHA::7}"
+          TS="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+          curl -fsS --max-time 15 -X POST "$ALERT_WEBHOOK_URL" \
+            -H 'Content-Type: application/json' \
+            -d "{\"service\":\"estudemarxismo-cms\",\"level\":\"error\",\"event\":\"ci.failure\",\"code\":\"CI_FAILURE\",\"summary\":\"CI falhou: ${GITHUB_WORKFLOW} / ${GITHUB_JOB} (${SHORT_SHA})\",\"url\":\"${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}\",\"text\":\"🚨 CI CMS falhou: ${GITHUB_WORKFLOW} / ${GITHUB_JOB} (${SHORT_SHA})\\n${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}\",\"ts\":\"${TS}\"}"

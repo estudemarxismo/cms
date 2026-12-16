@@ -9,6 +9,7 @@ import { createDatabase } from './db/client.js';
 import { createE2EMockGitHubClient } from './git/e2e-mock-github.js';
 import { createGitHubAppClient } from './git/github-app.js';
 import { SiteRepoService, resolveAstroCheckTimeoutMs } from './git/site-repo.js';
+import { createAlertSink, resolveAlertMinIntervalMs } from './observability/alert.js';
 import { createLogger } from './observability/logger.js';
 
 const apiPackageDir = resolve(dirname(fileURLToPath(import.meta.url)), '..');
@@ -92,6 +93,16 @@ const siteRepo = new SiteRepoService({
   astroCheckTimeoutMs: resolveAstroCheckTimeoutMs(),
 });
 
+// Fase 4.9 (#59) — egress de alertas. Sem `ALERT_WEBHOOK_URL` o sink é no-op
+// silencioso (o CMS funciona normalmente); com ele, 5xx / astro_check / env
+// quebrado passam a notificar o canal do dono (Telegram via bot, ou webhook).
+const alertSink = createAlertSink({
+  url: process.env.ALERT_WEBHOOK_URL,
+  chatId: process.env.ALERT_TELEGRAM_CHAT_ID,
+  minIntervalMs: resolveAlertMinIntervalMs(process.env.ALERT_MIN_INTERVAL_MS),
+  logger: logger.child({ component: 'alert' }),
+});
+
 const app = createApp({
   db,
   verifier,
@@ -105,6 +116,7 @@ const app = createApp({
   githubWebhookSecret: process.env.GITHUB_WEBHOOK_SECRET,
   mediaDir,
   logger,
+  alertSink,
 });
 
 serve({ fetch: app.fetch, port }, (info) => {
@@ -113,5 +125,13 @@ serve({ fetch: app.fetch, port }, (info) => {
     path: resolvedDbPath,
     migratedFromLegacy: migrationResult.migratedFromLegacy,
     appliedMigrations: migrationResult.appliedVersions,
+  });
+  logger.info('alert.channel', {
+    enabled: alertSink.enabled,
+    channel: alertSink.enabled
+      ? process.env.ALERT_TELEGRAM_CHAT_ID?.trim()
+        ? 'telegram'
+        : 'webhook'
+      : 'disabled',
   });
 });
