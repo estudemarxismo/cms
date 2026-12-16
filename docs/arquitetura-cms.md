@@ -165,6 +165,78 @@ original). Vale quando o peso/entrega de imagem virar gargalo mensurável (LCP/L
 bytes) — alternativa mais barata a avaliar: transformar no edge/build do site em vez do CMS. Detalhes em
 `docs/adr/adr-0005-hospedagem-de-midia.md` §6.
 
+### Observabilidade, health profundo e auditoria imutável (Fase 4.6 / issue #56)
+
+**1. Log estruturado em JSON** (`apps/api/src/observability/logger.ts`). Cada evento é
+uma linha JSON (`{ts, level, msg, …}`); `debug`/`info` vão para `stdout` e
+`warn`/`error` para `stderr` (12-factor, amigável a `docker logs` e a agregadores).
+Nível por `LOG_LEVEL` (default `info`) — valor inválido cai no default em vez de
+derrubar o boot. **Sem PII (inegociável):** nunca entra corpo de request/resposta nem
+payload editorial, o `path` logado é sempre o *pathname* (query string fica fora,
+porque filtros como `?email=` carregariam PII) e e-mail só aparece mascarado
+(`maskEmail`: `pedro@dominio` → `p***@dominio`), apenas no handler de erro.
+
+**2. `X-Request-Id`** (`observability/request-id.ts` + `observability/middleware.ts`).
+O id entrante é aceito só se casar `[A-Za-z0-9][A-Za-z0-9._:-]{7,127}` — a validação
+evita *log injection* (`\n` forjando linhas) e header smuggling; caso contrário a API
+gera um **UUID v7**. O id volta no header da resposta e aparece em toda linha de log
+do request, que segue o contrato
+`{ts, level, reqId, method, path, status, durationMs, userId?, error?}`.
+Classificação: 5xx → `error`, 4xx → `warn`, resto → `info`, e `GET /api/health` 2xx →
+`debug` (o probe do compose roda a cada 30s: mantê-lo em `debug` tira ~2,9k linhas/dia
+do stream default). Os assets estáticos servidos pelo mesmo container também geram uma
+linha `info` por arquivo; onde esse ruído incomodar, `LOG_LEVEL=warn` em produção
+mantém apenas 4xx/5xx (erros) e o health degradado.
+
+**3. Error boundary central** (`observability/errors.ts`). Sem `app.onError`, o handler
+default do Hono devolvia `500 Internal Server Error` em texto puro: nenhum `code` para o
+cliente e **nenhum registro** — era o achado da auditoria (uma exceção fora de `try`,
+como `ContentValidationError` na serialização do publish, sumia sem log e sem
+`audit_log`). Agora toda exceção que chega ao boundary:
+
+- emite linha JSON com o `reqId` (e a stack, em qualquer ambiente);
+- é mapeada para o status correto **com `code`**: `ContentValidationError` → 400
+  `CONTENT_VALIDATION_ERROR` (+ `fieldErrors`), `MediaPublishError` → 400
+  `MEDIA_VALIDATION_ERROR` (+ `fieldErrors`), `AstroCheckError` → 422
+  `ASTRO_CHECK_FAILED` (+ `outputSummary`);
+- é gravada em `audit_logs` como **`system.unhandled_error`** (com o ator da sessão, ou
+  `system` se a request era anônima). A gravação é *best-effort*: se o banco estiver
+  indisponível — a causa mais provável de um 5xx — o log ainda sai e o cliente recebe
+  JSON;
+- responde 5xx **sem stack em produção** (a stack continua no log); fora de produção
+  inclui `detail`/`stack` para depuração. `HTTPException` preserva a resposta nativa do
+  Hono (404/405), sem mudar contratos já cobertos.
+
+**4. `/api/health` profundo** (`apps/api/src/health.ts`). Devolve
+`{status, service, version, timestamp, checks: {db, wal, migrations, repo}}` e responde
+**503** quando um check crítico falha — o que marca o container como `unhealthy` e
+impede o `cloudflared` de subir (`docker-compose.yml` #46 usa
+`depends_on: cms: condition: service_healthy`). Um health raso que sempre dizia `ok`
+deixaria o túnel subir com o SQLite inacessível.
+
+| Check | Verificação | Peso |
+| :--- | :--- | :--- |
+| `db` | `SELECT 1` na conexão SQLite | **crítico** |
+| `wal` | `PRAGMA journal_mode` = `wal` (`:memory:` é isento) | **crítico** |
+| `migrations` | última versão aplicada + lista de pendentes | **crítico** |
+| `repo` | clone local de `estudemarxismo/site` existe | informativo |
+
+`repo` é **informativo** de propósito: o clone é criado sob demanda no primeiro
+`sync`/publish, então exigi-lo no boot deixaria o container "doente" para sempre num
+deploy limpo (impasse com o `depends_on`). O payload do health raso anterior
+(`status`/`service`/`version`/`timestamp`) foi preservado, então o app web e o
+`ApiHealthSchema` do `@estudemarxismo/shared` seguem válidos. Efeito observável na UI:
+com a API degradada (503) o indicador do painel passa a "offline" — comportamento
+desejado, já que o CMS está de fato indisponível.
+
+**5. Auditoria imutável** (migração **`0006`**). `audit_logs` e `revision_events` passam
+a rejeitar `UPDATE`/`DELETE` por 4 triggers `BEFORE UPDATE`/`BEFORE DELETE` com
+`RAISE(ABORT, …)`. O código já só fazia `INSERT`/`SELECT`, mas nada **impedia** que um
+`UPDATE`/`DELETE` futuro (cascade, script de manutenção, endpoint novo) reescrevesse o
+passado. Correção de um registro passa a ser a inserção de um novo; `INSERT` segue
+livre. Um `DROP TRIGGER` explícito continua sendo a única saída para reescrever o
+histórico — ato deliberado e auditável no DDL.
+
 ---
 
 ## 4. Módulos do MVP

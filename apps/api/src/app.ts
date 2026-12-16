@@ -9,7 +9,6 @@ import {
   ROLE_PERMISSIONS,
   USER_ROLES,
   WEBMASTER_AREAS,
-  type ApiHealth,
   type AuthConfigResponse,
   type UserRole,
 } from '@estudemarxismo/shared';
@@ -24,6 +23,10 @@ import { createDatabase, type CmsDatabase } from './db/client.js';
 import { categories, users } from './db/schema.js';
 import type { GitHubPublisherClient } from './git/github-app.js';
 import type { SiteRepoService } from './git/site-repo.js';
+import { buildHealthReport, healthHttpStatus } from './health.js';
+import { createErrorHandler } from './observability/errors.js';
+import { createLogger, type Logger } from './observability/logger.js';
+import { createRequestObservability } from './observability/middleware.js';
 import { createAuditRouter } from './routes/audit.js';
 import { createCatalogRouter } from './routes/catalog.js';
 import { createDraftsRouter } from './routes/drafts.js';
@@ -45,21 +48,39 @@ export interface CreateAppOptions {
   runAstroCheck?: boolean;
   mediaDir?: string;
   githubWebhookSecret?: string;
+  /** Logger injetável (testes); default: JSON em stdout/stderr com `LOG_LEVEL`. */
+  logger?: Logger;
+  /** Nível cru de `LOG_LEVEL` quando o logger não é injetado. */
+  logLevel?: string;
 }
 
 export function createApp(options: CreateAppOptions = {}) {
   const app = new Hono<AppEnv>();
-  const db = options.db ?? createDatabase(':memory:').db;
+  const fallbackContext = options.db ? undefined : createDatabase(':memory:');
+  const db = options.db ?? fallbackContext!.db;
+  const logger = options.logger ?? createLogger({ level: options.logLevel ?? process.env.LOG_LEVEL });
+
+  const resolvedNodeEnv = options.nodeEnv ?? process.env.NODE_ENV ?? 'development';
+
+  // Observabilidade (Fase 4.6 / #56). Precisa ser o PRIMEIRO middleware: no Hono a
+  // ordem de execução é a de registro, e todo request — inclusive as rotas
+  // públicas abaixo — deve ganhar `X-Request-Id` e uma linha de log.
+  app.use('*', createRequestObservability({ logger }));
+
+  // Error boundary central: qualquer exceção não tratada vira JSON com `code`,
+  // linha de log com o `reqId` e registro em `audit_logs` (ver observability/errors.ts).
+  app.onError(createErrorHandler({ logger, db, nodeEnv: resolvedNodeEnv }));
 
   // Endpoints públicos (healthcheck Coolify/Docker e metadados)
-  app.get('/api/health', (c) => {
-    const body: ApiHealth = {
-      status: 'ok',
-      service: 'estudemarxismo-cms',
-      version: '0.2.0',
-      timestamp: new Date().toISOString(),
-    };
-    return c.json(body);
+  app.get('/api/health', async (c) => {
+    // Health profundo (#56): verifica SQLite (`SELECT 1`), `journal_mode`, estado
+    // das migrações e o clone local do site. Crítico falhando → 503, o que torna
+    // o container `unhealthy` e impede o `cloudflared` de subir (compose #46).
+    const report = await buildHealthReport({
+      db,
+      siteRepoPath: options.siteRepo?.repoPath,
+    });
+    return c.json(report, healthHttpStatus(report));
   });
 
   app.get('/api/meta', async (c) => {
@@ -85,7 +106,6 @@ export function createApp(options: CreateAppOptions = {}) {
     });
   });
 
-  const resolvedNodeEnv = options.nodeEnv ?? process.env.NODE_ENV ?? 'development';
   const isDevAuthEnabled =
     resolvedNodeEnv === 'development' && Boolean(options.devAuthEmail?.trim());
 

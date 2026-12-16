@@ -232,7 +232,17 @@ describe('Etapa 0.3 (#38) — rollback em fluxos HTTP reais', () => {
       expect(await countRows(db, revisionContributors)).toBe(baseline.revisionContributors);
       expect(await countRows(db, revisionTextDetails)).toBe(baseline.revisionTextDetails);
       expect(await countRows(db, revisionEvents)).toBe(baseline.revisionEvents);
-      expect(await countRows(db, auditLogs)).toBe(baseline.auditLogs);
+      // audit_logs é a ÚNICA exceção deliberada: o error boundary (Fase 4.6 / #56)
+      // registra `system.unhandled_error` — exatamente UMA linha nova descrevendo a
+      // falha do request. Não é escrita parcial do fluxo de criação: todas as
+      // tabelas de negócio acima voltaram ao baseline.
+      expect(await countRows(db, auditLogs)).toBe(baseline.auditLogs + 1);
+      const boundaryAudits = await db
+        .select()
+        .from(auditLogs)
+        .where(eq(auditLogs.action, 'system.unhandled_error'))
+        .all();
+      expect(boundaryAudits).toHaveLength(1);
 
       // O mesmo request, sem a falha injetada, funciona (conexão/utilização intactas).
       injectable.disarm();

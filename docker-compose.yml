@@ -21,6 +21,15 @@ services:
       - "3000"
     healthcheck:
       # Node 24 já traz `fetch` global; não dependemos de curl/wget no alpine.
+      # Fase 4.6 (#56): `/api/health` é PROFUNDO — verifica SQLite (`SELECT 1`),
+      # `PRAGMA journal_mode=wal`, migrações aplicadas e o clone local do site.
+      # Falha em check crítico → HTTP 503 → `r.ok === false` → container `unhealthy`,
+      # e o `cloudflared` (depends_on: service_healthy) NÃO sobe. É o comportamento
+      # desejado: sem banco/migração o CMS não tem como servir o painel.
+      # O check `repo` (clone do site) é informativo e não derruba o health — o clone
+      # é criado no primeiro publish/sync, então exigi-lo travaria um deploy limpo.
+      # O probe em si é logado em nível `debug` (LOG_LEVEL default `info`), para não
+      # gerar ~2,9k linhas/dia de ruído no log do container.
       test:
         [
           "CMD",

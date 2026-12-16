@@ -1,0 +1,203 @@
+/**
+ * Error boundary central do Hono (Fase 4.6 / issue #56).
+ *
+ * ## Achado da auditoria que originou este arquivo
+ * Sem `app.onError`, o handler default do Hono devolve `500 Internal Server Error`
+ * em texto puro: o cliente não recebe `code` algum e **nada é registrado** — nem
+ * log estruturado, nem `audit_logs`. Uma exceção que escapasse do `try` de uma
+ * rota (ex.: `ContentValidationError` vindo da serialização de conteúdo) viraria
+ * um 500 mudo e não auditável.
+ *
+ * ## O que o boundary garante
+ * 1. **Toda** exceção que chega aqui gera uma linha JSON com o `reqId` do request.
+ * 2. Erros conhecidos são mapeados para o status correto **com `code`** (o
+ *    `ContentValidationError` fora de `try` vira `400 CONTENT_VALIDATION_ERROR`,
+ *    não mais 500).
+ * 3. Falhas de servidor (5xx) devolvem mensagem genérica e **sem stack** em
+ *    produção; fora de produção o `detail`/`stack` vão na resposta para depurar.
+ *    A stack continua indo **para o log** em qualquer ambiente.
+ * 4. A exceção é registrada em `audit_logs` (`system.unhandled_error`) — com o
+ *    ator quando a request estava autenticada, ou `system` quando anônima.
+ *    A gravação é *best-effort*: se o banco estiver indisponível (justamente o
+ *    motivo mais comum de um 5xx), o log ainda é emitido e o cliente recebe JSON.
+ */
+import type { ErrorHandler } from 'hono';
+import { HTTPException } from 'hono/http-exception';
+import type { ContentfulStatusCode } from 'hono/utils/http-status';
+import type { User } from '@estudemarxismo/shared';
+import { isTransactionActive, recordAuditLog, type CmsDatabase } from '../db/client.js';
+import { AstroCheckError } from '../git/site-repo.js';
+import { ContentValidationError } from '../git/serializer.js';
+import { MediaPublishError } from '../services/media-publish.js';
+import type { AppEnv } from '../types.js';
+import { maskEmail, type Logger } from './logger.js';
+import { REQUEST_ID_HEADER, resolveRequestId } from './request-id.js';
+
+/**
+ * Sentinela para `audit_logs.actor_email_snapshot` (coluna `NOT NULL`) quando a
+ * exceção aconteceu numa request anônima — ex.: webhook do GitHub.
+ */
+export const SYSTEM_ACTOR_EMAIL = 'system';
+
+/** Ação registrada em `audit_logs` para toda exceção que chega ao boundary. */
+export const UNHANDLED_ERROR_ACTION = 'system.unhandled_error';
+
+export interface ErrorDescriptor {
+  status: ContentfulStatusCode;
+  code: string;
+  message: string;
+  extra: Record<string, unknown>;
+}
+
+/**
+ * Traduz uma exceção para o contrato de erro da API (`{ error, message, …extra }`),
+ * reaproveitando as mensagens já usadas pelas rotas — o cliente não percebe
+ * diferença entre um erro tratado na rota e um capturado pelo boundary.
+ */
+export function describeError(error: unknown): ErrorDescriptor {
+  if (error instanceof ContentValidationError) {
+    return {
+      status: 400,
+      code: 'CONTENT_VALIDATION_ERROR',
+      message: 'Corrija os erros de validação antes de publicar.',
+      extra: { fieldErrors: error.fieldErrors },
+    };
+  }
+
+  if (error instanceof MediaPublishError) {
+    return {
+      status: 400,
+      code: 'MEDIA_VALIDATION_ERROR',
+      message: error.message,
+      extra: { fieldErrors: error.fieldErrors },
+    };
+  }
+
+  if (error instanceof AstroCheckError) {
+    return {
+      status: 422,
+      code: 'ASTRO_CHECK_FAILED',
+      message:
+        'O `astro check` falhou no conteúdo a publicar. Nenhum Pull Request foi aberto. ' +
+        'Corrija os erros e publique novamente.',
+      extra: { outputSummary: error.outputSummary },
+    };
+  }
+
+  return {
+    status: 500,
+    code: 'INTERNAL_ERROR',
+    message: 'Erro interno inesperado no CMS. Consulte os logs do servidor pelo request id.',
+    extra: {},
+  };
+}
+
+export interface ErrorBoundaryOptions {
+  logger: Logger;
+  db?: CmsDatabase;
+  nodeEnv?: string;
+}
+
+export function createErrorHandler(options: ErrorBoundaryOptions): ErrorHandler<AppEnv> {
+  const { logger, db } = options;
+  const nodeEnv = options.nodeEnv ?? process.env.NODE_ENV ?? 'development';
+  const isProduction = nodeEnv === 'production';
+
+  return async (err, c) => {
+    // O middleware de observabilidade já setou o reqId; o fallback cobre o caso
+    // (patológico) de a exceção nascer antes dele.
+    const reqId = c.get('reqId') ?? resolveRequestId(c.req.header(REQUEST_ID_HEADER));
+    c.header(REQUEST_ID_HEADER, reqId);
+
+    const method = c.req.method;
+    const path = c.req.path;
+    const user = c.get('user') as User | undefined;
+
+    // `HTTPException` (404/405 do roteador, ou um `c.json(..., status)` que o Hono
+    // embrulha): preserva a resposta nativa para não alterar contratos existentes.
+    if (err instanceof HTTPException) {
+      logger.warn('request.error.http_exception', {
+        reqId,
+        method,
+        path,
+        status: err.status,
+        error: err.name,
+        ...(user ? { userId: user.id } : {}),
+      });
+      return err.getResponse();
+    }
+
+    const descriptor = describeError(err);
+    const isServerFault = descriptor.status >= 500;
+
+    logger[isServerFault ? 'error' : 'warn']('request.error', {
+      reqId,
+      method,
+      path,
+      status: descriptor.status,
+      code: descriptor.code,
+      error: err.name,
+      ...(user ? { userId: user.id, actorEmail: maskEmail(user.email) } : {}),
+      ...(isServerFault ? { detail: err.message, stack: err.stack } : {}),
+    });
+
+    await recordBoundaryAudit({ db, logger, reqId, method, path, descriptor, err, user });
+
+    const body: Record<string, unknown> = {
+      error: descriptor.code,
+      message: descriptor.message,
+      ...descriptor.extra,
+    };
+    if (isServerFault && !isProduction) {
+      body.detail = err.message;
+      body.stack = err.stack;
+    }
+
+    return c.json(body, descriptor.status);
+  };
+}
+
+async function recordBoundaryAudit(args: {
+  db?: CmsDatabase;
+  logger: Logger;
+  reqId: string;
+  method: string;
+  path: string;
+  descriptor: ErrorDescriptor;
+  err: Error;
+  user?: User;
+}): Promise<void> {
+  const { db, logger, reqId, descriptor, err, user } = args;
+  if (!db) return;
+
+  // Uma transação ambiente seria desfeita pelo `withTransaction` que está
+  // propagando o erro — registrar aqui produziria uma linha que nunca commita.
+  if (isTransactionActive()) {
+    logger.warn('request.error.audit_skipped', { reqId, reason: 'transaction_active' });
+    return;
+  }
+
+  try {
+    await recordAuditLog(db, {
+      actorId: user?.id ?? null,
+      actorEmail: user?.email ?? SYSTEM_ACTOR_EMAIL,
+      action: UNHANDLED_ERROR_ACTION,
+      entityType: 'request',
+      entityId: reqId,
+      metadata: {
+        reqId,
+        method: args.method,
+        path: args.path,
+        status: descriptor.status,
+        code: descriptor.code,
+        error: err.name,
+      },
+    });
+  } catch (auditError) {
+    // Best-effort: o motivo mais provável de um 5xx é o próprio banco fora do ar.
+    logger.error('request.error.audit_failed', {
+      reqId,
+      error: auditError instanceof Error ? auditError.name : 'unknown',
+    });
+  }
+}

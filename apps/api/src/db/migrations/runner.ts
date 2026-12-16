@@ -4,6 +4,7 @@ import { migration0002SeedCatalogsAndTemplates } from './0002_seed_catalogs_and_
 import { migration0003LegacyBackfill } from './0003_legacy_backfill.js';
 import { migration0004RevisionTrackStepsUniqueOrder } from './0004_revision_track_steps_unique_order.js';
 import { migration0005DropRolePermissions } from './0005_drop_role_permissions.js';
+import { migration0006ImmutableAuditTables } from './0006_immutable_audit_tables.js';
 import {
   computeLegacyMigrationChecksum,
   computeMigrationChecksum,
@@ -16,6 +17,7 @@ export const ALL_MIGRATIONS: readonly MigrationDefinition[] = [
   migration0003LegacyBackfill,
   migration0004RevisionTrackStepsUniqueOrder,
   migration0005DropRolePermissions,
+  migration0006ImmutableAuditTables,
 ];
 
 function hasTable(sqlite: DatabaseSync, tableName: string): boolean {

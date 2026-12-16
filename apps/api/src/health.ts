@@ -1,0 +1,229 @@
+/**
+ * Healthcheck profundo (`GET /api/health`) — Fase 4.6 / issue #56.
+ *
+ * ## Por que deixou de ser raso
+ * O `docker-compose.yml` (#46) usa `depends_on: cms: condition: service_healthy`:
+ * o `cloudflared` só sobe quando este endpoint responde 2xx. Um health raso
+ * (`{ status: 'ok' }` fixo) dizia "saudável" mesmo com o SQLite inacessível ou o
+ * banco sem as migrações aplicadas — o túnel subiria e o CMS devolveria 500 em
+ * toda rota. Aqui o endpoint **verifica de fato** o banco, o modo de journal, o
+ * estado das migrações e o clone local do site, e devolve **503** quando algo
+ * crítico falha.
+ *
+ * ## Contrato
+ * ```json
+ * {
+ *   "status": "ok" | "degraded",
+ *   "service": "estudemarxismo-cms",
+ *   "version": "0.2.0",
+ *   "timestamp": "2026-12-16T…Z",
+ *   "checks": { "db": {…}, "wal": {…}, "migrations": {…}, "repo": {…} }
+ * }
+ * ```
+ * `service`/`version`/`timestamp` foram mantidos do health raso anterior para não
+ * quebrar o cliente (`ApiHealthSchema` do `@estudemarxismo/shared`).
+ *
+ * ## Crítico vs. informativo
+ * - `db`, `wal` e `migrations` são **críticos**: falha → `degraded` → HTTP 503.
+ * - `repo` (clone local de `estudemarxismo/site`) é **informativo**: o clone é
+ *   criado sob demanda no primeiro `sync`/publish (`SiteRepoService.sync`), então
+ *   exigi-lo no boot criaria um impasse com o `depends_on: service_healthy`
+ *   (container "doente" para sempre num deploy limpo). Ele é reportado para
+ *   diagnóstico, sem derrubar o health.
+ */
+import { existsSync } from 'node:fs';
+import { join } from 'node:path';
+import { asc, sql } from 'drizzle-orm';
+import type { CmsDatabase } from './db/client.js';
+import { ALL_MIGRATIONS } from './db/migrations/runner.js';
+import { schemaMigrations } from './db/schema.js';
+
+export const CMS_API_VERSION = '0.2.0';
+
+export type HealthStatus = 'ok' | 'degraded';
+
+export interface DbCheck {
+  ok: boolean;
+  critical: true;
+  engine: 'sqlite';
+  detail?: string;
+}
+
+export interface WalCheck {
+  ok: boolean;
+  critical: true;
+  journalMode?: string;
+  inMemory?: boolean;
+  detail?: string;
+}
+
+export interface MigrationsCheck {
+  ok: boolean;
+  critical: true;
+  lastApplied: string | null;
+  applied: number;
+  expected: number;
+  pending: string[];
+  detail?: string;
+}
+
+export interface RepoCheck {
+  ok: boolean;
+  critical: false;
+  configured: boolean;
+  path?: string;
+  cloneExists?: boolean;
+  detail?: string;
+}
+
+export interface DeepHealthReport {
+  status: HealthStatus;
+  service: 'estudemarxismo-cms';
+  version: string;
+  timestamp: string;
+  checks: {
+    db: DbCheck;
+    wal: WalCheck;
+    migrations: MigrationsCheck;
+    repo: RepoCheck;
+  };
+}
+
+export interface HealthDeps {
+  db: CmsDatabase;
+  /** Caminho do clone local de `estudemarxismo/site` (`SiteRepoService.repoPath`). */
+  siteRepoPath?: string;
+  now?: () => Date;
+}
+
+function errorDetail(error: unknown): string {
+  return error instanceof Error ? error.message : String(error);
+}
+
+/**
+ * `SELECT 1` via `db.run` (o proxy do drizzle não mapeia colunas de SQL cru —
+ * `run` é justamente o caminho que não tenta montar linhas).
+ */
+async function checkDb(db: CmsDatabase): Promise<DbCheck> {
+  try {
+    await db.run(sql`SELECT 1`);
+    return { ok: true, critical: true, engine: 'sqlite' };
+  } catch (error) {
+    return { ok: false, critical: true, engine: 'sqlite', detail: errorDetail(error) };
+  }
+}
+
+/**
+ * `PRAGMA` não tem colunas nomeadas no mapeamento do drizzle, então usamos
+ * `db.values()`, que devolve linhas como arrays posicionais.
+ * `journal_mode`: `[['wal']]`; `database_list`: `[[0, 'main', '/data/cms.db']]`
+ * (o `file` é `''` em `:memory:`, o que distingue o banco descartável de teste).
+ */
+async function checkWal(db: CmsDatabase): Promise<WalCheck> {
+  try {
+    const modeRows = await db.values<[string]>(sql`PRAGMA journal_mode`);
+    const journalMode = modeRows[0]?.[0] ?? 'unknown';
+
+    const dbListRows = await db.values<[number, string, string]>(sql`PRAGMA database_list`);
+    const inMemory = dbListRows.length > 0 && dbListRows.every((row) => row[2] === '');
+
+    if (inMemory) {
+      // `:memory:` sempre reporta journal_mode=memory — não é degradação.
+      return { ok: true, critical: true, journalMode, inMemory: true };
+    }
+
+    return journalMode === 'wal'
+      ? { ok: true, critical: true, journalMode, inMemory: false }
+      : {
+          ok: false,
+          critical: true,
+          journalMode,
+          inMemory: false,
+          detail: `journal_mode=${journalMode} (esperado 'wal')`,
+        };
+  } catch (error) {
+    return { ok: false, critical: true, detail: errorDetail(error) };
+  }
+}
+
+async function checkMigrations(db: CmsDatabase): Promise<MigrationsCheck> {
+  const expected = ALL_MIGRATIONS.map((migration) => migration.version);
+  try {
+    const rows = await db
+      .select({ version: schemaMigrations.version, appliedAt: schemaMigrations.appliedAt })
+      .from(schemaMigrations)
+      .orderBy(asc(schemaMigrations.version))
+      .all();
+
+    const applied = rows.map((row) => row.version);
+    const pending = expected.filter((version) => !applied.includes(version));
+    const lastApplied = applied.at(-1) ?? null;
+
+    return {
+      ok: pending.length === 0,
+      critical: true,
+      lastApplied,
+      applied: applied.length,
+      expected: expected.length,
+      pending,
+      ...(pending.length > 0 ? { detail: `migrações pendentes: ${pending.join(', ')}` } : {}),
+    };
+  } catch (error) {
+    return {
+      ok: false,
+      critical: true,
+      lastApplied: null,
+      applied: 0,
+      expected: expected.length,
+      pending: expected,
+      detail: errorDetail(error),
+    };
+  }
+}
+
+function checkRepo(siteRepoPath: string | undefined): RepoCheck {
+  if (!siteRepoPath) {
+    return {
+      ok: true,
+      critical: false,
+      configured: false,
+      detail: 'SITE_REPO_PATH não configurado — publicação via PR indisponível.',
+    };
+  }
+
+  const cloneExists = existsSync(join(siteRepoPath, '.git'));
+  return {
+    ok: cloneExists,
+    critical: false,
+    configured: true,
+    path: siteRepoPath,
+    cloneExists,
+    ...(cloneExists
+      ? {}
+      : { detail: 'clone local ainda não criado (criado no primeiro sync/publish).' }),
+  };
+}
+
+export async function buildHealthReport(deps: HealthDeps): Promise<DeepHealthReport> {
+  const [db, wal, migrations] = await Promise.all([
+    checkDb(deps.db),
+    checkWal(deps.db),
+    checkMigrations(deps.db),
+  ]);
+  const repo = checkRepo(deps.siteRepoPath);
+
+  const checks = { db, wal, migrations, repo };
+  const degraded = Object.values(checks).some((check) => check.critical && !check.ok);
+
+  return {
+    status: degraded ? 'degraded' : 'ok',
+    service: 'estudemarxismo-cms',
+    version: CMS_API_VERSION,
+    timestamp: (deps.now ?? (() => new Date()))().toISOString(),
+    checks,
+  };
+}
+
+export function healthHttpStatus(report: DeepHealthReport): 200 | 503 {
+  return report.status === 'ok' ? 200 : 503;
+}

@@ -9,6 +9,7 @@ import { createDatabase } from './db/client.js';
 import { createE2EMockGitHubClient } from './git/e2e-mock-github.js';
 import { createGitHubAppClient } from './git/github-app.js';
 import { SiteRepoService, resolveAstroCheckTimeoutMs } from './git/site-repo.js';
+import { createLogger } from './observability/logger.js';
 
 const apiPackageDir = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const invokeCwd = process.env.INIT_CWD?.trim() || process.cwd();
@@ -25,6 +26,8 @@ function resolveRuntimePath(rawPath: string): string {
 
 const port = Number(process.env.PORT ?? 3000);
 const nodeEnv = process.env.NODE_ENV ?? 'development';
+// Log estruturado (Fase 4.6 / #56): JSON em stdout/stderr, nível via `LOG_LEVEL`.
+const logger = createLogger({ level: process.env.LOG_LEVEL });
 const rawDbPath =
   process.env.DATABASE_PATH?.trim() ||
   (nodeEnv === 'production' ? '/data/cms.db' : join(apiPackageDir, 'data', 'cms-dev.db'));
@@ -77,7 +80,9 @@ const githubClient = e2eMockGithub
     : undefined;
 
 if (e2eMockGithub) {
-  console.warn('[e2e] E2E_MOCK_GITHUB=1 — GitHub App substituído por stub (nenhum PR real será aberto).');
+  logger.warn('e2e_mock_github.enabled', {
+    detail: 'GitHub App substituído por stub (nenhum PR real será aberto).',
+  });
 }
 
 const siteRepo = new SiteRepoService({
@@ -99,11 +104,14 @@ const app = createApp({
   runAstroCheck: process.env.RUN_ASTRO_CHECK !== 'false',
   githubWebhookSecret: process.env.GITHUB_WEBHOOK_SECRET,
   mediaDir,
+  logger,
 });
 
 serve({ fetch: app.fetch, port }, (info) => {
-  console.log(`Estude Marxismo CMS API listening on http://0.0.0.0:${info.port}`);
-  console.log(
-    `SQLite database: ${resolvedDbPath}${migrationResult.migratedFromLegacy ? ' (migrado do esquema legado com sucesso)' : ''}`,
-  );
+  logger.info('server.listening', { url: `http://0.0.0.0:${info.port}`, nodeEnv });
+  logger.info('database.ready', {
+    path: resolvedDbPath,
+    migratedFromLegacy: migrationResult.migratedFromLegacy,
+    appliedMigrations: migrationResult.appliedVersions,
+  });
 });
