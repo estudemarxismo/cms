@@ -1,0 +1,103 @@
+name: Cut Release — Changelog & Tag
+
+# Cria uma tag anotada (v0.y.z) e uma Release com notas geradas automaticamente
+# a partir dos commits (Conventional Commits). NUNCA roda em push: só disparo manual.
+
+on:
+  workflow_dispatch:
+    inputs:
+      bump:
+        description: 'Tipo de incremento semver (v0.y.z)'
+        required: true
+        default: minor
+        type: choice
+        options:
+          - minor
+          - patch
+
+permissions:
+  contents: write
+
+concurrency:
+  group: cut-release
+  cancel-in-progress: false
+
+jobs:
+  release:
+    name: Criar tag anotada e Release (notas automáticas)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+
+    steps:
+      - name: Guard — somente disparo manual (workflow_dispatch)
+        run: |
+          set -euo pipefail
+          if [ "${GITHUB_EVENT_NAME}" != "workflow_dispatch" ]; then
+            echo "::error::Este workflow só pode ser disparado manualmente (workflow_dispatch), nunca em push."
+            exit 1
+          fi
+
+      - name: Checkout repository (história completa + tags)
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+
+      - name: Calcular próxima versão (semver v0.y.z)
+        id: version
+        env:
+          BUMP: ${{ inputs.bump }}
+        run: |
+          set -euo pipefail
+
+          # Último tag v* (fallback v0.0.0 quando ainda não há nenhum).
+          last_tag="$(git describe --tags --abbrev=0 --match 'v*' 2>/dev/null || echo 'v0.0.0')"
+          echo "Último tag: ${last_tag}"
+
+          version="${last_tag#v}"
+          IFS='.' read -r major minor patch <<< "${version}"
+          major="${major:-0}"; minor="${minor:-0}"; patch="${patch:-0}"
+
+          case "${BUMP}" in
+            minor) minor=$((minor + 1)); patch=0 ;;
+            patch) patch=$((patch + 1)) ;;
+            *) echo "::error::Valor de bump inválido: '${BUMP}' (esperado: minor | patch)."; exit 1 ;;
+          esac
+
+          next="v${major}.${minor}.${patch}"
+          echo "Próxima versão: ${next}"
+          echo "last=${last_tag}" >> "$GITHUB_OUTPUT"
+          echo "next=${next}" >> "$GITHUB_OUTPUT"
+
+      - name: Guard — tag ainda não existe
+        env:
+          NEXT: ${{ steps.version.outputs.next }}
+        run: |
+          set -euo pipefail
+          if git rev-parse -q --verify "refs/tags/${NEXT}" >/dev/null; then
+            echo "::error::O tag ${NEXT} já existe. Abortando para não sobrescrever uma release."
+            exit 1
+          fi
+          echo "Tag ${NEXT} disponível."
+
+      - name: Criar e publicar tag anotada
+        env:
+          NEXT: ${{ steps.version.outputs.next }}
+        run: |
+          set -euo pipefail
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git tag -a "${NEXT}" -m "Release ${NEXT}"
+          git push origin "${NEXT}"
+
+      - name: Criar Release com notas automáticas
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          NEXT: ${{ steps.version.outputs.next }}
+        run: |
+          set -euo pipefail
+          gh release create "${NEXT}" \
+            --title "${NEXT}" \
+            --generate-notes \
+            --verify-tag

@@ -1,0 +1,159 @@
+# Changelog — Estude Marxismo CMS (Atlas Dialético)
+
+Todas as mudanças relevantes do painel editorial `estudemarxismo/cms` são documentadas neste arquivo.
+
+O formato segue o **[Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/)** e o
+**[Versionamento Semântico](https://semver.org/lang/pt-BR/)** (`v0.y.z` enquanto o
+CMS estiver em beta — ver
+[`docs/README.md`](docs/README.md#política-de-changelog-e-releases)).
+
+**Como ler este arquivo**
+
+- Cada marco histórico é rastreável ao histórico do Git (`git log`); os hashes curtos
+  entre parênteses apontam para os commits correspondentes em
+  [`estudemarxismo/cms`](https://github.com/estudemarxismo/cms).
+- A seção **[Unreleased]** concentra o que ainda não foi versionado. Todo Pull Request
+  de `feat`/`fix` deve adicionar a sua linha ali (ver
+  [`docs/README.md`](docs/README.md#política-de-changelog-e-releases)).
+- As **Releases** (`v0.y.z`) são criadas por tag anotada + notas geradas
+  automaticamente via [`.github/workflows/cut-release.yml`](.github/workflows/cut-release.yml)
+  (`gh release create --generate-notes`).
+- O projeto usa **Conventional Commits**; as notas de cada Release são derivadas deles.
+
+---
+
+## [Unreleased]
+
+> Preparado para receber as mudanças ainda não versionadas. Ao cortar a próxima
+> release (`v0.y.z`), este bloco é consolidado e a Release é criada pelo workflow
+> `cut-release.yml` (notas automáticas a partir dos commits).
+
+### Added
+
+<!-- Novas funcionalidades. -->
+
+### Changed
+
+<!-- Mudanças em funcionalidades existentes. -->
+
+### Fixed
+
+<!-- Correções de bugs. -->
+
+### Security
+
+<!-- Correções de vulnerabilidade / endurecimento. -->
+
+### Removed
+
+<!-- Funcionalidades removidas ou descontinuadas. -->
+
+---
+
+## Histórico
+
+> Consolidação curada do histórico real do repositório (31 commits iniciais,
+> 2026-12-14 → 2026-12-16). Todo item abaixo deriva de um commit rastreável — nenhuma
+> entrada é inventada. Os marcos seguem as fases definidas em
+> [`docs/arquitetura-cms.md`](docs/arquitetura-cms.md) (Roadmap de Execução em Fases).
+
+### Fase 0 — Fundação & Infraestrutura — 2026-12-14 → 2026-12-15
+
+Semente do monorepo: workspaces, empacotamento Docker e CI. (3 commits)
+
+#### Added
+- Fundação do monorepo CMS (workspaces `apps/api` + `apps/web`), `Dockerfile`, `docker-compose.yml` com serviço `cloudflared` e CI inicial (`a612fc5`).
+
+#### Fixed
+- CI compila `@estudemarxismo/shared` antes de `typecheck` e `test` (`19d8214`).
+- `Dockerfile` garante `devDependencies` no build e adiciona `.dockerignore` (`cdaa70e`).
+
+---
+
+### Fase 1 — Auth, SQLite & Motor Git/Zod — 2026-12-15
+
+Autenticação, banco relacional e motor de publicação via Pull Request. (2 commits)
+
+#### Added
+- Autenticação via Cloudflare Access JWT/JWKS (`jose`) com RBAC (`escritor`, `revisor`, `webmaster`) e banco SQLite (`node:sqlite` + `drizzle-orm/sqlite-proxy`) (#3, #4) (`574ed7a`).
+- Sincronização dos schemas Zod com o `site`, clone Git local gerenciado (`SiteRepoService`) e motor de abertura/sincronização de Pull Requests via GitHub App (#5, #6) (`ceb2505`).
+
+---
+
+### Fase 2 — Editores de Conteúdo & Modelagem — 2026-12-15
+
+Interface editorial, modelagem relacional e padronização de UX. (5 commits)
+
+#### Added
+- Estúdio Modular (Conceito 3), editor rico MDX, upload de mídia, fila de revisão, soft delete e histórico de versões (`76e544a`).
+- Modelagem relacional normalizada (3FN/BCNF/4FN) e migrações versionadas do banco (#29) (`b0c842e`).
+- Criação preguiçosa (*lazy draft*) ao alterar um item e botão Fechar com aviso de descarte (#31) (`c4c7726`).
+- Padronização dos formulários, criação unificada de conteúdo (`+ Novo Conteúdo`) e bloqueio de rotas sem autenticação (#34, #35) (`b110067`).
+
+#### Changed
+- Definições globais de arquitetura, DER, UX/UI e padrões de componentes persistidas em `docs/` (#34) (`b826c57`).
+
+---
+
+### Etapa 0 — Auditoria Técnica & Endurecimento — 2026-12-16
+
+Correções estruturais e decisões de arquitetura (ADRs) após a auditoria do Squad Tech
+(15/12/2026): zod, `shared`, máquina de estados, transações, grafo, mídia, publish,
+compose, deploy e webhook. (16 commits)
+
+#### Added
+- Validação referencial do grafo de conhecimento no publish + endpoint para o editor (Etapa 0.8 / #43) (`57bc061`).
+- Compose de produção endurecido e guard de boot `NODE_ENV`/`DEV_AUTH_EMAIL` (#46) (`69efaf5`).
+- Motor de publicação endurecido: `astro check` obrigatório, webhook `merge`→`published`, mutex por `repoPath` e *prune* de `editorial/*` (Etapa 0.10 / #45) (`fbd682b`).
+- Pipeline de mídia no publish: cópia para o `site` com dedupe `sha256`, `publicUrl` e validação de dimensões (Etapa 0.9 / #44) (`23cb2b8`).
+- Uploader de mídia envia `widthPx`/`heightPx` via `ImageBitmap` com fallback (#44) (`2bbc683`).
+
+#### Changed
+- Migração do Zod para `4.6.7` e persistência do ADR-0001 (extração do `shared`) (#60) (`42ca736`).
+- Transações atômicas (`withTransaction`) em todos os fluxos multi-escrita + ADR-0002 (Etapa 0.3 / #38) (`8cca37b`).
+- Consumo de `@estudemarxismo/shared@1.0.0` do GitHub Packages e remoção de `packages/shared` (#62) (`da5bccc`).
+- ADR-0003 — GitHub Actions como modelo único de deploy do `site` (Etapa 0.12 / #47) (`d7b3ad4`).
+- ADR-0004 — domínio Webmaster no workflow editorial: 2 alvos e autopublicação auditada (Etapa 0.2 / #37) (`5e8ae93`).
+- *Bump* de `@estudemarxismo/shared` para `1.0.1` (`normalizeContentSlug` multi-locale) (#58) (`97120dd`).
+- README com o pin de `@estudemarxismo/shared` atualizado para `1.0.1` (#58) (`790d453`).
+
+#### Fixed
+- Máquina de estados inviolável no publish e bloqueio de edição de revisões publicadas (Etapa 0.4 / #39) (`bf7720a`).
+- `resolveOrCreate` idempotente e `revision_number` sem race (Etapa 0.5 / #40) (`8dc12f5`).
+- Checksum de migração por conteúdo com auto-heal, `UNIQUE(revision_id, step_order)` e `normalizeContentSlug` multi-locale (#58) (`47bae54`).
+
+#### Security
+- Guard de versão idêntica do `@estudemarxismo/shared` entre os consumidores no CI (#63) (`0098266`).
+- Token do GitHub fora da URL e *prune* de caminhos `editorial/*` no publish (#45) (`fbd682b`).
+
+#### Removed
+- Tabela `role_permissions` (substituída pelo RBAC estático) (#58) (`47bae54`).
+- Pacote local `packages/shared` (fonte única migrada para `estudemarxismo/schemas`) (#62) (`da5bccc`).
+
+---
+
+### Fase 4 — Hardening, Observabilidade, CI/E2E & Cobertura — 2026-12-16
+
+Endurecimento operacional: observabilidade, testes E2E e política de cobertura. (5 commits)
+
+#### Added
+- Suíte E2E Playwright do fluxo editorial com GitHub mockado + CI no padrão do `site` (audit, SHA pins, concurrency) (#53) (`9e79334`).
+- Observabilidade: logs estruturados com `request-id`, error boundary auditado no Hono e `/api/health` profundo (Fase 4.6 / #56) (`4dd4c2d`).
+- Coverage gate v8 com thresholds do baseline e factories determinísticas (#55) (`76aa84a`).
+
+#### Fixed
+- Asserção de toast ancorada em texto+tom (`data-toast-tone`) evita flake posicional (#53) (`8379259`).
+- Estabilização dos timeouts da suíte (15s global para integração git/FS, 20s no editor) e filtro de ruído de log (#56) (`0b86b4a`).
+
+#### Security
+- Triggers imutáveis (append-only) em `audit_logs`/`revision_events` (#56) (`4dd4c2d`).
+- Higiene LGPD das fixtures de teste (#55) (`76aa84a`).
+
+---
+
+<!--
+  Convenções de manutenção:
+  - Não reescreva entradas antigas; adicione novas linhas em [Unreleased].
+  - Ordem das categorias: Added, Changed, Deprecated, Removed, Fixed, Security.
+  - Escreva no imperativo/curto e, quando útil, cite a Issue (`#NN`) e o hash do commit.
+-->

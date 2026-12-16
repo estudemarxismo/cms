@@ -38,6 +38,15 @@ npm test
 npm run build
 ```
 
+## Changelog e Releases
+
+- **Changelog:** histórico curado em [`CHANGELOG.md`](CHANGELOG.md) ([Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/) + SemVer `v0.y.z`), com marcos das fases e a seção `[Unreleased]`.
+- **Política:** todo PR de `feat`/`fix` atualiza a seção `[Unreleased]`; as releases são cortadas por **tag anotada `v0.y.z`** + notas automáticas via [`.github/workflows/cut-release.yml`](.github/workflows/cut-release.yml) (ver [`docs/README.md`](docs/README.md#política-de-changelog-e-releases)).
+
+```bash
+gh workflow run cut-release.yml -f bump=minor   # corta a próxima release (v0.y.z)
+```
+
 ## Produção (VPS Oracle + Cloudflare Tunnel)
 
 1. Copie `.env.example` para `.env` e preencha `CLOUDFLARE_TUNNEL_TOKEN`, `CF_ACCESS_TEAM_DOMAIN`, `CF_ACCESS_AUD` e as credenciais do GitHub App.

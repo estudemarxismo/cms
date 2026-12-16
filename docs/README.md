@@ -21,3 +21,18 @@ Toda **decisão global** de arquitetura, modelagem de dados, UX/UI ou padrão de
 | [adr/TEMPLATE.md](./adr/TEMPLATE.md) | Formato padrão de um ADR (Status, Data, Contexto, Decisão, Alternativas, Consequências, Riscos). |
 | [adr/adr-0001-extracao-shared.md](./adr/adr-0001-extracao-shared.md) | ADR-0001 — Extração de `@estudemarxismo/shared` para o repositório `estudemarxismo/schemas` (**Aprovado**, 16/12/2026). |
 | [adr/adr-0002-transacoes-atomicas-escrita.md](./adr/adr-0002-transacoes-atomicas-escrita.md) | ADR-0002 — Transações atômicas (`withTransaction`) nos fluxos multi-escrita da API: helper único, aninhamento por `AsyncLocalStorage` + fila in-process, rede fora do `BEGIN` (**Proposto**, 16/12/2026). |
+
+## Política de Changelog e Releases
+
+O histórico curado do CMS vive em [`../CHANGELOG.md`](../CHANGELOG.md), no formato [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/) e [Versionamento Semântico](https://semver.org/lang/pt-BR/) no esquema **`v0.y.z`** enquanto o CMS estiver em beta.
+
+- **Todo Pull Request de `feat` ou `fix` deve adicionar a sua linha na seção `[Unreleased]` do `CHANGELOG.md`**, citando a Issue quando fizer sentido (ex.: `#73`). Mudanças em `docs`, `chore` e `ci` são bem-vindas, mas opcionais.
+- **Categorias:** `Added`, `Changed`, `Deprecated`, `Removed`, `Fixed`, `Security` (nesta ordem). Escreva no imperativo, curto e objetivo.
+- **Releases:** criadas por **tag anotada `v0.y.z`** + Release no GitHub com **notas geradas automaticamente** a partir dos commits (Conventional Commits). O corte é **manual**, pelo workflow [`.github/workflows/cut-release.yml`](../.github/workflows/cut-release.yml):
+
+  ```bash
+  gh workflow run cut-release.yml -f bump=minor   # v0.y.z → próxima minor
+  gh workflow run cut-release.yml -f bump=patch   # v0.y.z → próxima patch
+  ```
+
+- O `CHANGELOG.md` é atualizado **no mesmo commit da versão** (bloco `[Unreleased]` consolidado e versionado junto à tag). **Não** edite manualmente o histórico já publicado.
