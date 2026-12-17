@@ -200,6 +200,24 @@ fora do catálogo — é o que torna uma referência "quebrada" detectável.
    rota valida esse único campo inline (sem copiar schema no consumidor) — a troca pelo
    `safeParse` do pacote é o card de release.
 
+8. **Single-flight lock por rascunho no publish (ADR-0010b, 17/12).** O CAS do item 7
+   detecta a aba **obsoleta** (conteúdo mais velho), mas **não** o double-click nem duas
+   abas publicando a **mesma** versão: ambas passam o guard e disputam o mesmo trecho
+   crítico (status → push → PR → transação) — a primeira só grava `pr_open` no fim, então a
+   segunda ainda lê `in_review` e prossegue. Um **mutex in-process por `revisionId`**
+   (`acquirePublishLock`, `apps/api/src/services/publish-lock.ts`) envolve o trecho crítico
+   do `POST /api/drafts/:id/publish`: a segunda requisição concorrente para a **mesma**
+   revisão recebe **409 `PUBLISH_IN_PROGRESS`** com `{ startedAt }` **na hora** (não entra
+   em fila) e **nada** é escrito no repositório/GitHub nem no banco — é conflito acionável
+   do cliente (double-click/multi-aba), sem auditoria nem alerta. O lock é liberado sempre
+   no `finally` (sucesso/erro/timeout) e rascunhos diferentes têm chaves diferentes (não se
+   bloqueiam). Cobertura em `apps/api/tests/publish-single-flight.test.ts` (2 publishers
+   concorrentes → 1× 200 + 1× 409; falha no meio libera o lock e o retry funciona;
+   rascunhos distintos concorrem). **Dívida rastreada (ADR-0010):** o lock é **in-process** —
+   em deploy multi-réplica duas instâncias não se enxergam; a evolução é trocar o mapa por
+   um **lock durável** (tabela `publish_locks` com TTL/heartbeat ou advisory lock do banco).
+   Aceitável no deploy atual (single-instance).
+
 **Configuração no GitHub App (ação do dono):** em *Settings → Developer settings → GitHub Apps →
 Webhook*, definir a **Webhook URL** `https://central.estudemarxismo.com.br/api/webhooks/github` e
 um **Webhook secret** (o mesmo valor de `GITHUB_WEBHOOK_SECRET` no `.env` do CMS); habilitar os

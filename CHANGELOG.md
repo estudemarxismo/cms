@@ -126,6 +126,18 @@ CMS estiver em beta — ver
   `apps/api/tests/publish-stale-draft.test.ts` e no contrato compartilhado
   (`PublishDraftInputSchema`, `estudemarxismo-schemas`). Documentado em
   `docs/arquitetura-cms.md` (§ Motor de publicação) e no runbook de incidentes.
+- **Single-flight lock por rascunho no publish (ADR-0010b):** o CAS do ADR-0010a detecta a
+  aba **obsoleta**, mas **não** o double-click nem duas abas com a **mesma** versão: ambas
+  passam o guard e disputam o mesmo trecho crítico (status → push → PR → transação). Um
+  **mutex in-process por `revisionId`** (`acquirePublishLock`,
+  `apps/api/src/services/publish-lock.ts`) envolve esse trecho: a segunda requisição
+  concorrente para a **mesma** revisão recebe **409 `PUBLISH_IN_PROGRESS`** com
+  `{ startedAt }` **na hora** (sem fila) e **nada** é escrito no repositório/GitHub nem no
+  banco. O lock é liberado sempre no `finally` (sucesso/erro/timeout), rascunhos diferentes
+  não se bloqueiam. Cobertura em `apps/api/tests/publish-single-flight.test.ts`. **Dívida
+  rastreada (ADR-0010):** o lock é in-process — em multi-réplica a evolução é um lock
+  durável (tabela `publish_locks`/advisory lock). Documentado em
+  `docs/arquitetura-cms.md` (§ Motor de publicação) e no runbook de incidentes.
 - chore(deps): bump `@hono/node-server` 1.19.19 → 1.19.20 (pin exato) — corrige
   *Host header spoofing* percent-encoded sob proxy (GHSA-9p9w-j23h-x3px) e o
   bypass de middleware em dot-segments, relevantes atrás do `cloudflared`.

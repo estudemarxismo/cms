@@ -44,6 +44,7 @@ import {
   type MediaVariantFile,
   type PublishableMediaAsset,
 } from '../services/media-publish.js';
+import { acquirePublishLock } from '../services/publish-lock.js';
 import type { AppEnv } from '../types.js';
 
 /** Dependências do router de publicação. */
@@ -119,6 +120,26 @@ function readExpectedVersion(raw: unknown): number | null {
   if (!raw || typeof raw !== 'object') return null;
   const value = (raw as { expectedVersion?: unknown }).expectedVersion;
   return typeof value === 'number' && Number.isInteger(value) && value > 0 ? value : null;
+}
+
+/** Registro de rascunho resolvido (conteúdo ou página), não nulo. */
+type DraftRecord = NonNullable<Awaited<ReturnType<typeof findDraftRecordById>>>;
+
+/**
+ * `true` quando o registro existe e **não** foi soft-deletado.
+ *
+ * Predicado de tipo: após `if (!isLiveDraftRecord(record)) return 404;` o TypeScript
+ * estreita `record` para não-nulo, o que permite o handler seguir sem repetir a
+ * checagem. Isolado do handler para manter a complexidade ciclomática sob o gate do
+ * lint (≤ 20 em `routes|services`).
+ *
+ * @param record Registro resolvido por `findDraftRecordById` (ou `null`).
+ * @returns `true` quando o rascunho está vivo (existe e não foi excluído).
+ */
+function isLiveDraftRecord(
+  record: Awaited<ReturnType<typeof findDraftRecordById>>,
+): record is DraftRecord {
+  return record !== null && !record.draft.deletedAt;
 }
 
 /**
@@ -370,337 +391,363 @@ export function createPublishRouter(options: PublishRouterOptions) {
   router.post('/:id/publish', requireRole('revisor', 'webmaster'), async (c) => {
     const id = c.req.param('id');
     const record = await findDraftRecordById(options.db, id);
-    if (!record || record.draft.deletedAt) {
+    if (!isLiveDraftRecord(record)) {
       return c.json({ error: 'DRAFT_NOT_FOUND', message: 'Rascunho não encontrado.' }, 404);
     }
 
-    // ADR-0010a — concorrência otimista por revisão (CAS): a checagem vem ANTES de
-    // qualquer trabalho de domínio (status/grafo/serialização/Git). É a mais barata
-    // (compara dois inteiros) e a mais acionável — o operador precisa recarregar a
-    // versão, não "corrigir" erros de domínio que a revisão mais nova já resolveu.
-    const versionGuard = await resolvePublishVersionGuard(c, record.revision);
-    if (versionGuard) return versionGuard;
-
-    const parsedType = ContentTypeSchema.safeParse(record.draft.targetType);
-    if (!parsedType.success || record.kind !== 'content') {
+    // ADR-0010b — single-flight lock por revisão. O CAS do ADR-0010a (dentro do `try`
+    // abaixo) detecta a aba OBSOLETA (conteúdo mais velho), mas não o double-click nem duas
+    // abas com a MESMA versão: ambas passam o guard e disputam o trecho crítico (status ->
+    // push -> PR -> tx — a primeira só grava `pr_open` no fim, então a segunda ainda lê
+    // `in_review`). O lock faz o mesmo rascunho rodar UMA vez; o concorrente recebe 409 na
+    // hora (sem entrar na fila). Rascunhos diferentes têm chaves diferentes (não se bloqueiam).
+    const publishLock = acquirePublishLock(id);
+    if (!publishLock.acquired) {
+      // Conflito acionável do CLIENTE (double-click/multi-aba), não falha do servidor: sem
+      // auditoria nem alerta. A UI informa o início (`startedAt`) e libera o botão quando o
+      // primeiro publish termina. Nada é escrito no repositório/GitHub nem no banco.
       return c.json(
         {
-          error: 'UNSUPPORTED_PUBLISH_TARGET',
+          error: 'PUBLISH_IN_PROGRESS',
           message:
-            'Publicação automática via MDX/JSON disponível apenas para coleções editoriais nesta fase.',
-        },
-        400,
-      );
-    }
-
-    // Issue #39 — máquina de estados: só é possível abrir/atualizar Pull Request a partir de
-    // `in_review` (fluxo normal) ou `pr_open` (republicação idempotente do mesmo branch).
-    // Qualquer outro status é rejeitado antes de tocar no Git/GitHub (nada é escrito no repositório).
-    // A checagem vem antes da de configuração do publicador para que o 409 seja observável
-    // mesmo com o motor Git desligado (ver workflow-state-machine.test.ts).
-    const statusCheck = canPublishViaPullRequest(record.draft.status);
-    if (!statusCheck.allowed) {
-      return c.json({ error: 'INVALID_STATUS_TRANSITION', message: statusCheck.reason }, 409);
-    }
-
-    // Etapa 0.8 (#43) — Gate do Grafo de Conhecimento. A validação referencial roda
-    // ANTES de qualquer escrita no Git/GitHub (branch, worktree, PR). Um draft
-    // "válido" no CMS que referencie slug inexistente, aponte `conceitos_chave`
-    // para não-glossário, duplique namespace ou crie ciclo de pré-requisitos
-    // quebraria o build do site — então rejeitamos com 409 GRAPH_INTEGRITY e a
-    // lista de problemas, sem tocar no repositório. A checagem precede a de
-    // configuração do publicador para ser observável mesmo com o motor Git desligado.
-    const graphReport = await validateDraftRecordGraphIntegrity(options.db, {
-      slug: record.draft.slug,
-      targetType: parsedType.data,
-      payload: record.draft.payload,
-    });
-    if (!graphReport.ok) {
-      return c.json(
-        {
-          error: 'GRAPH_INTEGRITY',
-          message:
-            'O Grafo de Conhecimento possui referências inválidas. Corrija os problemas antes de publicar.',
-          errors: graphReport.errors,
+            'Já existe uma publicação em andamento para este rascunho. Aguarde ela concluir antes de publicar novamente.',
+          startedAt: publishLock.startedAt,
         },
         409,
       );
     }
 
-    if (!options.siteRepo || !options.githubClient) {
-      // Fase 4.9 (#59): motor Git/GitHub fora de config em produção indica env
-      // quebrado (não erro do editor) → alerta, deduplicado por rascunho.
-      void options.alert?.notify({
-        event: 'publish.publisher_not_configured',
-        code: 'PUBLISHER_NOT_CONFIGURED',
-        level: 'error',
-        entityId: id,
-        summary: `Motor Git/GitHub não configurado ao publicar o rascunho ${record.draft.slug}`,
+    try {
+      // ADR-0010a — concorrência otimista por revisão (CAS): a checagem vem ANTES de
+      // qualquer trabalho de domínio (status/grafo/serialização/Git). É a mais barata
+      // (compara dois inteiros) e a mais acionável — o operador precisa recarregar a
+      // versão, não "corrigir" erros de domínio que a revisão mais nova já resolveu.
+      const versionGuard = await resolvePublishVersionGuard(c, record.revision);
+      if (versionGuard) return versionGuard;
+
+      const parsedType = ContentTypeSchema.safeParse(record.draft.targetType);
+      if (!parsedType.success || record.kind !== 'content') {
+        return c.json(
+          {
+            error: 'UNSUPPORTED_PUBLISH_TARGET',
+            message:
+              'Publicação automática via MDX/JSON disponível apenas para coleções editoriais nesta fase.',
+          },
+          400,
+        );
+      }
+
+      // Issue #39 — máquina de estados: só é possível abrir/atualizar Pull Request a partir de
+      // `in_review` (fluxo normal) ou `pr_open` (republicação idempotente do mesmo branch).
+      // Qualquer outro status é rejeitado antes de tocar no Git/GitHub (nada é escrito no repositório).
+      // A checagem vem antes da de configuração do publicador para que o 409 seja observável
+      // mesmo com o motor Git desligado (ver workflow-state-machine.test.ts).
+      const statusCheck = canPublishViaPullRequest(record.draft.status);
+      if (!statusCheck.allowed) {
+        return c.json({ error: 'INVALID_STATUS_TRANSITION', message: statusCheck.reason }, 409);
+      }
+
+      // Etapa 0.8 (#43) — Gate do Grafo de Conhecimento. A validação referencial roda
+      // ANTES de qualquer escrita no Git/GitHub (branch, worktree, PR). Um draft
+      // "válido" no CMS que referencie slug inexistente, aponte `conceitos_chave`
+      // para não-glossário, duplique namespace ou crie ciclo de pré-requisitos
+      // quebraria o build do site — então rejeitamos com 409 GRAPH_INTEGRITY e a
+      // lista de problemas, sem tocar no repositório. A checagem precede a de
+      // configuração do publicador para ser observável mesmo com o motor Git desligado.
+      const graphReport = await validateDraftRecordGraphIntegrity(options.db, {
+        slug: record.draft.slug,
+        targetType: parsedType.data,
+        payload: record.draft.payload,
       });
-      return c.json(
-        {
-          error: 'PUBLISHER_NOT_CONFIGURED',
-          message: 'Motor Git ou GitHub App não configurado no servidor.',
-        },
-        503,
+      if (!graphReport.ok) {
+        return c.json(
+          {
+            error: 'GRAPH_INTEGRITY',
+            message:
+              'O Grafo de Conhecimento possui referências inválidas. Corrija os problemas antes de publicar.',
+            errors: graphReport.errors,
+          },
+          409,
+        );
+      }
+
+      if (!options.siteRepo || !options.githubClient) {
+        // Fase 4.9 (#59): motor Git/GitHub fora de config em produção indica env
+        // quebrado (não erro do editor) → alerta, deduplicado por rascunho.
+        void options.alert?.notify({
+          event: 'publish.publisher_not_configured',
+          code: 'PUBLISHER_NOT_CONFIGURED',
+          level: 'error',
+          entityId: id,
+          summary: `Motor Git/GitHub não configurado ao publicar o rascunho ${record.draft.slug}`,
+        });
+        return c.json(
+          {
+            error: 'PUBLISHER_NOT_CONFIGURED',
+            message: 'Motor Git ou GitHub App não configurado no servidor.',
+          },
+          503,
+        );
+      }
+
+      let serialized: ReturnType<typeof serializeContentEntry>;
+      try {
+        serialized = serializeContentEntry(parsedType.data, record.draft.payload, record.draft.bodyMdx);
+      } catch (err) {
+        if (err instanceof ContentValidationError) {
+          return c.json(
+            {
+              error: 'CONTENT_VALIDATION_ERROR',
+              message: 'Corrija os erros de validação antes de publicar.',
+              fieldErrors: err.fieldErrors,
+            },
+            400,
+          );
+        }
+        throw err;
+      }
+
+      const idioma = (serialized.validated.idioma as IdiomaConteudo | undefined) ?? 'pt-br';
+      const relativePath = resolveContentRelativePath(parsedType.data, record.draft.slug, idioma);
+      const branchName = `editorial/${parsedType.data}-${record.draft.slug}`;
+      const actor = c.get('user');
+
+      // Etapa 0.9 (#44) — Pipeline de mídia. Resolve os assets referenciados pela
+      // revisão (`revision_media`) e valida as pré-condições ANTES de tocar o Git:
+      // imagens/GIFs sem `widthPx`/`heightPx` e arquivos ausentes no armazenamento
+      // retornam 400 `MEDIA_VALIDATION_ERROR` com `fieldErrors`, sem abrir PR.
+      let mediaToPublish: Awaited<ReturnType<typeof resolveRevisionMediaForPublish>>;
+      try {
+        mediaToPublish = await resolveRevisionMediaForPublish(options.db, id);
+      } catch (err) {
+        if (err instanceof MediaPublishError) {
+          return c.json(
+            {
+              error: 'MEDIA_VALIDATION_ERROR',
+              message: err.message,
+              fieldErrors: err.fieldErrors,
+            },
+            400,
+          );
+        }
+        throw err;
+      }
+
+      // Reescreve as referências internas `/api/media/files/<filename>` (frontmatter +
+      // corpo MDX) para a URL pública servida pela Astro (`/media/<sha256-12>.<ext>`).
+      // Sem esta reescrita, o arquivo copiado para `public/media/` ficaria órfão — o
+      // site é estático e não possui a rota autenticada `/api/media/files/...`.
+      serialized.content = rewriteMediaReferences(serialized.content, buildMediaUrlMap(mediaToPublish));
+
+      // Etapa 0.10 (#45): `astro check` LIGADO por padrão, antes de abrir/atualizar o PR.
+      // Só desligamos com `runAstroCheck: false` explícito (env RUN_ASTRO_CHECK=false em dev).
+      const runAstroCheck = options.runAstroCheck ?? true;
+
+      // Etapa 6 (#47 parte A) — variantes `avif`/`webp` via `sharp`.
+      //
+      // Para cada imagem (JPEG/PNG) publicada, geramos as duas variantes **ao lado do
+      // original** (`public/media/<sha256-12>.<fmt>`) num staging temporário do CMS, que
+      // é copiado ao worktree junto dos originais e descartado no `finally` abaixo. O site
+      // passa a renderizar `<picture>` avif → webp → original; o original permanece
+      // intocado como fallback. **Não-fatal**: falha do `sharp` num asset (ou `sharp`
+      // indisponível) vira `warn` e o publish continua com o original — publish nunca
+      // quebra por imagem.
+      const { stagingDir: variantStagingDir, variants: variantFiles } = await stageImageVariants(
+        mediaToPublish,
+        options.logger,
       );
-    }
 
-    let serialized: ReturnType<typeof serializeContentEntry>;
-    try {
-      serialized = serializeContentEntry(parsedType.data, record.draft.payload, record.draft.bodyMdx);
-    } catch (err) {
-      if (err instanceof ContentValidationError) {
-        return c.json(
-          {
-            error: 'CONTENT_VALIDATION_ERROR',
-            message: 'Corrija os erros de validação antes de publicar.',
-            fieldErrors: err.fieldErrors,
-          },
-          400,
-        );
-      }
-      throw err;
-    }
-
-    const idioma = (serialized.validated.idioma as IdiomaConteudo | undefined) ?? 'pt-br';
-    const relativePath = resolveContentRelativePath(parsedType.data, record.draft.slug, idioma);
-    const branchName = `editorial/${parsedType.data}-${record.draft.slug}`;
-    const actor = c.get('user');
-
-    // Etapa 0.9 (#44) — Pipeline de mídia. Resolve os assets referenciados pela
-    // revisão (`revision_media`) e valida as pré-condições ANTES de tocar o Git:
-    // imagens/GIFs sem `widthPx`/`heightPx` e arquivos ausentes no armazenamento
-    // retornam 400 `MEDIA_VALIDATION_ERROR` com `fieldErrors`, sem abrir PR.
-    let mediaToPublish: Awaited<ReturnType<typeof resolveRevisionMediaForPublish>>;
-    try {
-      mediaToPublish = await resolveRevisionMediaForPublish(options.db, id);
-    } catch (err) {
-      if (err instanceof MediaPublishError) {
-        return c.json(
-          {
-            error: 'MEDIA_VALIDATION_ERROR',
-            message: err.message,
-            fieldErrors: err.fieldErrors,
-          },
-          400,
-        );
-      }
-      throw err;
-    }
-
-    // Reescreve as referências internas `/api/media/files/<filename>` (frontmatter +
-    // corpo MDX) para a URL pública servida pela Astro (`/media/<sha256-12>.<ext>`).
-    // Sem esta reescrita, o arquivo copiado para `public/media/` ficaria órfão — o
-    // site é estático e não possui a rota autenticada `/api/media/files/...`.
-    serialized.content = rewriteMediaReferences(serialized.content, buildMediaUrlMap(mediaToPublish));
-
-    // Etapa 0.10 (#45): `astro check` LIGADO por padrão, antes de abrir/atualizar o PR.
-    // Só desligamos com `runAstroCheck: false` explícito (env RUN_ASTRO_CHECK=false em dev).
-    const runAstroCheck = options.runAstroCheck ?? true;
-
-    // Etapa 6 (#47 parte A) — variantes `avif`/`webp` via `sharp`.
-    //
-    // Para cada imagem (JPEG/PNG) publicada, geramos as duas variantes **ao lado do
-    // original** (`public/media/<sha256-12>.<fmt>`) num staging temporário do CMS, que
-    // é copiado ao worktree junto dos originais e descartado no `finally` abaixo. O site
-    // passa a renderizar `<picture>` avif → webp → original; o original permanece
-    // intocado como fallback. **Não-fatal**: falha do `sharp` num asset (ou `sharp`
-    // indisponível) vira `warn` e o publish continua com o original — publish nunca
-    // quebra por imagem.
-    const { stagingDir: variantStagingDir, variants: variantFiles } = await stageImageVariants(
-      mediaToPublish,
-      options.logger,
-    );
-
-    let commitSha: string;
-    try {
-      ({ commitSha } = await options.siteRepo.commitAndPushBranch({
-        branchName,
-        relativePath,
-        fileContent: serialized.content,
-        commitMessage: `content(${parsedType.data}): publica ${record.draft.slug}`,
-        authorName: actor.name,
-        authorEmail: actor.email,
-        runAstroCheck,
-        assets: [
-          ...mediaToPublish.map((asset) => ({
-            relativePath: asset.publicRelativePath,
-            sourcePath: asset.sourcePath,
-          })),
-          // Variantes geradas: mesmo diretório, mesmo basename, outra extensão.
-          ...variantFiles.map((variant) => ({
-            relativePath: variant.relativePath,
-            sourcePath: variant.sourcePath,
-          })),
-        ],
-      }));
-    } catch (err) {
-      const failure = await resolvePublishFailure(err, {
-        db: options.db,
-        actor,
-        draftId: id,
-        draftSlug: record.draft.slug,
-        branchName,
-        relativePath,
-        alert: options.alert,
-      });
-      if (!failure) throw err;
-      return c.json(failure.body, failure.status);
-    } finally {
-      // Staging das variantes é descartável: o que importa já está no commit do worktree.
-      if (variantStagingDir) {
-        rmSync(variantStagingDir, { recursive: true, force: true });
-      }
-    }
-
-    const pr = await options.githubClient.createPullRequest({
-      title: `[CMS] ${parsedType.data}: ${record.draft.title}`,
-      head: branchName,
-      base: options.siteRepo.baseBranch,
-      body: [
-        `Publicação gerada pelo **Estude Marxismo CMS**.`,
-        ``,
-        `- **Coleção:** \`${parsedType.data}\``,
-        `- **Slug:** \`${record.draft.slug}\``,
-        `- **Arquivo:** \`${relativePath}\``,
-        `- **Commit:** \`${commitSha.slice(0, 7)}\``,
-        `- **Aprovado por:** ${actor.name} (\`${actor.email}\`)`,
-      ].join('\n'),
-    });
-
-    // Etapa 0.3 (#38): a transação cobre APENAS a gravação no banco (revisão, item,
-    // editorial_reviews, publish_requests, evento e auditoria). As chamadas de rede
-    // acima (`commitAndPushBranch`/`createPullRequest`) ficam FORA do BEGIN — nunca
-    // segurar transação durante I/O de rede (Git/GitHub).
-    const now = new Date().toISOString();
-    await withTransaction(options.db, async () => {
-      await options.db
-        .update(contentRevisions)
-        .set({ workflowStatus: 'pr_open', updatedAt: now })
-        .where(eq(contentRevisions.id, id))
-        .run();
-
-      await options.db
-        .update(contentItems)
-        .set({ gitRelativePath: relativePath, updatedAt: now })
-        .where(eq(contentItems.id, record.item.id))
-        .run();
-
-      // Etapa 0.9 (#44): grava a URL pública resolvida e marca o provedor de
-      // armazenamento como `git_public` (asset agora versionado no repo do site).
-      for (const asset of mediaToPublish) {
-        await options.db
-          .update(mediaAssets)
-          .set({ publicUrl: asset.publicUrl, storageProvider: 'git_public', updatedAt: now })
-          .where(eq(mediaAssets.id, asset.id))
-          .run();
-      }
-
-      await options.db
-        .insert(editorialReviews)
-        .values({
-          id: generateUuidV7(),
-          contentRevisionId: id,
-          pageRevisionId: null,
-          reviewerId: actor.id,
-          decision: 'approved',
-          summaryNote: `PR #${pr.number} aberto no GitHub.`,
-          createdAt: now,
-        })
-        .run();
-
-      await options.db
-        .insert(publishRequests)
-        .values({
-          id: generateUuidV7(),
-          scope: 'content',
-          contentRevisionId: id,
-          pageRevisionId: null,
-          requestedBy: actor.id,
-          branchName,
-          commitSha,
-          prNumber: pr.number,
-          prUrl: pr.url,
-          prStatus: 'open',
-          ciStatus: 'queued',
-          createdAt: now,
-          updatedAt: now,
-        })
-        .run();
-
-      await recordRevisionEvent(options.db, {
-        contentItemId: record.item.id,
-        contentRevisionId: id,
-        actorId: actor.id,
-        eventType: 'pr_opened',
-        fromStatus: record.draft.status,
-        toStatus: 'pr_open',
-        note: `PR #${pr.number}`,
-        createdAt: now,
-      });
-
-      await recordAuditLog(options.db, {
-        actorId: actor.id,
-        actorEmail: actor.email,
-        action: 'draft.pr_opened',
-        entityType: 'draft',
-        entityId: id,
-        metadata: {
+      let commitSha: string;
+      try {
+        ({ commitSha } = await options.siteRepo.commitAndPushBranch({
           branchName,
           relativePath,
-          commitSha,
-          prNumber: pr.number,
-          prUrl: pr.url,
-        },
+          fileContent: serialized.content,
+          commitMessage: `content(${parsedType.data}): publica ${record.draft.slug}`,
+          authorName: actor.name,
+          authorEmail: actor.email,
+          runAstroCheck,
+          assets: [
+            ...mediaToPublish.map((asset) => ({
+              relativePath: asset.publicRelativePath,
+              sourcePath: asset.sourcePath,
+            })),
+            // Variantes geradas: mesmo diretório, mesmo basename, outra extensão.
+            ...variantFiles.map((variant) => ({
+              relativePath: variant.relativePath,
+              sourcePath: variant.sourcePath,
+            })),
+          ],
+        }));
+      } catch (err) {
+        const failure = await resolvePublishFailure(err, {
+          db: options.db,
+          actor,
+          draftId: id,
+          draftSlug: record.draft.slug,
+          branchName,
+          relativePath,
+          alert: options.alert,
+        });
+        if (!failure) throw err;
+        return c.json(failure.body, failure.status);
+      } finally {
+        // Staging das variantes é descartável: o que importa já está no commit do worktree.
+        if (variantStagingDir) {
+          rmSync(variantStagingDir, { recursive: true, force: true });
+        }
+      }
+
+      const pr = await options.githubClient.createPullRequest({
+        title: `[CMS] ${parsedType.data}: ${record.draft.title}`,
+        head: branchName,
+        base: options.siteRepo.baseBranch,
+        body: [
+          `Publicação gerada pelo **Estude Marxismo CMS**.`,
+          ``,
+          `- **Coleção:** \`${parsedType.data}\``,
+          `- **Slug:** \`${record.draft.slug}\``,
+          `- **Arquivo:** \`${relativePath}\``,
+          `- **Commit:** \`${commitSha.slice(0, 7)}\``,
+          `- **Aprovado por:** ${actor.name} (\`${actor.email}\`)`,
+        ].join('\n'),
       });
 
-      if (mediaToPublish.length > 0) {
+      // Etapa 0.3 (#38): a transação cobre APENAS a gravação no banco (revisão, item,
+      // editorial_reviews, publish_requests, evento e auditoria). As chamadas de rede
+      // acima (`commitAndPushBranch`/`createPullRequest`) ficam FORA do BEGIN — nunca
+      // segurar transação durante I/O de rede (Git/GitHub).
+      const now = new Date().toISOString();
+      await withTransaction(options.db, async () => {
+        await options.db
+          .update(contentRevisions)
+          .set({ workflowStatus: 'pr_open', updatedAt: now })
+          .where(eq(contentRevisions.id, id))
+          .run();
+
+        await options.db
+          .update(contentItems)
+          .set({ gitRelativePath: relativePath, updatedAt: now })
+          .where(eq(contentItems.id, record.item.id))
+          .run();
+
+        // Etapa 0.9 (#44): grava a URL pública resolvida e marca o provedor de
+        // armazenamento como `git_public` (asset agora versionado no repo do site).
+        for (const asset of mediaToPublish) {
+          await options.db
+            .update(mediaAssets)
+            .set({ publicUrl: asset.publicUrl, storageProvider: 'git_public', updatedAt: now })
+            .where(eq(mediaAssets.id, asset.id))
+            .run();
+        }
+
+        await options.db
+          .insert(editorialReviews)
+          .values({
+            id: generateUuidV7(),
+            contentRevisionId: id,
+            pageRevisionId: null,
+            reviewerId: actor.id,
+            decision: 'approved',
+            summaryNote: `PR #${pr.number} aberto no GitHub.`,
+            createdAt: now,
+          })
+          .run();
+
+        await options.db
+          .insert(publishRequests)
+          .values({
+            id: generateUuidV7(),
+            scope: 'content',
+            contentRevisionId: id,
+            pageRevisionId: null,
+            requestedBy: actor.id,
+            branchName,
+            commitSha,
+            prNumber: pr.number,
+            prUrl: pr.url,
+            prStatus: 'open',
+            ciStatus: 'queued',
+            createdAt: now,
+            updatedAt: now,
+          })
+          .run();
+
+        await recordRevisionEvent(options.db, {
+          contentItemId: record.item.id,
+          contentRevisionId: id,
+          actorId: actor.id,
+          eventType: 'pr_opened',
+          fromStatus: record.draft.status,
+          toStatus: 'pr_open',
+          note: `PR #${pr.number}`,
+          createdAt: now,
+        });
+
         await recordAuditLog(options.db, {
           actorId: actor.id,
           actorEmail: actor.email,
-          action: 'media.published',
+          action: 'draft.pr_opened',
           entityType: 'draft',
           entityId: id,
           metadata: {
-            count: mediaToPublish.length,
-            files: mediaToPublish.map((asset) => asset.publicUrl),
-            // Etapa 6 (#47A): variantes avif/webp geradas (dimensões + bytes) para rastreio.
-            variants: variantFiles.map((variant) => ({
-              publicUrl: variant.publicUrl,
-              format: variant.format,
-              mimeType: variant.mimeType,
-              widthPx: variant.widthPx,
-              heightPx: variant.heightPx,
-              bytes: variant.bytes,
-            })),
+            branchName,
+            relativePath,
+            commitSha,
             prNumber: pr.number,
+            prUrl: pr.url,
           },
         });
-      }
-    });
 
-    return c.json({
-      published: true,
-      branchName,
-      relativePath,
-      commitSha,
-      pr,
-      media: mediaToPublish.map((asset) => ({
-        id: asset.id,
-        publicUrl: asset.publicUrl,
-      })),
-      // Etapa 6 (#47A): variantes geradas ao lado de cada imagem (o original segue como fallback).
-      variants: variantFiles.map((variant) => ({
-        format: variant.format,
-        mimeType: variant.mimeType,
-        publicUrl: variant.publicUrl,
-        relativePath: variant.relativePath,
-        widthPx: variant.widthPx,
-        heightPx: variant.heightPx,
-        bytes: variant.bytes,
-      })),
-    });
+        if (mediaToPublish.length > 0) {
+          await recordAuditLog(options.db, {
+            actorId: actor.id,
+            actorEmail: actor.email,
+            action: 'media.published',
+            entityType: 'draft',
+            entityId: id,
+            metadata: {
+              count: mediaToPublish.length,
+              files: mediaToPublish.map((asset) => asset.publicUrl),
+              // Etapa 6 (#47A): variantes avif/webp geradas (dimensões + bytes) para rastreio.
+              variants: variantFiles.map((variant) => ({
+                publicUrl: variant.publicUrl,
+                format: variant.format,
+                mimeType: variant.mimeType,
+                widthPx: variant.widthPx,
+                heightPx: variant.heightPx,
+                bytes: variant.bytes,
+              })),
+              prNumber: pr.number,
+            },
+          });
+        }
+      });
+
+      return c.json({
+        published: true,
+        branchName,
+        relativePath,
+        commitSha,
+        pr,
+        media: mediaToPublish.map((asset) => ({
+          id: asset.id,
+          publicUrl: asset.publicUrl,
+        })),
+        // Etapa 6 (#47A): variantes geradas ao lado de cada imagem (o original segue como fallback).
+        variants: variantFiles.map((variant) => ({
+          format: variant.format,
+          mimeType: variant.mimeType,
+          publicUrl: variant.publicUrl,
+          relativePath: variant.relativePath,
+          widthPx: variant.widthPx,
+          heightPx: variant.heightPx,
+          bytes: variant.bytes,
+        })),
+      });
+    } finally {
+      publishLock.release();
+    }
   });
 
   router.post('/:id/sync-pr', requireRole('revisor', 'webmaster'), async (c) => {
