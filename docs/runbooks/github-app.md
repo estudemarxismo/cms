@@ -474,13 +474,95 @@ de branch/watch (caso c).
   2. **Watchdog**: script que consulta `GET /app/hook/deliveries` e faz `POST …/attempts` para todo
      `push` a `refs/heads/main` com `status_code >= 500` nas últimas N horas.
   3. **Gate `workflow_run`**: em vez de confiar no webhook de push, disparar o deploy do Coolify
-     **explicitamente** ao fim do CI verde (card futuro do Maestro). Gap conhecido: o webhook de
-     push nem sempre é o caminho mais confiável para "só deploya se o CI passar".
-- Nada disso muda o secret nem o fluxo atual; é robustez para o caso de *timeout* (§8.3 continua
-  valendo para `invalid_signature`).
+     **explicitamente** ao fim do CI verde. **Implementado no card `t_0c6a590d`** — ver §9.
 
 ### 8.6 Rollback
 
 O secret do webhook só afeta a assinatura das entregas, não build/dados. Para reverter, basta
 reapontar o secret para o valor anterior nos dois lados. Se o auto-deploy voltar a falhar, o deploy
 continua disponível **manualmente** pelo painel Coolify (botão *Deploy* da aplicação).
+
+### 8.7 — Não use mais o webhook de `push` para deploy
+
+> A partir de **17/12/2026 (card `t_0c6a590d`)** o caminho de deploy do CMS **mudou**: o
+> **auto-deploy por push do Coolify foi DESLIGADO** (`application_settings.is_auto_deploy_enabled
+> = false`) e o deploy passa a ser disparado **só após CI verde** pelo workflow
+> `.github/workflows/deploy-cms.yml` (`workflow_run` → `POST` no webhook de deploy da API do
+> Coolify). O que resta deste §8 vale para **diagnóstico histórico** do webhook de push (que
+> **não** dispara mais deploy) e para o App do GitHub em si. Ver §9 para o fluxo atual.
+
+---
+
+## 9. Deploy gateado por CI verde (`workflow_run` → Coolify) — card `t_0c6a590d`
+
+> **Decisão do dono (17/12/2026): SIM.** O deploy deixa de ser disparado pelo webhook de *push*
+> (frágil: pode expirar por timeout — §8.5) e passa a ser disparado **só quando o CI fica verde em
+> `main`**. Isso fecha o risco "deploy não espera CI" e o caso "merge não deploya por push
+> perdido/timeout".
+
+### 9.1 Como funciona
+
+| Peça | Onde | O que faz |
+| :--- | :--- | :--- |
+| Workflow de CI | `.github/workflows/ci.yml` (`name: CI — Estude Marxismo CMS`) | Roda em push/PR a `main`. É o **gate**. |
+| Workflow de deploy | `.github/workflows/deploy-cms.yml` | `on: workflow_run` do CI; `if conclusion == 'success' && event == 'push'`; roda em `main`. Passos: (1) *best-effort* injeta `APP_VERSION`/`APP_COMMIT_SHA`/`APP_BUILT_AT` via `PATCH /api/v1/applications/<uuid>/envs/bulk`; (2) `POST` no webhook de deploy do Coolify. |
+| Coolify — auto-deploy | `application_settings.is_auto_deploy_enabled = false` | **Desligado**: o push **não** enfileira mais deploy (evita deploy duplo). O webhook do GitHub App continua ativo só para PR previews/integração. |
+| Coolify — API | `instance_settings.is_api_enabled = true` | Habilita a API que o workflow usa (deploy + envs). |
+| Token | Secret `COOLIFY_API_TOKEN` (repo) | Token da API do Coolify, abilities `deploy`+`write`+`read`. |
+| Webhook | Secret `COOLIFY_DEPLOY_WEBHOOK` (repo) | `https://projetos.pedropontes.com.br/api/v1/deploy?uuid=<uuid>&force=false`. |
+| App uuid | Secret `COOLIFY_APP_UUID` (repo) | `gi420cyg12gm6d82vlp3fpqa`. |
+
+**Secrets (nunca no repositório):** `COOLIFY_DEPLOY_WEBHOOK`, `COOLIFY_API_TOKEN`,
+`COOLIFY_APP_UUID` — em *Settings → Secrets and variables → Actions*.
+
+### 9.2 Prova de que deploya só depois do CI (push de teste)
+
+```bash
+# 1) push que só muda nada (commit vazio) em main
+git commit --allow-empty -m "chore(infra): teste do gate de deploy por CI"
+git push origin main
+
+# 2) o CI roda; ANOTE o horário de término do job
+gh run list -R estudemarxismo/cms --workflow "CI — Estude Marxismo CMS" --branch main --limit 3
+
+# 3) o workflow de deploy deve disparar SÓ depois (ver o horário de início)
+gh run list -R estudemarxismo/cms --workflow "Deploy — Estude Marxismo CMS (pós-CI)" --limit 3
+
+# 4) a fila do Coolify recebe o deploy depois do CI; e o container sobe com o SHA
+sudo docker exec coolify-db psql -U coolify -d coolify -c \
+  "select id, status, left(commit,10), created_at from application_deployment_queues order by id desc limit 3;"
+curl -fsS https://central.estudemarxismo.com.br/api/version | jq .
+```
+
+Ordem esperada: **fim do CI ≤ início do deploy ≤ ~2 min**. O deploy **nunca** começa antes do CI
+terminar verde.
+
+### 9.3 Fallback (se o workflow não disparar — ex.: API do Coolify fora do ar)
+
+1. Verifique a fila (§9.2, passo 4) e os runs do workflow de deploy no GitHub (*Actions*).
+2. Se o workflow falhou por indisponibilidade da API do Coolify: **botão *Deploy* manual** no painel
+   do Coolify → aplicação `estudemarxismo-cms`. É o caminho garantido.
+3. Opcional (linha de comando):
+
+   ```bash
+   curl -fsS -X POST "https://projetos.pedropontes.com.br/api/v1/deploy?uuid=gi420cyg12gm6d82vlp3fpqa&force=false" \
+     -H "Authorization: Bearer $COOLIFY_API_TOKEN"
+   ```
+
+4. **Não** reative o auto-deploy por push para "contornar": isso reintroduz o deploy duplo e o risco
+   do §8.5 (deploy antes do CI / push perdido).
+
+### 9.4 Reverter o gate (voltar ao webhook de push)
+
+Reativar `is_auto_deploy_enabled` no painel (aplicação → *General* → *Automatic Deployment*) e/ou
+remover/desabilitar `.github/workflows/deploy-cms.yml`. O token da API pode ser revogado em
+*Keys & Tokens → API Tokens*. A `is_api_enabled` pode voltar a `false` se nenhum outro consumidor
+usar a API.
+
+### 9.5 Metadados de versão (`APP_VERSION`/`APP_COMMIT_SHA`/`APP_BUILT_AT`)
+
+Antes: envs nunca existiam no Coolify → o rodapé (`/api/version`) mostrava `commit`/`builtAt` = `null`.
+Agora o workflow as injeta (`is_buildtime=true`) antes do deploy, lendo a versão do `package.json`
+e o SHA do `workflow_run`. Alternativa nativa do Coolify para o SHA (sem API): definir
+`APP_COMMIT_SHA=$SOURCE_COMMIT` com *Build time = Available during build* e
+`include_source_commit_in_build=true` — ver [`deploy-rollback.md`](./deploy-rollback.md) §1.2.
