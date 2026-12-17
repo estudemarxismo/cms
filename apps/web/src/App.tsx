@@ -79,6 +79,33 @@ const DraftHistoryTimeline = lazy(() =>
 
 type ActiveSection = 'drafts' | 'catalog' | 'files' | 'review' | 'webmaster' | 'users';
 
+/** Teto de `limit` da API — usado ao contar arquivados ocultos numa tacada. */
+const ARCHIVED_DRAFTS_COUNT_LIMIT = 500;
+
+/** Valores do dropdown "Status editorial" que NÃO são status editoriais do servidor. */
+const NON_SERVER_STATUS_FILTERS = new Set(['all', 'deleted']);
+
+/**
+ * Traduz o filtro "Status editorial" da UI no parâmetro `status` de `GET /api/drafts`.
+ *
+ * O backend passou a devolver APENAS os status ATIVOS por padrão (sem `status`):
+ * `published`/`archived` (e também `pr_open`) só voltam com filtro explícito. Sem
+ * este mapeamento, escolher "Arquivado"/"Publicado" no dropdown mostraria lista
+ * vazia (os itens nunca são baixados). A "Fila de Revisão" continua fixa em
+ * `in_review` (comportamento preservado); "Todos os ativos"/"Excluídos" caem no
+ * default do backend (status ativos / visão de lixeira).
+ */
+function resolveDraftsStatusParam(
+  section: ActiveSection,
+  statusFilter: string,
+): EditorialStatus | undefined {
+  if (section === 'review') return 'in_review';
+  if (NON_SERVER_STATUS_FILTERS.has(statusFilter)) return undefined;
+  return (EDITORIAL_STATUSES as readonly string[]).includes(statusFilter)
+    ? (statusFilter as EditorialStatus)
+    : undefined;
+}
+
 const CONTENT_LABELS: Record<ContentType, string> = {
   textos: 'Textos Clássicos',
   analises: 'Análises & Dossiês',
@@ -156,6 +183,9 @@ function AppShell() {
   const [loadingMoreDrafts, setLoadingMoreDrafts] = useState(false);
   const [draftsHasMore, setDraftsHasMore] = useState(false);
   const [draftsOffset, setDraftsOffset] = useState(0);
+  // Contagem de arquivados "ocultos" (banner "Ver arquivados"). Vem de uma consulta
+  // própria porque o default do backend já não devolve `archived` em "Meus Rascunhos".
+  const [archivedDraftsCount, setArchivedDraftsCount] = useState(0);
   const [searchQuery, setSearchQuery] = useState('');
   const [typeFilter, setTypeFilter] = useState<string>('all');
   const [categoryFilter, setCategoryFilter] = useState<string>('all');
@@ -361,7 +391,7 @@ function AppShell() {
       // (primeira página começa em 0) para não depender do default do backend.
       const res = await cmsApi.listDrafts({
         mine: activeSection === 'drafts' ? true : undefined,
-        status: activeSection === 'review' ? 'in_review' : undefined,
+        status: resolveDraftsStatusParam(activeSection, statusFilter),
         onlyDeleted: viewingDeletedDrafts ? true : undefined,
         limit: DRAFTS_PAGE_SIZE,
         offset: 0,
@@ -375,7 +405,7 @@ function AppShell() {
     } finally {
       setLoadingDrafts(false);
     }
-  }, [session, activeSection, viewingDeletedDrafts]);
+  }, [session, activeSection, statusFilter, viewingDeletedDrafts]);
 
   /**
    * Carrega a próxima página de rascunhos (rodapé "Carregar mais") e a acrescenta à
@@ -390,7 +420,7 @@ function AppShell() {
     try {
       const res = await cmsApi.listDrafts({
         mine: activeSection === 'drafts' ? true : undefined,
-        status: activeSection === 'review' ? 'in_review' : undefined,
+        status: resolveDraftsStatusParam(activeSection, statusFilter),
         onlyDeleted: viewingDeletedDrafts ? true : undefined,
         limit: DRAFTS_PAGE_SIZE,
         offset: draftsOffset,
@@ -409,13 +439,44 @@ function AppShell() {
     } finally {
       setLoadingMoreDrafts(false);
     }
-  }, [session, activeSection, viewingDeletedDrafts, draftsOffset, draftsHasMore, loadingMoreDrafts]);
+  }, [session, activeSection, statusFilter, viewingDeletedDrafts, draftsOffset, draftsHasMore, loadingMoreDrafts]);
 
   useEffect(() => {
     if (session && (activeSection === 'drafts' || activeSection === 'review')) {
       void loadDrafts();
     }
   }, [session, activeSection, loadDrafts]);
+
+  /**
+   * Recarrega a contagem de arquivados ocultos exibida no rodapé do FilterBar
+   * ("N arquivados ocultos · Ver arquivados"). Necessário após o default do
+   * backend passar a devolver só status ativos: `archived` só vem com filtro
+   * explícito, então a contagem precisa de uma consulta própria. Só faz sentido
+   * em "Meus Rascunhos" (a Fila de Revisão nunca mostra o atalho de arquivados).
+   */
+  const refreshArchivedCount = useCallback(async () => {
+    if (!session) return;
+    try {
+      const res = await cmsApi.listDrafts({
+        mine: true,
+        status: 'archived',
+        limit: ARCHIVED_DRAFTS_COUNT_LIMIT,
+      });
+      setArchivedDraftsCount(
+        res.drafts.filter((d) => !d.deletedAt && d.status === 'archived').length,
+      );
+    } catch {
+      setArchivedDraftsCount(0);
+    }
+  }, [session]);
+
+  useEffect(() => {
+    if (session && activeSection === 'drafts') {
+      void refreshArchivedCount();
+    } else {
+      setArchivedDraftsCount(0);
+    }
+  }, [session, activeSection, refreshArchivedCount]);
 
   function handleCreateNewDraft() {
     if (!session) return;
@@ -498,6 +559,7 @@ function AppShell() {
         setRejectReason('');
       }
       notify({ message: successMessage, tone: 'success' });
+      if (activeSection === 'drafts') void refreshArchivedCount();
     } catch (err) {
       const msg = err instanceof ApiError ? err.message : 'Não foi possível concluir a ação.';
       setDashboardError(msg);
@@ -514,6 +576,7 @@ function AppShell() {
       await cmsApi.deleteDraft(draft.id);
       setDrafts((prev) => prev.filter((item) => item.id !== draft.id));
       setConfirmDeleteId(null);
+      if (activeSection === 'drafts') void refreshArchivedCount();
       notify({
         message: `Rascunho "${draft.title}" movido para a lixeira (exclusão lógica).`,
         tone: 'info',
@@ -533,6 +596,7 @@ function AppShell() {
     try {
       await cmsApi.restoreDraft(draft.id);
       setDrafts((prev) => prev.filter((item) => item.id !== draft.id));
+      if (activeSection === 'drafts') void refreshArchivedCount();
       notify({
         message: `Rascunho "${draft.title}" restaurado da lixeira.`,
         tone: 'success',
@@ -545,10 +609,6 @@ function AppShell() {
       setBusyDraftId(null);
     }
   }
-
-  const archivedDraftsCount = drafts.filter(
-    (d) => !d.deletedAt && d.status === 'archived',
-  ).length;
 
   const scopedDrafts = drafts.filter((d) => {
     if (statusFilter === 'deleted') {

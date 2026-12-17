@@ -207,6 +207,17 @@ CMS estiver em beta — ver
   visões de lixeira (`onlyDeleted`/`includeDeleted`) permanecem inalteradas
   (`apps/api/src/routes/drafts.ts`, `apps/api/src/services/content-repository.ts`).
 
+- **UI de filtros alinhada ao default de status ATIVOS** (`apps/web`): o filtro
+  "Status editorial" agora mapeia o status escolhido para o parâmetro `status` do
+  servidor e refaz a consulta (antes filtrava só no cliente sobre o conjunto
+  baixado) — sem isso, "Arquivado"/"Publicado"/"PR aberto" apareceriam vazios após
+  o default passar a devolver só ativos. A contagem "N arquivados ocultos · Ver
+  arquivados" passa a vir de uma consulta própria (`?status=archived`). No Acervo,
+  a retomada de um rascunho já em andamento volta a encontrar revisões em
+  `pr_open` (consulta via visão `includeDeleted`, que ignora o default de ativos);
+  sem isso o fluxo tentava `createDraft` e recebia **409 REVISION_ALREADY_OPEN**
+  (`apps/web/src/App.tsx`, `apps/web/src/components/SiteCatalogView.tsx`).
+
 ### Security
 
 <!-- Correções de vulnerabilidade / endurecimento. -->

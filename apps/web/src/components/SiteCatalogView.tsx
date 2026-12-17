@@ -37,6 +37,12 @@ interface SiteCatalogViewProps {
 
 const OPEN_DRAFT_STATUSES = new Set(['draft', 'in_review', 'changes_requested', 'pr_open']);
 
+/**
+ * Teto de `limit` (API: 1..500) ao procurar uma revisão aberta por slug. Uma
+ * busca ampla evita perder o rascunho do alvo se houver muitos itens no tipo.
+ */
+const DRAFTS_OPEN_LOOKUP_LIMIT = 500;
+
 /** Tempo (ms) que o banner verde de sucesso permanece visível antes de sumir. */
 const SYNC_SUCCESS_DISMISS_MS = 5000;
 
@@ -145,7 +151,16 @@ export function SiteCatalogView({
 
   async function findExistingOpenDraft(type: ContentType, slug: string): Promise<DraftListItem | null> {
     try {
-      const res = await cmsApi.listDrafts({ targetType: type });
+      // O default de `GET /api/drafts` agora devolve só status ATIVOS
+      // (draft/in_review/changes_requested) e excluiria `pr_open` — o que faria o
+      // fluxo tentar `createDraft` e receber 409 REVISION_ALREADY_OPEN. Para achar
+      // QUALQUER revisão aberta usamos `includeDeleted`, uma visão que NÃO aplica
+      // esse default (lista todos os status); filtramos os excluídos no cliente.
+      const res = await cmsApi.listDrafts({
+        targetType: type,
+        includeDeleted: true,
+        limit: DRAFTS_OPEN_LOOKUP_LIMIT,
+      });
       return (
         res.drafts.find(
           (d) => d.slug === slug && !d.deletedAt && OPEN_DRAFT_STATUSES.has(d.status),

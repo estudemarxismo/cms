@@ -86,8 +86,11 @@ describe('Fase 6, #70 — paginação da lista de rascunhos no painel', () => {
         if (s === '/api/auth/config') return mockJson({ mode: 'development', devUsers: [] });
         if (s === '/api/me') return mockJson({ user, permissions: ROLE_PERMISSIONS.escritor });
         if (s.startsWith('/api/drafts')) {
-          draftsUrls.push(s);
           const parsed = new URL(s, 'http://localhost');
+          // A UI também consulta `status=archived` SÓ para contar arquivados ocultos
+          // (banner "Ver arquivados") — não é uma página da lista paginada.
+          if (parsed.searchParams.get('status') === 'archived') return mockJson({ drafts: [] });
+          draftsUrls.push(s);
           const offset = Number(parsed.searchParams.get('offset') ?? '0');
           const limit = Number(parsed.searchParams.get('limit') ?? '0');
           return mockJson({ drafts: allDrafts.slice(offset, offset + limit) });

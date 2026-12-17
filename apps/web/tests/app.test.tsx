@@ -435,7 +435,17 @@ describe('Fase 2.1, #19 e #20 (Conceito 3) — Navegação superior, RBAC, filtr
     const deleteSpy = vi.fn();
     const restoreDeletedSpy = vi.fn();
     const statusSpy = vi.fn();
-    let isSoftDeleted = false;
+    // Estado do rascunho simulado. A UI agora mapeia o filtro "Status editorial"
+    // para o parâmetro `status` do servidor (resolveDraftsStatusParam), então os
+    // GETs de `/api/drafts` precisam respeitar esse filtro — não é mais só client-side.
+    let currentStatus: Draft['status'] = 'in_review';
+    let deletedAt: string | null = null;
+    const ACTIVE_DRAFT_STATUSES = new Set<Draft['status']>([
+      'draft',
+      'in_review',
+      'changes_requested',
+    ]);
+    const currentItem = () => ({ ...reviewDraft, status: currentStatus, deletedAt });
 
     vi.stubGlobal(
       'fetch',
@@ -446,31 +456,35 @@ describe('Fase 2.1, #19 e #20 (Conceito 3) — Navegação superior, RBAC, filtr
         if (s === '/api/drafts/d-rev-1/status' && init?.method === 'POST') {
           const body = JSON.parse(String(init.body)) as { status: Draft['status'] };
           statusSpy(body);
-          return mockJson({ draft: { ...reviewDraft, status: body.status } });
+          currentStatus = body.status;
+          return mockJson({ draft: currentItem() });
         }
         if (s === '/api/drafts/d-rev-1/restore' && init?.method === 'POST') {
           restoreDeletedSpy();
-          isSoftDeleted = false;
-          return mockJson({ draft: { ...reviewDraft, status: 'archived', deletedAt: null } });
+          deletedAt = null;
+          return mockJson({ draft: currentItem() });
         }
         if (s === '/api/drafts/d-rev-1' && init?.method === 'DELETE') {
           deleteSpy();
-          isSoftDeleted = true;
+          deletedAt = '2026-12-15T15:00:00Z';
           return mockJson({
             deleted: true,
             softDeleted: true,
             id: 'd-rev-1',
-            deletedAt: '2026-12-15T15:00:00Z',
+            deletedAt,
           });
         }
-        if (s.includes('onlyDeleted=true')) {
-          return mockJson({
-            drafts: isSoftDeleted
-              ? [{ ...reviewDraft, status: 'archived', deletedAt: '2026-12-15T15:00:00Z' }]
-              : [],
-          });
+        if (s.startsWith('/api/drafts')) {
+          const parsed = new URL(s, 'http://localhost');
+          if (parsed.searchParams.get('onlyDeleted') === 'true') {
+            return mockJson({ drafts: deletedAt ? [currentItem()] : [] });
+          }
+          const statusParam = parsed.searchParams.get('status');
+          const visible =
+            !deletedAt &&
+            (statusParam ? currentStatus === statusParam : ACTIVE_DRAFT_STATUSES.has(currentStatus));
+          return mockJson({ drafts: visible ? [currentItem()] : [] });
         }
-        if (s.startsWith('/api/drafts')) return mockJson({ drafts: isSoftDeleted ? [] : [reviewDraft] });
         return mockJson({});
       }),
     );
@@ -886,5 +900,171 @@ describe('Fase 2.1, #19 e #20 (Conceito 3) — Navegação superior, RBAC, filtr
     expect(screen.queryByText('Webmaster Inicial')).not.toBeInTheDocument();
     expect(screen.queryByRole('navigation', { name: 'Navegação do CMS' })).not.toBeInTheDocument();
     expect(screen.getByText(/Autenticação obrigatória via Cloudflare Access/i)).toBeInTheDocument();
+  });
+
+  it('mapeia o filtro "Status editorial" para o servidor: "Publicado" refaz a consulta com status=published', async () => {
+    const escritor: User = {
+      id: 'u-esc',
+      email: 'clara@estudemarxismo.test',
+      name: 'Clara Escritora',
+      role: 'escritor',
+      active: true,
+      createdAt: '2026-12-15T00:00:00Z',
+      updatedAt: '2026-12-15T00:00:00Z',
+    };
+    const activeDraft: Draft = {
+      id: 'd-active',
+      targetType: 'textos',
+      slug: 'rascunho-ativo',
+      title: 'Rascunho Ativo',
+      payload: { categoria_principal: 'materialismo-historico' },
+      bodyMdx: 'Em preparação.',
+      status: 'draft',
+      authorId: 'u-esc',
+      reviewerId: null,
+      prNumber: null,
+      prUrl: null,
+      createdAt: '2026-12-15T00:00:00Z',
+      updatedAt: '2026-12-15T00:00:00Z',
+    };
+    const publishedDraft: Draft = {
+      ...activeDraft,
+      id: 'd-published',
+      slug: 'texto-publicado',
+      title: 'Texto Publicado',
+      status: 'published',
+    };
+    const listUrls: string[] = [];
+
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (url: string | URL) => {
+        const s = String(url);
+        if (s === '/api/health') return mockJson({ status: 'ok' });
+        if (s === '/api/me') return mockJson({ user: escritor, permissions: ROLE_PERMISSIONS.escritor });
+        if (s.startsWith('/api/drafts')) {
+          listUrls.push(s);
+          const status = new URL(s, 'http://localhost').searchParams.get('status');
+          if (status === 'published') return mockJson({ drafts: [publishedDraft] });
+          if (status === 'archived') return mockJson({ drafts: [] });
+          return mockJson({ drafts: [activeDraft] });
+        }
+        return mockJson({});
+      }),
+    );
+
+    render(<App />);
+
+    // Default ("Todos os ativos"): consulta SEM `status` (default ativos do backend)
+    // e o publicado NÃO aparece — ele só vem com filtro explícito.
+    await screen.findByText('Rascunho Ativo');
+    expect(screen.queryByText('Texto Publicado')).not.toBeInTheDocument();
+    expect(
+      listUrls.some((u) => new URL(u, 'http://localhost').searchParams.get('status') === null),
+    ).toBe(true);
+
+    // Selecionar "Publicado" no dropdown refaz a consulta com `status=published`.
+    fireEvent.change(screen.getByLabelText('Status editorial'), { target: { value: 'published' } });
+    expect(await screen.findByText('Texto Publicado')).toBeInTheDocument();
+    expect(
+      listUrls.some((u) => new URL(u, 'http://localhost').searchParams.get('status') === 'published'),
+    ).toBe(true);
+  });
+
+  it('retoma do Acervo uma revisão aberta em pr_open (não recria rascunho) — pós-default de status ativos', async () => {
+    const escritor: User = {
+      id: 'u-esc',
+      email: 'clara@estudemarxismo.test',
+      name: 'Clara Escritora',
+      role: 'escritor',
+      active: true,
+      createdAt: '2026-12-15T00:00:00Z',
+      updatedAt: '2026-12-15T00:00:00Z',
+    };
+    const prOpenDraft: Draft = {
+      id: 'd-pr-open',
+      targetType: 'textos',
+      slug: 'o-capital',
+      title: 'O Capital — Revisão em PR',
+      payload: {
+        titulo: 'O Capital — Revisão em PR',
+        resumo: 'Resumo do livro I.',
+        autor: 'Karl Marx',
+        autor_slug: 'karl-marx',
+        ano: 1867,
+        categoria_principal: 'economia-politica',
+        nivel_leitura: 'avancado',
+        tempo_leitura_min: 30,
+        licenca: 'Dominio Publico',
+        fonte_nome: 'Redação',
+        revisao_direitos_autorais: true,
+      },
+      bodyMdx: 'A riqueza das sociedades...',
+      status: 'pr_open',
+      authorId: 'u-esc',
+      reviewerId: null,
+      prNumber: 1234,
+      prUrl: 'https://github.com/estudemarxismo/site/pull/1234',
+      createdAt: '2026-12-15T00:00:00Z',
+      updatedAt: '2026-12-15T00:00:00Z',
+    };
+    const createDraftSpy = vi.fn();
+    const draftListUrls: string[] = [];
+
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (url: string | URL, init?: RequestInit) => {
+        const s = String(url);
+        if (s === '/api/health') return mockJson({ status: 'ok' });
+        if (s === '/api/me') return mockJson({ user: escritor, permissions: ROLE_PERMISSIONS.escritor });
+        if (s === '/api/site/content/textos') {
+          return mockJson({
+            items: [
+              {
+                type: 'textos',
+                slug: 'o-capital',
+                title: 'O Capital',
+                relativePath: 'src/content/textos/pt-br/o-capital.mdx',
+                data: { categoria_principal: 'economia-politica' },
+              },
+            ],
+          });
+        }
+        if (s === '/api/site/content/glossario') return mockJson({ items: [] });
+        if (s === '/api/drafts' && init?.method === 'POST') {
+          createDraftSpy(JSON.parse(String(init.body)));
+          return mockJson({ draft: { ...prOpenDraft, id: 'd-new' } }, 201);
+        }
+        if (s.endsWith(`/api/drafts/${prOpenDraft.id}`)) {
+          return mockJson({ draft: prOpenDraft, comments: [] });
+        }
+        if (s.startsWith('/api/drafts')) {
+          draftListUrls.push(s);
+          const parsed = new URL(s, 'http://localhost');
+          // O default do backend (sem status) NÃO devolve `pr_open`; só a visão
+          // `includeDeleted` (que ignora o default de ativos) o encontra.
+          if (parsed.searchParams.get('includeDeleted') === 'true') {
+            return mockJson({ drafts: [prOpenDraft] });
+          }
+          return mockJson({ drafts: [] });
+        }
+        return mockJson({});
+      }),
+    );
+
+    render(<App />);
+    const nav = await screen.findByRole('navigation', { name: 'Navegação do CMS' });
+    fireEvent.click(within(nav).getByRole('button', { name: 'Acervo' }));
+
+    fireEvent.click(await screen.findByRole('button', { name: 'O Capital' }));
+    await waitFor(() =>
+      expect(screen.getByDisplayValue('O Capital — Revisão em PR')).toBeInTheDocument(),
+    );
+    expect(createDraftSpy).not.toHaveBeenCalled();
+    expect(
+      draftListUrls.some(
+        (u) => new URL(u, 'http://localhost').searchParams.get('includeDeleted') === 'true',
+      ),
+    ).toBe(true);
   });
 });
