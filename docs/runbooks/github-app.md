@@ -67,17 +67,30 @@ Grave no runtime do CMS (painel do Coolify → **Environment Variables**, ou `.e
 | `SITE_REPO_PATH` | ex.: `/workspace/site` | clone local do site (`apps/api/src/index.ts:41`) |
 | `SITE_REPO_REMOTE` | `https://github.com/estudemarxismo/site.git` | default (`apps/api/src/index.ts:45`) |
 
-Gerar o base64 da chave (sem quebras de linha):
+Gerar o base64 da chave (sem quebras de linha) — **a chave inteira numa linha só**:
 
 ```bash
+# bash / Git Bash
 base64 -w0 < ~/Downloads/estude-marxismo-cms.<data>.private-key.pem
-# copie a saída inteira para GITHUB_APP_PRIVATE_KEY_BASE64
 ```
+
+```powershell
+# PowerShell (não há `base64 -w0`; `ReadAllBytes` lê o .pem como um blob):
+[Convert]::ToBase64String([IO.File]::ReadAllBytes("$HOME\Downloads\estude-marxismo-cms.<data>.private-key.pem"))
+```
+
+> O Base64 precisa ser de **uma linha** (sem `\n`). Cole a saída inteira em
+> `GITHUB_APP_PRIVATE_KEY_BASE64`. A conversão PKCS#1→PKCS#8 é feita no código
+> (`apps/api/src/git/github-app.ts:32`) — não é preciso converter antes.
 
 > **Nunca** comite a chave nem o secret. No build Docker, o token do registry é montado como
 > *secret* BuildKit e **não** entra na imagem (`Dockerfile:13`).
 
-Depois de gravar, **redeploy/restart** para o runtime recriar o container.
+Depois de gravar, **redeploy/restart** para o runtime recriar o container. Num deploy novo a
+**ordem** é: (1) o **Build Secret `npmrc`** do Coolify precisa estar OK (senão o `docker build`
+falha ao instalar `@estudemarxismo/shared`); (2) deploy; (3) o **sync no boot** clona o site
+(`SYNC_ON_BOOT`, ver §3.2); (4) o catálogo aparece no painel. Se o sync de boot falhar
+(credenciais ainda ausentes), clique em **Sincronizar com GitHub** no painel.
 
 ---
 
@@ -91,6 +104,41 @@ curl -fsS https://central.estudemarxismo.com.br/api/health | jq '.checks.repo'
 # 2) O webhook está ativo? (assinatura válida ⇒ 202, não 503/401)
 #    veja o teste de assinatura em §4
 ```
+
+### 3.1 Sync do clone e catálogo (hardening do incidente de 16/12)
+
+O clone de `estudemarxismo/site` é sincronizado **no boot** (best-effort, em background) e o
+catálogo do painel abre já populado. Sinais no log do container:
+
+- `site.sync.boot_ok` com `headSha` → o clone autenticou e o acervo está pronto.
+- `site.sync.boot_failed` com `reason` → falhou (credenciais/remoto); o servidor **sobe mesmo
+  assim** e o painel mostra "Catálogo ainda não sincronizado".
+- `site.sync.boot_skipped` → `SYNC_ON_BOOT=false` ou `SITE_REPO_PATH`/`SITE_REPO_REMOTE` ausentes.
+
+No painel (`central.estudemarxismo.com.br`): **Sincronizar com GitHub** → toast de sucesso com o
+SHA; a lista "Acervo Publicado" popula. Pela API:
+
+```bash
+# POST /api/site/sync (revisor/webmaster) → 200 { "synced": true, "headSha": "…" }
+# GET  /api/site/content/textos          → 200 { "items": [ … ], "synced": true }
+```
+
+| Sintoma | Causa provável | Ação |
+| :--- | :--- | :--- |
+| `502 SYNC_FAILED` (mensagem de credenciais) | Faltam `INSTALLATION_ID`/`PRIVATE_KEY_BASE64` no runtime, ou installation revogada | §2 — conferir as **três** envs do App |
+| `502 SYNC_FAILED` (genérico) | Rede/DNS/disco na VPS, ou remoto inacessível | Ver o stack no log pelo `reqId` |
+| `GET /api/site/content/:type` → `{ "items": [], "synced": false }` | Clone ainda não existe (`/workspace/site/.git` ausente) | Clicar **Sincronizar** (ou corrigir o boot-sync) |
+
+> **Contrato de erro:** o `500` cego anterior deixou de existir — sync falho agora é `502` com
+> `{ error, message }` acionável e a stack completa **só no log** (com `reqId`), nunca na resposta.
+
+### 3.2 Volume do clone e `SYNC_ON_BOOT`
+
+- O `docker-compose.yml` monta o **volume nomeado `site_repo`** em `/workspace/site`: o clone
+  persiste entre deploys. Não remova esse volume para "limpar"; para forçar um re-clone, apague o
+  conteúdo de `/workspace/site` no container e reinicie (o boot-sync clona de novo).
+- `SYNC_ON_BOOT` (`.env`): default **ligado** quando `SITE_REPO_PATH` e `SITE_REPO_REMOTE` estão
+  definidos. Use `SYNC_ON_BOOT=false` para desligar (ex.: ambiente sem credenciais do App).
 
 - No log do CMS, o boot não loga `PUBLISHER_NOT_CONFIGURED` no publish e o health `repo`
   mostra `configured: true`.
@@ -167,7 +215,8 @@ nada de `publisher_not_configured`.
 | Secret vazado | **@infra** + [`rotacao-segredos.md`](./rotacao-segredos.md). |
 
 **Refs deste runbook (verificadas):** `apps/api/src/git/github-app.ts:32`, `:43`, `:48`, `:61`,
-`:92`, `:147`, `apps/api/src/index.ts:41`, `:45`, `:78`, `apps/api/src/app.ts:282`,
+`:92`, `:147`, `apps/api/src/index.ts:42`, `:45`, `:75`, `:103`, `apps/api/src/app.ts:282`,
 `apps/api/src/routes/webhooks.ts:45`, `:75`, `:76`, `:93`, `:113`, `:141`, `:205`,
-`apps/api/src/routes/publish.ts:220`, `apps/api/src/git/site-repo.ts:303`, `:379`,
-`Dockerfile:13`.
+`apps/api/src/routes/publish.ts:220`, `apps/api/src/git/site-repo.ts:278`,
+`apps/api/src/routes/site-content.ts:28`, `:107`, `:139`,
+`apps/api/src/boot/sync-on-boot.ts:38`, `:66`, `docker-compose.yml:32`, `Dockerfile:13`.

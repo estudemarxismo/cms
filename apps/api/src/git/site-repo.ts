@@ -268,6 +268,17 @@ export class SiteRepoService {
     return withRepoLock(this.repoPath, () => this.syncInternal());
   }
 
+  /**
+   * `true` quando o clone local já existe (`<repoPath>/.git`).
+   *
+   * Usado para distinguir o estado "nunca sincronizado" (clone ausente) de um
+   * acervo legítimo vazio — sem isto, a listagem de conteúdo não teria como
+   * dizer se o vazio é "sem itens" ou "sem clone".
+   */
+  hasClone(): boolean {
+    return existsSync(join(this.repoPath, '.git'));
+  }
+
   listContent(type: SiteContentType): SiteContentSummary[] {
     const collectionDir = join(this.repoPath, 'src', 'content', type);
     const extensions = SITE_CONTENT_FORMAT[type] === 'json' ? ['.json'] : ['.mdx', '.md'];

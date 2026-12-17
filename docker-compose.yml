@@ -25,6 +25,10 @@ services:
       - .env
     volumes:
       - cms_data:/data
+      # Persiste o clone de `estudemarxismo/site` entre deploys/restarts. Sem este
+      # volume o clone (e o acervo sincronizado) sumiria a cada deploy. Com ele +
+      # o boot-sync (`SYNC_ON_BOOT`, ligado por padrão quando SITE_REPO_PATH e
+      # SITE_REPO_REMOTE estão definidos) o catálogo volta sozinho no boot.
       - site_repo:/workspace/site
     expose:
       - "3000"

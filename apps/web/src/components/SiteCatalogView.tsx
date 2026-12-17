@@ -42,6 +42,7 @@ export function SiteCatalogView({
   const [showInactive, setShowInactive] = useState(false);
   const [search, setSearch] = useState('');
   const [items, setItems] = useState<SiteContentSummary[]>([]);
+  const [synced, setSynced] = useState(true);
   const [loading, setLoading] = useState(true);
   const [syncing, setSyncing] = useState(false);
   const [copyingSlug, setCopyingSlug] = useState<string | null>(null);
@@ -54,6 +55,9 @@ export function SiteCatalogView({
     try {
       const res = await cmsApi.listSiteContent(type);
       setItems(res.items);
+      // Só `false` explícito mostra o aviso de "nunca sincronizado"; respostas
+      // antigas (sem o campo) continuam tratadas como sincronizado.
+      setSynced(res.synced !== false);
     } catch (err) {
       setError(
         err instanceof ApiError
@@ -350,6 +354,19 @@ export function SiteCatalogView({
 
         {loading ? (
           <p className="p-6 text-sm text-[var(--ink-muted)]">Carregando acervo publicado...</p>
+        ) : synced === false ? (
+          <div role="status" className="border-b border-amber-200 bg-amber-50 px-5 py-4 text-sm">
+            <p className="font-medium text-amber-900">
+              Catálogo ainda não sincronizado — clique em Sincronizar.
+            </p>
+            <p className="mt-1 text-amber-800">
+              O acervo publicado é um espelho de <code>estudemarxismo/site</code> e ainda não foi
+              clonado neste servidor.{' '}
+              {canSync
+                ? 'Use o botão "Sincronizar com GitHub" para carregá-lo.'
+                : 'Peça a um revisor ou webmaster para sincronizar.'}
+            </p>
+          </div>
         ) : filtered.length === 0 ? (
           <p className="p-8 text-center text-sm text-[var(--ink-muted)]">
             Nenhum item publicado encontrado para os filtros selecionados.

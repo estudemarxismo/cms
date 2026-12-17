@@ -366,7 +366,7 @@ export const cmsApi = {
 
   syncSite: () => requestJson<{ synced: boolean; headSha: string }>('/api/site/sync', { method: 'POST' }),
   listSiteContent: (type: ContentType) =>
-    requestJson<{ items: SiteContentSummary[] }>(`/api/site/content/${type}`),
+    requestJson<{ items: SiteContentSummary[]; synced: boolean }>(`/api/site/content/${type}`),
   getSiteContent: (type: ContentType, slug: string) =>
     requestJson<{ entry: SiteContentEntry }>(`/api/site/content/${type}/${encodeURIComponent(slug)}`),
 

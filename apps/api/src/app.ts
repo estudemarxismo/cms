@@ -291,7 +291,7 @@ export function createApp(options: CreateAppOptions = {}) {
   );
   app.route('/api/drafts', createDraftsRouter(db));
   app.route('/api/audit-logs', createAuditRouter(db));
-  app.route('/api/site', createSiteContentRouter(options.siteRepo, db));
+  app.route('/api/site', createSiteContentRouter(options.siteRepo, db, logger));
   app.route(
     '/api/media',
     createMediaRouter(db, options.mediaDir ?? resolve(process.cwd(), 'data/uploads')),

@@ -4,6 +4,7 @@ import { fileURLToPath } from 'node:url';
 import { serve } from '@hono/node-server';
 import { createApp } from './app.js';
 import { createCloudflareAccessVerifier } from './auth/cloudflare-access.js';
+import { resolveSyncOnBoot, runBootSync } from './boot/sync-on-boot.js';
 import { enforceProductionBoot, isE2EMockGithubActive } from './config/boot-guard.js';
 import { createDatabase } from './db/client.js';
 import { createE2EMockGitHubClient } from './git/e2e-mock-github.js';
@@ -92,6 +93,27 @@ const siteRepo = new SiteRepoService({
   getAuthToken: githubClient ? () => githubClient.getInstallationToken() : undefined,
   astroCheckTimeoutMs: resolveAstroCheckTimeoutMs(),
 });
+
+// Boot-sync best-effort (hardening do incidente de 16/12): com o clone persistente
+// (volume `site_repo`) o catálogo já nasce sincronizado após um deploy. Roda em
+// background — o bind da porta não espera por ele — e uma falha (ex.: credenciais
+// do GitHub App ausentes) apenas loga `warn`; o servidor sobe normal e a UI mostra
+// o estado "nunca sincronizado". Desligue com `SYNC_ON_BOOT=false`.
+if (
+  resolveSyncOnBoot({
+    SYNC_ON_BOOT: process.env.SYNC_ON_BOOT,
+    SITE_REPO_PATH: process.env.SITE_REPO_PATH,
+    SITE_REPO_REMOTE: process.env.SITE_REPO_REMOTE,
+  })
+) {
+  void runBootSync({ siteRepo, logger: logger.child({ component: 'site-sync' }) });
+} else {
+  logger.info('site.sync.boot_skipped', {
+    syncOnBoot: process.env.SYNC_ON_BOOT ?? null,
+    hasRepoPath: Boolean(process.env.SITE_REPO_PATH?.trim()),
+    hasRemote: Boolean(process.env.SITE_REPO_REMOTE?.trim()),
+  });
+}
 
 // Fase 4.9 (#59) — egress de alertas. Sem `ALERT_WEBHOOK_URL` o sink é no-op
 // silencioso (o CMS funciona normalmente); com ele, 5xx / astro_check / env
