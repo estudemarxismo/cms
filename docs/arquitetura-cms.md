@@ -51,7 +51,15 @@ flowchart LR
 
 1. **Rascunho (`draft`)** — salvo apenas no SQLite da VPS (sem sujar o histórico do Git).
 2. **Em revisão (`in_review`)** — revisor visualiza o *Live Preview* fiel e o diff contra `main`.
-3. **Aprovado (`pr_open` / `published`)** — backend cria branch `editorial/<tipo>-<slug>`, gera os arquivos `.mdx`/`.json`, valida com Zod/`astro check` e abre Pull Request (ou realiza merge direto, se configurado para o papel) em `estudemarxismo/site`, acionando o CI + Deploy automático.
+3. **Publicado via PR (`pr_open` → `published`)** — na tela (lista ou editor) o revisor/webmaster
+   usa o botão **"Publicar via PR"** (`POST /api/drafts/:id/publish`): o backend cria a branch
+   `editorial/<tipo>-<slug>`, gera os arquivos `.mdx`/`.json`, valida com Zod/`astro check` e abre o
+   Pull Request em `estudemarxismo/site`. A UI passa a exibir o estado **`pr_open`** com o **link do
+   PR** (e o botão vira "Atualizar PR" para republicar o mesmo branch). No merge do PR, o webhook
+   (`POST /api/webhooks/github`) transita `pr_open → published` automaticamente — o conteúdo passa a
+   ser somente leitura no CMS ("Publicado — crie nova revisão").
+   Enquanto o status for `pr_open` ou `published`, a UI **bloqueia a edição** (o backend também
+   recusa o `PATCH`) para não divergir do arquivo já enviado ao Git.
 
 ### Gate de integridade do Grafo de Conhecimento (Etapa 0.8 / issue #43)
 
@@ -124,9 +132,12 @@ Playwright em `e2e/` (`npm run test:e2e`), com asserções por role/label (nada 
 5. **Dados 100% sintéticos** (`e2e/paths.ts`): colaboradores fictícios `@estudemarxismo.test`.
    Nenhum dado pessoal real entra no ambiente de teste (regra LGPD do projeto).
 
-**Achado de produto (registrado, fora do escopo desta issue):** a UI ainda não expõe um botão
-"Publicar via PR"; por isso o passo (f) é disparado por `POST /api/drafts/:id/publish` com a sessão
-do revisor. O dashboard oferece apenas "Aprovar", que transita direto para `published` e não abre PR.
+**Publicação via PR pela UI (Etapa 0.7 / issue #42):** o passo (f) é disparado pelo
+botão **"Publicar via PR"** da Fila de Revisão (mesmo caminho de produção; a lista e o
+editor chamam `POST /api/drafts/:id/publish`). A UI exibe o link do PR no banner de
+sucesso e o estado `pr_open`; o teste confirma o contrato via `GET /api/drafts/:id` e
+segue para o webhook de merge. (Antes desta issue a Fila oferecia apenas "Aprovar", que
+transitava direto para `published` sem abrir PR — o conteúdo não chegava ao site.)
 
 ### CI no padrão do repositório `site` (Issue #53)
 

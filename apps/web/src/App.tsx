@@ -3,13 +3,13 @@ import {
   Archive,
   ArchiveRestore,
   BookOpen,
-  CheckCircle2,
   ChevronDown,
   ClipboardCheck,
   Eye,
   FileEdit,
   FolderOpen,
   GitBranch,
+  GitPullRequest,
   History,
   LogIn,
   LogOut,
@@ -53,7 +53,14 @@ import {
   buildDescribedBy,
 } from './components/forms/index.js';
 import { ToastProvider, useToast } from './components/ToastProvider.js';
-import { ApiError, DRAFTS_PAGE_SIZE, cmsApi, onAuthFailure, type DraftListItem } from './lib/api.js';
+import { PublishFeedbackBanner } from './components/SiteCatalogFeedback.js';
+import { ApiError, DRAFTS_PAGE_SIZE, cmsApi, describePublishError, onAuthFailure, type DraftListItem } from './lib/api.js';
+import {
+  canEditDraftContent,
+  canPublishDraftViaPr,
+  publishActionLabel,
+  readOnlyStatusNotice,
+} from './lib/editorial-status.js';
 import { isPrimaryActionShortcut } from './lib/shortcuts.js';
 
 // Fase 4.7 (#57) — code-splitting do chunk inicial (entry).
@@ -160,6 +167,15 @@ function formatListDate(iso: string | null | undefined): string {
   return date.toLocaleString('pt-BR', { dateStyle: 'short', timeStyle: 'short' });
 }
 
+/**
+ * Resultado da última tentativa de publicação via PR na listagem. Carrega o
+ * rascunho-alvo para permitir "Tentar de novo" sem depender da linha ainda estar
+ * visível (o item `pr_open` sai da Fila de Revisão depois do publish).
+ */
+type PublishAttempt =
+  | { tone: 'success'; draft: DraftListItem; prNumber: number; prUrl: string }
+  | { tone: 'error'; draft: DraftListItem; message: string; details: string[] };
+
 function AppShell() {
   const { notify } = useToast();
   const [apiStatus, setApiStatus] = useState<'checking' | 'online' | 'offline'>('checking');
@@ -208,6 +224,11 @@ function AppShell() {
   const [rejectReason, setRejectReason] = useState('');
   const [historyTarget, setHistoryTarget] = useState<{ id: string; title: string } | null>(null);
   const [dashboardError, setDashboardError] = useState<string | null>(null);
+  // Etapa 0.7 (#42): publicação via Pull Request. `publishingDraftId` controla o
+  // spinner/`aria-busy` do botão; `publishAttempt` guarda o último resultado para o
+  // banner (link do PR no sucesso; mensagem + detalhes + retry no erro).
+  const [publishingDraftId, setPublishingDraftId] = useState<string | null>(null);
+  const [publishAttempt, setPublishAttempt] = useState<PublishAttempt | null>(null);
 
   const loadAuthConfig = useCallback(async () => {
     try {
@@ -566,6 +587,50 @@ function AppShell() {
       notify({ message: msg, tone: 'error' });
     } finally {
       setBusyDraftId(null);
+    }
+  }
+
+  /**
+   * Etapa 0.7 (#42) — publica via Pull Request (`POST /api/drafts/:id/publish`).
+   *
+   * Substitui o antigo "Aprovar" que transicionava DIRETO para `published` no
+   * SQLite, deixando o conteúdo fora do Git (que é a fonte da verdade do site).
+   * O backend valida o Grafo, roda `astro check`, cria a branch `editorial/<slug>`
+   * e abre/atualiza o PR; a UI passa a mostrar o estado `pr_open` + link do PR.
+   */
+  async function handleListPublishViaPr(draft: DraftListItem) {
+    setBusyDraftId(draft.id);
+    setPublishingDraftId(draft.id);
+    setPublishAttempt(null);
+    setDashboardError(null);
+    try {
+      const res = await cmsApi.publishDraft(draft.id);
+      // `pr_open` não é mais `in_review`: o item sai da Fila de Revisão. Nas demais
+      // seções mantemos a linha visível já com o status/badge atualizados + link.
+      setDrafts((prev) =>
+        activeSection === 'review'
+          ? prev.filter((item) => item.id !== draft.id)
+          : prev.map((item) =>
+              item.id === draft.id
+                ? { ...item, status: 'pr_open', prNumber: res.pr.number, prUrl: res.pr.url }
+                : item,
+            ),
+      );
+      setPublishAttempt({ tone: 'success', draft, prNumber: res.pr.number, prUrl: res.pr.url });
+      notify({
+        message: `Pull Request #${res.pr.number} aberto para "${draft.title}".`,
+        tone: 'success',
+      });
+    } catch (err) {
+      const info =
+        err instanceof ApiError
+          ? describePublishError(err)
+          : { message: 'Não foi possível publicar via Pull Request.', details: [] };
+      setPublishAttempt({ tone: 'error', draft, message: info.message, details: info.details });
+      notify({ message: info.message, tone: 'error' });
+    } finally {
+      setBusyDraftId(null);
+      setPublishingDraftId(null);
     }
   }
 
@@ -1346,6 +1411,27 @@ function AppShell() {
               </p>
             )}
 
+            {publishAttempt && (
+              <PublishFeedbackBanner
+                feedback={
+                  publishAttempt.tone === 'success'
+                    ? {
+                        tone: 'success',
+                        prNumber: publishAttempt.prNumber,
+                        prUrl: publishAttempt.prUrl,
+                      }
+                    : {
+                        tone: 'error',
+                        message: publishAttempt.message,
+                        details: publishAttempt.details,
+                      }
+                }
+                retrying={publishingDraftId === publishAttempt.draft.id}
+                onRetry={() => void handleListPublishViaPr(publishAttempt.draft)}
+                onDismiss={() => setPublishAttempt(null)}
+              />
+            )}
+
             {/* Lista editorial limpa */}
             <div className="cms-card overflow-hidden">
               {loadingDrafts ? (
@@ -1366,7 +1452,13 @@ function AppShell() {
                     const catMeta = catKey ? CATEGORY_META[catKey] : undefined;
                     const workAuthors = formatAuthorsList(parseAuthorsFromPayload(d.payload));
                     const actions = getAvailableDraftActions(user, d);
+                    // Edição bloqueada em `pr_open`/`published` (o backend recusa o PATCH);
+                    // publicar via PR só é oferecido em `in_review`/`pr_open` (revisor/webmaster).
+                    const canEditRow = canEditDraftContent(user, d);
+                    const canPublishRow = canPublishDraftViaPr(user, d);
+                    const readOnlyNotice = readOnlyStatusNotice(d.status);
                     const isBusy = busyDraftId === d.id;
+                    const isPublishingRow = publishingDraftId === d.id;
                     const isConfirmingDelete = confirmDeleteId === d.id;
                     const isRejecting = rejectingDraftId === d.id;
 
@@ -1460,6 +1552,31 @@ function AppShell() {
                               </span>
                             </div>
 
+                            {!d.deletedAt && d.prUrl && (
+                              <p className="mt-2 flex flex-wrap items-center gap-1.5 text-[11px] text-sky-800">
+                                <GitPullRequest className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                                <a
+                                  href={d.prUrl}
+                                  target="_blank"
+                                  rel="noopener noreferrer"
+                                  data-testid={`draft-pr-link-${d.id}`}
+                                  className="font-semibold underline decoration-sky-600/40 underline-offset-2 hover:decoration-sky-600"
+                                >
+                                  {d.prNumber ? `PR #${d.prNumber} no GitHub` : 'Pull Request no GitHub'}
+                                </a>
+                              </p>
+                            )}
+
+                            {!d.deletedAt && readOnlyNotice && (
+                              <p
+                                data-testid={`draft-readonly-${d.id}`}
+                                className="mt-2 flex items-start gap-1.5 rounded-lg border border-[var(--border-hairline)] bg-[var(--surface-subtle)] px-2.5 py-1.5 text-[11px] text-[var(--ink-secondary)]"
+                              >
+                                <GitPullRequest className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                                <span>{readOnlyNotice}</span>
+                              </p>
+                            )}
+
                             {d.status === 'changes_requested' && (
                               <div
                                 data-testid={`draft-review-reason-${d.id}`}
@@ -1488,6 +1605,7 @@ function AppShell() {
                           <div
                             className="flex flex-wrap items-center gap-1.5"
                             role="group"
+                            aria-busy={isPublishingRow}
                             aria-label={`Ações para ${d.title}`}
                           >
                             {isConfirmingDelete ? (
@@ -1535,7 +1653,7 @@ function AppShell() {
                                 >
                                   <History className="h-3.5 w-3.5" aria-hidden="true" />
                                 </button>
-                                {actions.canEdit ? (
+                                {canEditRow ? (
                                   <button
                                     type="button"
                                     disabled={isBusy}
@@ -1582,22 +1700,25 @@ function AppShell() {
                                   </button>
                                 )}
 
-                                {actions.canApprove && (
+                                {canPublishRow && (
                                   <button
                                     type="button"
                                     disabled={isBusy}
-                                    title="Aprovar"
-                                    aria-label={`Aprovar ${d.title}`}
-                                    onClick={() =>
-                                      void handleListStatusAction(
-                                        d,
-                                        'published',
-                                        `"${d.title}" aprovado com sucesso.`,
-                                      )
+                                    data-testid={`publish-pr-${d.id}`}
+                                    title={
+                                      d.status === 'pr_open'
+                                        ? 'Atualizar o Pull Request existente no GitHub'
+                                        : 'Publicar via PR (abre Pull Request no GitHub)'
                                     }
-                                    className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-emerald-200 bg-emerald-50/70 text-emerald-800 transition-colors hover:border-emerald-400 hover:bg-emerald-100 disabled:opacity-50"
+                                    aria-label={`${publishActionLabel(d.status)} ${d.title}`}
+                                    onClick={() => void handleListPublishViaPr(d)}
+                                    className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-sky-200 bg-sky-50/70 px-2.5 text-xs font-semibold text-sky-900 transition-colors hover:border-sky-400 hover:bg-sky-100 disabled:opacity-50"
                                   >
-                                    <CheckCircle2 className="h-3.5 w-3.5" aria-hidden="true" />
+                                    <GitPullRequest
+                                      className={`h-3.5 w-3.5 ${isPublishingRow ? 'animate-pulse motion-reduce:animate-none' : ''}`}
+                                      aria-hidden="true"
+                                    />
+                                    <span>{isPublishingRow ? 'Publicando…' : publishActionLabel(d.status)}</span>
                                   </button>
                                 )}
 

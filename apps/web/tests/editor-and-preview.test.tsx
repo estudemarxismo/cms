@@ -207,7 +207,7 @@ describe('Conceito 3 (Issues #8, #9, #19 e #20) — Estúdio Modular 50/50, Abas
     expect(screen.getByRole('button', { name: 'Enviar para revisão' })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Arquivar' })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Excluir' })).toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: 'Aprovar' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Publicar via PR' })).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Recusar' })).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Restaurar' })).not.toBeInTheDocument();
     const mainColumn = screen.getByTestId('editor-main-column');
@@ -430,7 +430,7 @@ describe('Conceito 3 (Issues #8, #9, #19 e #20) — Estúdio Modular 50/50, Abas
     ).toBeInTheDocument();
   });
 
-  it('exibe botões contextuais de Aprovar, Arquivar, Restaurar e Excluir no editor conforme papel/status (#22)', async () => {
+  it('publica via PR no editor (link do PR + somente leitura) e mantém Arquivar, Restaurar e Excluir conforme papel/status (#22, #42)', async () => {
     const reviewer: User = {
       id: 'u-rev',
       email: 'revisor@estudemarxismo.test',
@@ -452,6 +452,7 @@ describe('Conceito 3 (Issues #8, #9, #19 e #20) — Estúdio Modular 50/50, Abas
     };
 
     const statusSpy = vi.fn();
+    const publishSpy = vi.fn();
     const deleteSpy = vi.fn();
     const deletedCallback = vi.fn();
 
@@ -470,6 +471,19 @@ describe('Conceito 3 (Issues #8, #9, #19 e #20) — Estúdio Modular 50/50, Abas
             status: 200,
             headers: { 'Content-Type': 'application/json' },
           });
+        }
+        if (s.endsWith('/publish') && init?.method === 'POST') {
+          publishSpy();
+          return new Response(
+            JSON.stringify({
+              published: true,
+              branchName: `editorial/textos-${validReviewDraft.slug}`,
+              relativePath: `src/content/textos/pt-br/${validReviewDraft.slug}.mdx`,
+              commitSha: 'a'.repeat(40),
+              pr: { number: 9001, url: 'https://github.com/estudemarxismo/site/pull/9001' },
+            }),
+            { status: 200, headers: { 'Content-Type': 'application/json' } },
+          );
         }
         if (s.endsWith('/status') && init?.method === 'POST') {
           const body = JSON.parse(String(init.body)) as { status: Draft['status'] };
@@ -516,19 +530,31 @@ describe('Conceito 3 (Issues #8, #9, #19 e #20) — Estúdio Modular 50/50, Abas
 
     render(<Harness />);
 
-    // Em in_review para revisor: Salvar, Aprovar, Recusar, Arquivar e Excluir visíveis; Enviar para revisão oculto
+    // Em in_review para revisor: Salvar, Publicar via PR, Recusar, Arquivar e Excluir visíveis; Enviar para revisão oculto
     expect(screen.getByRole('button', { name: 'Salvar' })).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Aprovar' })).toBeInTheDocument();
+    expect(screen.getByTestId('editor-publish-button')).toHaveTextContent('Publicar via PR');
     expect(screen.getByRole('button', { name: 'Recusar' })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Arquivar' })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Excluir' })).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Enviar para revisão' })).not.toBeInTheDocument();
+    // O antigo "Aprovar" (publicava DIRETO no SQLite, fora do Git) deixa de existir.
+    expect(screen.queryByRole('button', { name: 'Aprovar' })).not.toBeInTheDocument();
 
-    // Aprovar -> published (Aprovar e Excluir deixam de ser possíveis)
-    fireEvent.click(screen.getByRole('button', { name: 'Aprovar' }));
-    await waitFor(() => expect(statusSpy).toHaveBeenCalledWith({ status: 'published' }));
-    await waitFor(() => expect(screen.queryByRole('button', { name: 'Aprovar' })).not.toBeInTheDocument());
+    // Publicar via PR → POST /publish + estado pr_open (link do PR, somente leitura)
+    fireEvent.click(screen.getByTestId('editor-publish-button'));
+    await waitFor(() => expect(publishSpy).toHaveBeenCalledTimes(1));
+    await waitFor(() =>
+      expect(screen.getByTestId('editor-pr-link')).toHaveAttribute(
+        'href',
+        'https://github.com/estudemarxismo/site/pull/9001',
+      ),
+    );
+    expect(screen.getByTestId('publish-success-banner')).toBeInTheDocument();
+    expect(screen.getByTestId('read-only-status-banner')).toHaveTextContent('Em PR — aguardando merge');
+    // Em pr_open: edição bloqueada (Salvar some), Excluir indisponível; "Atualizar PR" + Arquivar presentes
+    expect(screen.queryByRole('button', { name: 'Salvar' })).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Excluir' })).not.toBeInTheDocument();
+    expect(screen.getByTestId('editor-publish-button')).toHaveTextContent('Atualizar PR');
     expect(screen.getByRole('button', { name: 'Arquivar' })).toBeInTheDocument();
 
     // Arquivar -> archived (Salvar e Arquivar somem; Restaurar e Excluir aparecem)

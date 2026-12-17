@@ -200,28 +200,34 @@ test('(a–f) fluxo editorial: login → criar → editar → revisar → public
   await expect(reviewRow).toBeVisible();
   await expect(reviewRow).toContainText(DRAFT_TITLE);
   await expect(reviewRow).toContainText('Em revisão');
-  await expect(reviewRow.getByRole('button', { name: `Aprovar ${DRAFT_TITLE}` })).toBeVisible();
+  // A lista oferece a publicação via PR (substitui o antigo "Aprovar", que
+  // publicava direto no SQLite e não abria branch/PR no Git).
+  const publishButton = reviewRow.getByRole('button', {
+    name: `Publicar via PR ${DRAFT_TITLE}`,
+  });
+  await expect(publishButton).toBeVisible();
 
-  // ── (f) Publicar via Pull Request (GitHub App mockado / git local) ─────────
-  // A UI ainda não expõe o botão de publicação via PR (achado QA registrado no
-  // card): o caminho real do publicador é `POST /api/drafts/:id/publish`, aqui
-  // acionado com a sessão autenticada do revisor.
-  const publishRes = await page.request.post(`/api/drafts/${draftId}/publish`);
-  expect(publishRes.status()).toBe(200);
-  const publishBody = (await publishRes.json()) as {
-    published: boolean;
-    branchName: string;
-    relativePath: string;
-    commitSha: string;
-    pr: { number: number; url: string };
-  };
-  expect(publishBody.published).toBe(true);
-  // Stub do GitHub: PR fora da faixa real e URL sintética.
-  expect(publishBody.pr.number).toBeGreaterThanOrEqual(9000);
-  expect(publishBody.pr.url).toMatch(/^https:\/\/github\.com\/estudemarxismo\/site\/pull\/\d+$/);
-  expect(publishBody.branchName).toBe(`editorial/textos-${draft!.slug}`);
-  expect(publishBody.relativePath).toBe(`src/content/textos/pt-br/${draft!.slug}.mdx`);
-  expect(publishBody.commitSha).toMatch(/^[0-9a-f]{40}$/);
+  // ── (f) Publicar via Pull Request PELA UI (GitHub App mockado / git local) ──
+  await publishButton.click();
+
+  // A UI expõe o link do PR no banner de sucesso (fonte da verdade = Git).
+  const prLink = page.getByTestId('publish-pr-link');
+  await expect(prLink).toBeVisible();
+  const prHref = await prLink.getAttribute('href');
+  expect(prHref).toMatch(/^https:\/\/github\.com\/estudemarxismo\/site\/pull\/\d+$/);
+  const prNumber = Number((prHref ?? '').split('/').pop());
+  expect(prNumber).toBeGreaterThanOrEqual(9000);
+  const branchName = `editorial/textos-${draft!.slug}`;
+
+  // Contrato confirmado via API autenticada: o rascunho passou a `pr_open`.
+  await expect
+    .poll(async () => {
+      const res = await page.request.get(`/api/drafts/${draftId}`);
+      if (res.status() !== 200) return null;
+      const body = (await res.json()) as { draft: { status: string; prUrl: string | null } };
+      return { status: body.draft.status, prUrl: body.draft.prUrl };
+    })
+    .toEqual({ status: 'pr_open', prUrl: prHref });
 
   // O item sai da fila de revisão (pr_open não é mais in_review).
   await page.reload();
@@ -233,14 +239,14 @@ test('(a–f) fluxo editorial: login → criar → editar → revisar → public
   // Webhook de merge do GitHub (assinatura HMAC real, segredo sintético).
   const webhookPayload = JSON.stringify({
     action: 'closed',
-    number: publishBody.pr.number,
+    number: prNumber,
     pull_request: {
-      number: publishBody.pr.number,
+      number: prNumber,
       merged: true,
-      merge_commit_sha: publishBody.commitSha,
-      html_url: publishBody.pr.url,
+      merge_commit_sha: null,
+      html_url: prHref,
       merged_by: { login: 'estudemarxismo-e2e' },
-      head: { ref: publishBody.branchName, sha: publishBody.commitSha },
+      head: { ref: branchName },
       base: { ref: 'main' },
       user: { login: 'estudemarxismo-e2e' },
     },

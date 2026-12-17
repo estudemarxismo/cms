@@ -435,17 +435,26 @@ describe('Fase 2.1, #19 e #20 (Conceito 3) — Navegação superior, RBAC, filtr
     const deleteSpy = vi.fn();
     const restoreDeletedSpy = vi.fn();
     const statusSpy = vi.fn();
+    const publishSpy = vi.fn();
     // Estado do rascunho simulado. A UI agora mapeia o filtro "Status editorial"
     // para o parâmetro `status` do servidor (resolveDraftsStatusParam), então os
     // GETs de `/api/drafts` precisam respeitar esse filtro — não é mais só client-side.
     let currentStatus: Draft['status'] = 'in_review';
     let deletedAt: string | null = null;
+    let currentPrNumber: number | null = null;
+    let currentPrUrl: string | null = null;
     const ACTIVE_DRAFT_STATUSES = new Set<Draft['status']>([
       'draft',
       'in_review',
       'changes_requested',
     ]);
-    const currentItem = () => ({ ...reviewDraft, status: currentStatus, deletedAt });
+    const currentItem = () => ({
+      ...reviewDraft,
+      status: currentStatus,
+      deletedAt,
+      prNumber: currentPrNumber,
+      prUrl: currentPrUrl,
+    });
 
     vi.stubGlobal(
       'fetch',
@@ -453,6 +462,19 @@ describe('Fase 2.1, #19 e #20 (Conceito 3) — Navegação superior, RBAC, filtr
         const s = String(url);
         if (s === '/api/health') return mockJson({ status: 'ok' });
         if (s === '/api/me') return mockJson({ user: reviewer, permissions: ROLE_PERMISSIONS.revisor });
+        if (s === '/api/drafts/d-rev-1/publish' && init?.method === 'POST') {
+          publishSpy();
+          currentStatus = 'pr_open';
+          currentPrNumber = 9007;
+          currentPrUrl = 'https://github.com/estudemarxismo/site/pull/9007';
+          return mockJson({
+            published: true,
+            branchName: 'editorial/textos-teses-sobre-feuerbach',
+            relativePath: 'src/content/textos/pt-br/teses-sobre-feuerbach.mdx',
+            commitSha: 'a'.repeat(40),
+            pr: { number: currentPrNumber, url: currentPrUrl },
+          });
+        }
         if (s === '/api/drafts/d-rev-1/status' && init?.method === 'POST') {
           const body = JSON.parse(String(init.body)) as { status: Draft['status'] };
           statusSpy(body);
@@ -492,25 +514,48 @@ describe('Fase 2.1, #19 e #20 (Conceito 3) — Navegação superior, RBAC, filtr
     render(<App />);
     const row = await screen.findByTestId('draft-row-d-rev-1');
 
-    // Revisor em rascunho in_review vê Editar, Aprovar, Arquivar, Excluir — mas não Enviar para revisão
+    // Revisor em in_review vê Editar, Publicar via PR, Arquivar, Excluir — mas não Enviar para revisão
     expect(within(row).getByRole('button', { name: 'Editar Teses sobre Feuerbach' })).toBeInTheDocument();
-    expect(within(row).getByRole('button', { name: 'Aprovar Teses sobre Feuerbach' })).toBeInTheDocument();
+    expect(
+      within(row).getByRole('button', { name: 'Publicar via PR Teses sobre Feuerbach' }),
+    ).toBeInTheDocument();
     expect(within(row).getByRole('button', { name: 'Arquivar Teses sobre Feuerbach' })).toBeInTheDocument();
     expect(within(row).getByRole('button', { name: 'Excluir Teses sobre Feuerbach' })).toBeInTheDocument();
     expect(
       within(row).queryByRole('button', { name: 'Enviar Teses sobre Feuerbach para revisão' }),
     ).not.toBeInTheDocument();
+    // O antigo "Aprovar" (publicava DIRETO no SQLite, sem PR) deixa de existir na lista.
+    expect(
+      within(row).queryByRole('button', { name: 'Aprovar Teses sobre Feuerbach' }),
+    ).not.toBeInTheDocument();
 
-    // Aprovar via ícone na lista
-    fireEvent.click(within(row).getByRole('button', { name: 'Aprovar Teses sobre Feuerbach' }));
-    await waitFor(() => expect(statusSpy).toHaveBeenCalledWith({ status: 'published' }));
-
-    // Após publicado: Aprovar e Excluir desaparecem; Arquivar continua disponível
-    await waitFor(() =>
-      expect(within(row).queryByRole('button', { name: 'Aprovar Teses sobre Feuerbach' })).not.toBeInTheDocument(),
+    // Publicar via PR na lista → POST /publish, estado pr_open (link do PR + somente leitura)
+    fireEvent.click(
+      within(row).getByRole('button', { name: 'Publicar via PR Teses sobre Feuerbach' }),
     );
-    expect(within(row).queryByRole('button', { name: 'Excluir Teses sobre Feuerbach' })).not.toBeInTheDocument();
+    await waitFor(() => expect(publishSpy).toHaveBeenCalledTimes(1));
+
+    const prLink = await within(row).findByTestId('draft-pr-link-d-rev-1');
+    expect(prLink).toHaveAttribute('href', 'https://github.com/estudemarxismo/site/pull/9007');
+    expect(screen.getByTestId('publish-success-banner')).toBeInTheDocument();
+
+    // Em pr_open: edição bloqueada (Visualizar), Excluir indisponível; "Atualizar PR" + Arquivar presentes
+    await waitFor(() =>
+      expect(
+        within(row).getByRole('button', { name: 'Atualizar PR Teses sobre Feuerbach' }),
+      ).toBeInTheDocument(),
+    );
+    expect(
+      within(row).queryByRole('button', { name: 'Editar Teses sobre Feuerbach' }),
+    ).not.toBeInTheDocument();
+    expect(
+      within(row).getByRole('button', { name: 'Visualizar Teses sobre Feuerbach' }),
+    ).toBeInTheDocument();
+    expect(
+      within(row).queryByRole('button', { name: 'Excluir Teses sobre Feuerbach' }),
+    ).not.toBeInTheDocument();
     expect(within(row).getByRole('button', { name: 'Arquivar Teses sobre Feuerbach' })).toBeInTheDocument();
+    expect(within(row).getByTestId('draft-readonly-d-rev-1')).toHaveTextContent('Em PR — aguardando merge');
 
     // Arquivar oculta da listagem padrão ("Todos os status"); selecionar filtro Arquivado exibe Restaurar e Excluir
     fireEvent.click(within(row).getByRole('button', { name: 'Arquivar Teses sobre Feuerbach' }));
@@ -1066,5 +1111,175 @@ describe('Fase 2.1, #19 e #20 (Conceito 3) — Navegação superior, RBAC, filtr
         (u) => new URL(u, 'http://localhost').searchParams.get('includeDeleted') === 'true',
       ),
     ).toBe(true);
+  });
+
+  it('publica via PR: 422 do astro check exibe detalhes, mantém o item em revisão e sinaliza aria-busy (#42)', async () => {
+    const reviewer: User = {
+      id: 'u-rev2',
+      email: 'revisor2@estudemarxismo.test',
+      name: 'Rosa Revisora',
+      role: 'revisor',
+      active: true,
+      createdAt: '2026-12-15T00:00:00Z',
+      updatedAt: '2026-12-15T00:00:00Z',
+    };
+    const draft: Draft = {
+      id: 'd-pr-422',
+      targetType: 'textos',
+      slug: 'manifesto',
+      title: 'Manifesto Comunista',
+      payload: {
+        titulo: 'Manifesto Comunista',
+        resumo: 'Manifesto de 1848.',
+        autor: 'Karl Marx',
+        autor_slug: 'karl-marx',
+        ano: 1848,
+        categoria_principal: 'materialismo-historico',
+        nivel_leitura: 'iniciante',
+        tempo_leitura_min: 8,
+        licenca: 'Dominio Publico',
+        fonte_nome: 'Redação',
+        revisao_direitos_autorais: true,
+      },
+      bodyMdx: 'Um espectro ronda a Europa.',
+      status: 'in_review',
+      authorId: 'u-writer',
+      reviewerId: null,
+      prNumber: null,
+      prUrl: null,
+      createdAt: '2026-12-15T00:00:00Z',
+      updatedAt: '2026-12-15T00:00:00Z',
+    };
+
+    const publishSpy = vi.fn();
+    let releasePublish: () => void = () => {};
+    const publishGate = new Promise<void>((resolve) => {
+      releasePublish = resolve;
+    });
+
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (url: string | URL, init?: RequestInit) => {
+        const s = String(url);
+        if (s === '/api/health') return mockJson({ status: 'ok' });
+        if (s === '/api/me') return mockJson({ user: reviewer, permissions: ROLE_PERMISSIONS.revisor });
+        if (s.endsWith('/publish') && init?.method === 'POST') {
+          publishSpy();
+          await publishGate;
+          return mockJson(
+            {
+              error: 'ASTRO_CHECK_FAILED',
+              message: 'O `astro check` falhou no conteúdo a publicar.',
+              outputSummary: 'src/content/textos/pt-br/manifesto.mdx: erro A\nerror B: segunda linha',
+            },
+            422,
+          );
+        }
+        if (s.startsWith('/api/drafts')) return mockJson({ drafts: [draft] });
+        return mockJson({});
+      }),
+    );
+
+    render(<App />);
+    const row = await screen.findByTestId(`draft-row-${draft.id}`);
+    const actionGroup = () =>
+      within(row).getByRole('group', { name: `Ações para ${draft.title}` });
+    expect(actionGroup()).toHaveAttribute('aria-busy', 'false');
+
+    fireEvent.click(
+      within(row).getByRole('button', { name: `Publicar via PR ${draft.title}` }),
+    );
+    await waitFor(() => expect(publishSpy).toHaveBeenCalledTimes(1));
+    // Enquanto o POST /publish está pendente, o grupo de ações anuncia aria-busy.
+    await waitFor(() => expect(actionGroup()).toHaveAttribute('aria-busy', 'true'));
+
+    releasePublish();
+
+    const errorBanner = await screen.findByTestId('publish-error-banner');
+    expect(errorBanner).toHaveTextContent('astro check');
+    const details = screen.getByTestId('publish-error-details');
+    expect(details).toHaveTextContent('erro A');
+    expect(details).toHaveTextContent('segunda linha');
+    // Nada foi publicado: o item continua em revisão e sem link de PR.
+    expect(
+      within(row).getByRole('button', { name: `Publicar via PR ${draft.title}` }),
+    ).toBeInTheDocument();
+    expect(within(row).queryByTestId(`draft-pr-link-${draft.id}`)).not.toBeInTheDocument();
+    await waitFor(() => expect(actionGroup()).toHaveAttribute('aria-busy', 'false'));
+  });
+
+  it('bloqueia edição de conteúdo publicado na listagem e exibe o aviso "Publicado" (#42)', async () => {
+    const reviewer: User = {
+      id: 'u-rev3',
+      email: 'revisor3@estudemarxismo.test',
+      name: 'Rosa Revisora',
+      role: 'revisor',
+      active: true,
+      createdAt: '2026-12-15T00:00:00Z',
+      updatedAt: '2026-12-15T00:00:00Z',
+    };
+    const publishedDraft: Draft = {
+      id: 'd-published-1',
+      targetType: 'textos',
+      slug: 'o-capital',
+      title: 'O Capital',
+      payload: {
+        titulo: 'O Capital',
+        resumo: 'Crítica da economia política.',
+        autor: 'Karl Marx',
+        autor_slug: 'karl-marx',
+        ano: 1867,
+        categoria_principal: 'economia-politica',
+        nivel_leitura: 'avancado',
+        tempo_leitura_min: 30,
+        licenca: 'Dominio Publico',
+        fonte_nome: 'Redação',
+        revisao_direitos_autorais: true,
+      },
+      bodyMdx: 'A riqueza das sociedades...',
+      status: 'published',
+      authorId: 'u-writer',
+      reviewerId: 'u-rev3',
+      prNumber: 4321,
+      prUrl: 'https://github.com/estudemarxismo/site/pull/4321',
+      createdAt: '2026-12-15T00:00:00Z',
+      updatedAt: '2026-12-15T00:00:00Z',
+    };
+
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (url: string | URL) => {
+        const s = String(url);
+        if (s === '/api/health') return mockJson({ status: 'ok' });
+        if (s === '/api/me') return mockJson({ user: reviewer, permissions: ROLE_PERMISSIONS.revisor });
+        if (s.startsWith('/api/drafts')) return mockJson({ drafts: [publishedDraft] });
+        return mockJson({});
+      }),
+    );
+
+    render(<App />);
+    const row = await screen.findByTestId(`draft-row-${publishedDraft.id}`);
+
+    // `published` é somente leitura: sem "Editar" (só "Visualizar") e sem botão de publicação.
+    expect(
+      within(row).queryByRole('button', { name: `Editar ${publishedDraft.title}` }),
+    ).not.toBeInTheDocument();
+    expect(
+      within(row).getByRole('button', { name: `Visualizar ${publishedDraft.title}` }),
+    ).toBeInTheDocument();
+    expect(
+      within(row).queryByRole('button', { name: `Publicar via PR ${publishedDraft.title}` }),
+    ).not.toBeInTheDocument();
+    expect(
+      within(row).queryByRole('button', { name: `Atualizar PR ${publishedDraft.title}` }),
+    ).not.toBeInTheDocument();
+    expect(within(row).getByTestId(`draft-readonly-${publishedDraft.id}`)).toHaveTextContent(
+      'Publicado',
+    );
+    // O link do PR do merge permanece disponível para consulta.
+    expect(within(row).getByTestId(`draft-pr-link-${publishedDraft.id}`)).toHaveAttribute(
+      'href',
+      'https://github.com/estudemarxismo/site/pull/4321',
+    );
   });
 });

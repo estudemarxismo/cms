@@ -70,23 +70,31 @@ export async function fetchApiVersion(): Promise<ApiVersionInfo | null> {
   }
 }
 
-/** Erro de API normalizado (`status`/`code`/`fieldErrors`) lançado por `cmsApi`. */
+/** Erro de API normalizado (`status`/`code`/`fieldErrors`/`details`) lançado por `cmsApi`. */
 export class ApiError extends Error {
   readonly status: number;
   readonly code: string;
   readonly fieldErrors?: Record<string, string[]>;
+  /**
+   * Corpo cru da resposta de erro. Usado pelo fluxo de publicação para ler
+   * `outputSummary` (422 do `astro check`) e `errors` (409 do grafo) sem perder
+   * detalhes que não cabem em `fieldErrors`.
+   */
+  readonly details?: Record<string, unknown>;
 
   constructor(
     status: number,
     code: string,
     message: string,
     fieldErrors?: Record<string, string[]>,
+    details?: Record<string, unknown>,
   ) {
     super(message);
     this.name = 'ApiError';
     this.status = status;
     this.code = code;
     this.fieldErrors = fieldErrors;
+    this.details = details;
   }
 }
 
@@ -148,6 +156,7 @@ async function requestJson<T>(path: string, init?: RequestInit): Promise<T> {
       typeof data.error === 'string' ? data.error : 'API_ERROR',
       typeof data.message === 'string' ? data.message : `Erro HTTP ${res.status}`,
       (data.fieldErrors ?? data.issues) as Record<string, string[]> | undefined,
+      data,
     );
     if (path !== '/api/auth/dev-login') {
       notifyAuthFailure(apiError);
@@ -197,6 +206,81 @@ function prettyMediaFieldErrors(
 function fileRequiresDimensions(file: File): boolean {
   const descriptor = detectMediaDescriptor(file.name, file.type);
   return descriptor?.kind === 'image' || descriptor?.kind === 'gif';
+}
+
+/**
+ * Mensagens amigáveis (pt-BR) para os códigos de erro do fluxo de publicação via
+ * PR (`POST /api/drafts/:id/publish`). A UI nunca expõe o código cru nem nomes de
+ * campo do schema; os detalhes técnicos (saída do `astro check`, problemas do
+ * grafo) entram como lista separada.
+ */
+const PUBLISH_FRIENDLY_MESSAGES: Record<string, string> = {
+  ASTRO_CHECK_FAILED:
+    'A verificação do site (`astro check`) falhou. Nenhum Pull Request foi aberto — corrija os erros e publique novamente.',
+  GRAPH_INTEGRITY:
+    'O Grafo de Conhecimento tem referências inválidas. Nada foi enviado ao repositório — corrija os problemas e publique novamente.',
+  PUBLISHER_NOT_CONFIGURED:
+    'O motor de publicação (Git/GitHub) não está configurado no servidor. Nada foi publicado — avise o time técnico.',
+  UNSUPPORTED_PUBLISH_TARGET:
+    'A publicação automática via Pull Request está disponível apenas para as coleções editoriais nesta fase.',
+  CONTENT_VALIDATION_ERROR: 'Corrija os erros de validação do conteúdo antes de publicar.',
+  MEDIA_VALIDATION_ERROR:
+    'Há pendências de mídia que impedem a publicação. Corrija e publique novamente.',
+  DRAFT_NOT_FOUND: 'Rascunho não encontrado — ele pode ter sido removido ou arquivado.',
+};
+
+/** Mensagem amigável + detalhes acionáveis de um erro de publicação. */
+export interface PublishErrorInfo {
+  message: string;
+  details: string[];
+}
+
+/** Extrai detalhes legíveis de um erro de publish (`outputSummary`, `errors` do grafo). */
+function extractPublishErrorDetails(error: ApiError): string[] {
+  const details: string[] = [];
+
+  const summary = error.details?.outputSummary;
+  if (typeof summary === 'string' && summary.trim()) {
+    for (const line of summary.split(/\r?\n/)) {
+      const trimmed = line.trim();
+      if (trimmed) details.push(trimmed);
+    }
+  }
+
+  const issues = error.details?.errors;
+  if (Array.isArray(issues)) {
+    for (const issue of issues) {
+      if (issue && typeof issue === 'object') {
+        const message = (issue as { message?: unknown }).message;
+        if (typeof message === 'string' && message.trim()) details.push(message.trim());
+      }
+    }
+  }
+
+  return details.slice(0, 20);
+}
+
+/**
+ * Traduz um `ApiError` do fluxo de publicação para uma mensagem amigável + lista
+ * de detalhes. Cobre os códigos documentados no backend: 422 `ASTRO_CHECK_FAILED`,
+ * 409 `GRAPH_INTEGRITY`/`INVALID_STATUS_TRANSITION`, 503 `PUBLISHER_NOT_CONFIGURED`,
+ * 400 de validação de conteúdo/mídia e o 502 de indisponibilidade do GitHub.
+ *
+ * @param error Erro normalizado do `cmsApi`.
+ * @returns Mensagem pt-BR e detalhes (vazios quando não há).
+ */
+export function describePublishError(error: ApiError): PublishErrorInfo {
+  if (error.status === 502) {
+    return {
+      message:
+        'Falha de comunicação com o GitHub (HTTP 502). Nada foi publicado — tente novamente em instantes.',
+      details: extractPublishErrorDetails(error),
+    };
+  }
+  return {
+    message: PUBLISH_FRIENDLY_MESSAGES[error.code] ?? error.message,
+    details: extractPublishErrorDetails(error),
+  };
 }
 
 /**

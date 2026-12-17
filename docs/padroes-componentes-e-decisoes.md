@@ -43,6 +43,11 @@ Sempre reutilize os primitivos exportados em `apps/web/src/components/forms/inde
    - **Diálogos/drawers** (ex.: histórico do documento) prendem o foco (`useFocusTrap`) — `Tab`/`Shift+Tab` não escapam do overlay e o foco **volta ao gatilho** ao fechar. Nunca renderizar um `role="dialog" aria-modal="true"` sem focus-trap.
    - **Elementos interativos não nativos** (nós do `ConnectionsGraph` em SVG) expõem `role`, `tabIndex={0}`, nome acessível (`aria-label`), estado (`aria-pressed`) e ativação por **Enter/Espaço**. Seleções dinâmicas são anunciadas em um `role="status" aria-live="polite"` (live region).
    - **Nunca** usar `role="img"` em um `<svg>` que contenha nós interativos: ele esconde a subárvore da árvore de acessibilidade e quebra a navegação por teclado/leitor de tela. Use `role="group"`.
+7. **Publicação via PR e máquina de estados na UI (Etapa 0.7 / issue #42)**:
+   - Não existe mais o botão **"Aprovar"** que transicionava direto para `published` no SQLite (o conteúdo não chegava ao Git/site). A ação de publicação é o botão **"Publicar via PR"** (`POST /api/drafts/:id/publish`), oferecido apenas para `revisor`/`webmaster` em `in_review` (novo PR) ou `pr_open` (republicação idempotente → rótulo "Atualizar PR").
+   - Durante o envio a UI entra em `publishing` (`aria-busy` + spinner, botão desabilitado) e, no sucesso, exibe o **link do PR** (banner reutilizando o vocabulário do `SiteCatalogFeedback`). Erros são mapeados para mensagens amigáveis com detalhes acionáveis: 422 `ASTRO_CHECK_FAILED` (saída do `astro check`), 409 `GRAPH_INTEGRITY` (lista de problemas do grafo), 503 `PUBLISHER_NOT_CONFIGURED` e 502.
+   - `pr_open`/`published` são **somente leitura** na UI (o backend recusa `PATCH`): a listagem troca `Editar` por `Visualizar` e mostra o aviso "Em PR — aguardando merge" / "Publicado — crie nova revisão"; o editor desabilita todos os campos.
+   - As ações por status são **dirigidas pelo backend** (`apps/api/src/services/editorial-workflow.ts`): a UI não cria status novos e deriva a permissão de publicar/editar de `getAvailableDraftActions` + `apps/web/src/lib/editorial-status.ts`.
 
 ## 3. Segurança e Autenticação (`apps/web` e `apps/api`)
 

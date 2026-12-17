@@ -32,6 +32,19 @@ CMS estiver em beta — ver
 
 <!-- Novas funcionalidades. -->
 
+- **Publicar via PR na interface (#42, Etapa 0.7):** a UI deixa de "Aprovar" direto
+  para `published` no SQLite e passa a **publicar via Pull Request**
+  (`POST /api/drafts/:id/publish`). O botão "Publicar via PR" (revisor/webmaster em
+  `in_review`/`pr_open`) mostra o estado `publishing` (`aria-busy` + spinner),
+  exibe o **link do PR** no banner de sucesso e trata os erros de forma acionável
+  (422 `ASTRO_CHECK_FAILED` com a saída do `astro check`, 409 `GRAPH_INTEGRITY` com
+  a lista de problemas, 503 `PUBLISHER_NOT_CONFIGURED` e 502) — reutilizando o
+  vocabulário visual do `SiteCatalogFeedback`. `pr_open`/`published` ficam somente
+  leitura na UI (aviso "em PR — aguardando merge" / "publicado — crie nova
+  revisão" e link do PR), com `Editar` → `Visualizar`; as ações por status seguem a
+  máquina de estados do backend (`apps/api/src/services/editorial-workflow.ts`),
+  sem estados novos.
+
 - **Versão em produção no painel** (#64): novo endpoint público `GET /api/version`
   (`apps/api/src/version.ts`) que responde *qual commit está no ar* —
   `{version, commit, builtAt, env}`. `version` vem de `APP_VERSION` (fallback:

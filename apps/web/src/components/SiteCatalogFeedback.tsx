@@ -211,3 +211,175 @@ export function SyncInProgressOverlay() {
     </div>
   );
 }
+
+/** Estado do último publish via PR, para os banners de feedback (sucesso/erro). */
+export type PublishFeedback =
+  | { tone: 'success'; prNumber: number; prUrl: string }
+  | { tone: 'error'; message: string; details?: string[] };
+
+interface PublishSuccessBannerProps {
+  prNumber: number;
+  prUrl: string;
+  onDismiss: () => void;
+}
+
+/**
+ * Banner verde **persistente** de sucesso da publicação via Pull Request, com o
+ * **link direto para o PR** no GitHub (aberto em nova aba). É um `role="status"`
+ * com `aria-live="polite"` para leitores de tela. Reutiliza o mesmo vocabulário
+ * visual dos banners do acervo (`SyncSuccessBanner`).
+ */
+export function PublishSuccessBanner({ prNumber, prUrl, onDismiss }: PublishSuccessBannerProps) {
+  return (
+    <div
+      role="status"
+      aria-live="polite"
+      aria-atomic="true"
+      data-testid="publish-success-banner"
+      className="flex items-start justify-between gap-3 rounded-lg border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm text-emerald-950"
+    >
+      <div className="flex items-start gap-2">
+        <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-emerald-700" aria-hidden="true" />
+        <div>
+          <p className="font-medium">Pull Request aberto no GitHub</p>
+          <p className="mt-0.5 text-emerald-800">
+            O conteúdo está em revisão como <strong>PR aberto</strong>. Revise e faça o merge no
+            GitHub para publicar no site.
+          </p>
+          <a
+            href={prUrl}
+            target="_blank"
+            rel="noopener noreferrer"
+            data-testid="publish-pr-link"
+            className="mt-1 inline-flex items-center gap-1 font-semibold text-emerald-800 underline decoration-emerald-700/40 underline-offset-2 hover:decoration-emerald-700"
+          >
+            Abrir PR #{prNumber} no GitHub
+          </a>
+        </div>
+      </div>
+      <button
+        type="button"
+        onClick={onDismiss}
+        aria-label="Fechar aviso de Pull Request aberto"
+        className={`${BANNER_BUTTON_CLASS} text-emerald-800`}
+      >
+        <X className="h-3.5 w-3.5" aria-hidden="true" />
+      </button>
+    </div>
+  );
+}
+
+interface PublishErrorBannerProps {
+  /** Mensagem amigável vinda do `describePublishError` (ou fallback da UI). */
+  message: string;
+  /** Detalhes acionáveis (`astro check`, problemas do grafo) — opcional. */
+  details?: string[];
+  /** `true` enquanto uma nova tentativa de publicação está em andamento. */
+  retrying?: boolean;
+  onRetry: () => void;
+  onDismiss: () => void;
+}
+
+/**
+ * Banner vermelho **persistente** de falha da publicação (`role="alert"`), com a
+ * mensagem acionável do backend, a lista de detalhes (quando houver) e a ação
+ * "Tentar de novo".
+ */
+export function PublishErrorBanner({
+  message,
+  details,
+  retrying = false,
+  onRetry,
+  onDismiss,
+}: PublishErrorBannerProps) {
+  return (
+    <div
+      role="alert"
+      aria-atomic="true"
+      data-testid="publish-error-banner"
+      className="flex flex-wrap items-start justify-between gap-3 rounded-lg border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-800"
+    >
+      <div className="flex items-start gap-2">
+        <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-red-700" aria-hidden="true" />
+        <div className="min-w-0">
+          <p className="font-medium">Não foi possível publicar via Pull Request</p>
+          <p className="mt-0.5">{message}</p>
+          {details && details.length > 0 && (
+            <ul
+              data-testid="publish-error-details"
+              className="mt-1.5 list-disc space-y-0.5 pl-4 text-xs text-red-700"
+            >
+              {details.map((detail, index) => (
+                <li key={index} className="break-words">
+                  {detail}
+                </li>
+              ))}
+            </ul>
+          )}
+          <p className="mt-1 text-xs text-red-700">
+            Nada foi alterado no repositório — você pode tentar de novo com segurança.
+          </p>
+        </div>
+      </div>
+      <div className="flex items-center gap-2">
+        <button
+          type="button"
+          disabled={retrying}
+          onClick={onRetry}
+          data-testid="publish-retry-button"
+          className={`${BANNER_BUTTON_CLASS} text-red-700`}
+        >
+          <RefreshCw
+            className={`h-3.5 w-3.5 motion-reduce:animate-none ${retrying ? 'animate-spin' : ''}`}
+            aria-hidden="true"
+          />
+          {retrying ? 'Publicando…' : 'Tentar de novo'}
+        </button>
+        <button
+          type="button"
+          onClick={onDismiss}
+          aria-label="Fechar aviso de erro de publicação"
+          className={`${BANNER_BUTTON_CLASS} text-red-700`}
+        >
+          <X className="h-3.5 w-3.5" aria-hidden="true" />
+        </button>
+      </div>
+    </div>
+  );
+}
+
+/**
+ * Dispatcher dos banners de publicação via PR: escolhe entre o verde (sucesso com
+ * link do PR) e o vermelho (erro com detalhes/retry) a partir do `tone`, dando às
+ * telas (lista editorial e editor) um único ponto de render.
+ */
+export function PublishFeedbackBanner({
+  feedback,
+  retrying,
+  onRetry,
+  onDismiss,
+}: {
+  feedback: PublishFeedback;
+  retrying: boolean;
+  onRetry: () => void;
+  onDismiss: () => void;
+}) {
+  if (feedback.tone === 'success') {
+    return (
+      <PublishSuccessBanner
+        prNumber={feedback.prNumber}
+        prUrl={feedback.prUrl}
+        onDismiss={onDismiss}
+      />
+    );
+  }
+  return (
+    <PublishErrorBanner
+      message={feedback.message}
+      details={feedback.details}
+      retrying={retrying}
+      onRetry={onRetry}
+      onDismiss={onDismiss}
+    />
+  );
+}

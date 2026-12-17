@@ -8,6 +8,8 @@ import {
   CheckCircle2,
   ChevronDown,
   Code2,
+  ExternalLink,
+  GitPullRequest,
   History,
   Maximize2,
   MessageSquareWarning,
@@ -42,11 +44,21 @@ import {
   type ReviewComment,
   type User,
 } from '@estudemarxismo/shared';
-import { ApiError, cmsApi, type SiteContentSummary } from '../lib/api.js';
+import { ApiError, cmsApi, describePublishError, type SiteContentSummary } from '../lib/api.js';
+import {
+  canPublishDraftViaPr,
+  isReadOnlyWorkflowStatus,
+  publishActionLabel,
+  readOnlyStatusNotice,
+} from '../lib/editorial-status.js';
 import { extractMdxImports, recombineMdxImports } from '../lib/mdx-imports.js';
 import { isPrimaryActionShortcut } from '../lib/shortcuts.js';
 import { AuthorsListField } from './AuthorsListField.js';
 import { DeferredBoundary } from './DeferredBoundary.js';
+import {
+  PublishFeedbackBanner,
+  type PublishFeedback,
+} from './SiteCatalogFeedback.js';
 import {
   AutocompleteInput,
   FormField,
@@ -317,6 +329,7 @@ export function TextAnalysisEditor({
     draft.latestReviewComment ? [draft.latestReviewComment] : [],
   );
   const [actionError, setActionError] = useState<string | null>(null);
+  const [publishFeedback, setPublishFeedback] = useState<PublishFeedback | null>(null);
   const [showValidationSummary, setShowValidationSummary] = useState(initialTab === 'metadata');
   const [touchedFields, setTouchedFields] = useState<Record<string, boolean>>({});
 
@@ -357,7 +370,17 @@ export function TextAnalysisEditor({
         : getAvailableDraftActions(currentUser, draft),
     [currentUser, draft, isVirtualDraft],
   );
-  const isLockedForWriter = !availableActions.canEdit;
+
+  // Etapa 0.7 (#42) — máquina de estados na UI. `pr_open`/`published` já saíram
+  // para o Git: o editor entra em somente leitura (o backend recusa o PATCH) e
+  // mostra o aviso correspondente, em vez de oferecer edição fadada ao 409.
+  const isReadOnlyStatus = !isVirtualDraft && isReadOnlyWorkflowStatus(draft.status);
+  const canEditContent = availableActions.canEdit && !isReadOnlyStatus;
+  const isLockedForWriter = !canEditContent;
+  // Publicar via PR: revisor/webmaster em `in_review` (novo PR) ou `pr_open`
+  // (atualização idempotente) — espelha `canPublishViaPullRequest` do backend.
+  const canPublishViaPr = !isVirtualDraft && canPublishDraftViaPr(currentUser, draft);
+  const readOnlyNotice = isVirtualDraft ? null : readOnlyStatusNotice(draft.status);
 
   useEffect(() => {
     void cmsApi
@@ -932,7 +955,7 @@ export function TextAnalysisEditor({
 
     setSubmittingAction(true);
     try {
-      if (availableActions.canEdit) {
+      if (canEditContent) {
         await persistNow(false);
       }
       const res = await cmsApi.transitionDraftStatus(draft.id, { status: nextStatus });
@@ -973,6 +996,60 @@ export function TextAnalysisEditor({
       const msg = err instanceof ApiError ? err.message : 'Não foi possível recusar o conteúdo.';
       setActionError(msg);
       notify({ message: msg, tone: 'error' });
+    } finally {
+      setSubmittingAction(false);
+    }
+  }
+
+  /**
+   * Etapa 0.7 (#42) — publica a revisão via Pull Request (`POST /api/drafts/:id/publish`).
+   *
+   * Antes de abrir o PR, persiste edições pendentes quando o status ainda permite
+   * (o commit leva o conteúdo atual). Sucesso → estado `pr_open` + link do PR;
+   * erro → mensagem mapeada (`astro check`/grafo/config do publicador) + detalhes.
+   */
+  async function handlePublishViaPr() {
+    setActionError(null);
+    setPublishFeedback(null);
+    setShowValidationSummary(true);
+    if (canEditContent && !isFormValid) {
+      setActiveTab('metadata');
+      const msg =
+        'Corrija os campos obrigatórios e a revisão de direitos autorais antes de publicar.';
+      setActionError(msg);
+      notify({ message: msg, tone: 'error' });
+      openErrorAccordionsAndFocusSummary();
+      return;
+    }
+
+    setSubmittingAction(true);
+    try {
+      let current = draft;
+      if (canEditContent) {
+        const persisted = await persistNow(false);
+        if (!persisted) return;
+        current = persisted;
+      }
+      const res = await cmsApi.publishDraft(current.id);
+      onDraftUpdated({
+        ...current,
+        status: 'pr_open',
+        prNumber: res.pr.number,
+        prUrl: res.pr.url,
+      });
+      setPublishFeedback({ tone: 'success', prNumber: res.pr.number, prUrl: res.pr.url });
+      notify({
+        message: `Pull Request #${res.pr.number} aberto no GitHub.`,
+        tone: 'success',
+      });
+    } catch (err) {
+      const info =
+        err instanceof ApiError
+          ? describePublishError(err)
+          : { message: 'Não foi possível publicar via Pull Request.', details: [] };
+      setActionError(info.message);
+      setPublishFeedback({ tone: 'error', message: info.message, details: info.details });
+      notify({ message: info.message, tone: 'error' });
     } finally {
       setSubmittingAction(false);
     }
@@ -1065,7 +1142,7 @@ export function TextAnalysisEditor({
           !confirmingDelete &&
           !confirmingDiscard &&
           !pendingExternalLeave &&
-          availableActions.canEdit &&
+          canEditContent &&
           !(isVirtualDraft && !isDirty) &&
           !submittingAction
         ) {
@@ -1115,6 +1192,19 @@ export function TextAnalysisEditor({
                     : 'Acervo Publicado'
                   : STATUS_LABELS[draft.status]}
             </span>
+            {!isVirtualDraft && draft.prUrl && (
+              <a
+                href={draft.prUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                data-testid="editor-pr-link"
+                className="inline-flex items-center gap-1.5 rounded-full border border-sky-200 bg-sky-50 px-2.5 py-0.5 text-[11px] font-medium text-sky-900 transition-colors hover:border-sky-400"
+              >
+                <GitPullRequest className="h-3 w-3" aria-hidden="true" />
+                {draft.prNumber ? `PR #${draft.prNumber}` : 'Pull Request'}
+                <ExternalLink className="h-3 w-3" aria-hidden="true" />
+              </a>
+            )}
           </div>
         </div>
 
@@ -1159,7 +1249,10 @@ export function TextAnalysisEditor({
             })}
           </div>
 
-          <div className="flex flex-wrap items-center gap-2 pb-2">
+          <div
+            className="flex flex-wrap items-center gap-2 pb-2"
+            aria-busy={submittingAction}
+          >
             {/* Pílula ao vivo de status do schema Zod */}
             <button
               type="button"
@@ -1214,7 +1307,7 @@ export function TextAnalysisEditor({
               </button>
             )}
 
-            {availableActions.canEdit && (
+            {canEditContent && (
               <button
                 type="button"
                 disabled={submittingAction || (isVirtualDraft && !isNewVirtualDraft && !isDirty)}
@@ -1264,17 +1357,21 @@ export function TextAnalysisEditor({
               </button>
             )}
 
-            {availableActions.canApprove && (
+            {canPublishViaPr && (
               <button
                 type="button"
+                data-testid="editor-publish-button"
                 disabled={submittingAction}
-                onClick={() =>
-                  void handleStatusAction('published', 'Conteúdo aprovado com sucesso.')
+                title={
+                  draft.status === 'pr_open'
+                    ? 'Atualizar o Pull Request existente no GitHub'
+                    : 'Publicar via PR (abre Pull Request no GitHub)'
                 }
+                onClick={() => void handlePublishViaPr()}
                 className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-700 px-3.5 py-1.5 text-xs font-semibold text-white transition-colors hover:bg-emerald-800 disabled:opacity-60"
               >
-                <CheckCircle2 className="h-3.5 w-3.5" aria-hidden="true" />
-                Aprovar
+                <GitPullRequest className="h-3.5 w-3.5" aria-hidden="true" />
+                {submittingAction ? 'Publicando…' : publishActionLabel(draft.status)}
               </button>
             )}
 
@@ -1496,6 +1593,31 @@ export function TextAnalysisEditor({
         </details>
       )}
 
+      {readOnlyNotice && (
+        <div
+          role="note"
+          data-testid="read-only-status-banner"
+          className="flex items-start gap-2 rounded-xl border border-[var(--border-hairline)] border-l-4 border-l-sky-500 bg-[var(--surface-subtle)] px-4 py-3 text-sm text-[var(--ink-secondary)]"
+        >
+          <GitPullRequest className="mt-0.5 h-4 w-4 shrink-0 text-sky-700" aria-hidden="true" />
+          <div>
+            <p className="font-semibold text-[var(--ink)]">
+              {draft.status === 'pr_open' ? 'Em PR — aguardando merge' : 'Publicado'}
+            </p>
+            <p className="mt-0.5">{readOnlyNotice}</p>
+          </div>
+        </div>
+      )}
+
+      {publishFeedback && (
+        <PublishFeedbackBanner
+          feedback={publishFeedback}
+          retrying={submittingAction && publishFeedback.tone === 'error'}
+          onRetry={() => void handlePublishViaPr()}
+          onDismiss={() => setPublishFeedback(null)}
+        />
+      )}
+
       {(actionError || (showValidationSummary && validationSummaryItems.length > 0)) && (
         <ValidationSummary
           summaryRef={validationSummaryRef}
@@ -1565,7 +1687,7 @@ export function TextAnalysisEditor({
                     if (
                       !rejectPanelOpen &&
                       !confirmingDelete &&
-                      availableActions.canEdit &&
+                      canEditContent &&
                       !submittingAction
                     ) {
                       void persistNow(true);
