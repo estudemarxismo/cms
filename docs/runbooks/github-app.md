@@ -220,3 +220,113 @@ nada de `publisher_not_configured`.
 `apps/api/src/routes/publish.ts:220`, `apps/api/src/git/site-repo.ts:278`,
 `apps/api/src/routes/site-content.ts:28`, `:107`, `:139`,
 `apps/api/src/boot/sync-on-boot.ts:38`, `:66`, `docker-compose.yml:32`, `Dockerfile:13`.
+
+---
+
+## 7. Auto-deploy no Coolify (webhook do *App de deploy*)
+
+> **Escopo diferente do resto deste runbook.** As seções 1–6 tratam do App que o **CMS** usa
+> (`estude-marxismo-cms`, repo `estudemarxismo/site`, webhook no CMS). Esta seção trata do App
+> que o **Coolify** usa, criado pelo próprio Coolify, cujo webhook aponta para o **painel
+> Coolify** e cujo único trabalho é disparar o **deploy automático** do repo
+> `estudemarxismo/cms` a cada push em `main`.
+
+| Item | Valor |
+| :--- | :--- |
+| App do GitHub | nome `estudemarxismo-cms`, **app_id `6224911`**, installation_id `193061935` (org `estudemarxismo`) |
+| Webhook URL | `https://projetos.pedropontes.com.br/webhooks/source/github/events` (painel Coolify) |
+| Eventos assinados | `push`, `pull_request`, `workflow_job` |
+| Permissões (não incluem Contents:write) | `contents:read`, `pull_requests:write`, `deployments:write`, `administration:read`, `actions:write`, `metadata:read` |
+| Aplicação no Coolify | `estudemarxismo-cms`, uuid `gi420cyg12gm6d82vlp3fpqa`, repo `estudemarxismo/cms`, branch `main` |
+| **Secret de validação** | `github_apps.webhook_secret` no banco do Coolify — **esta é a fonte de verdade** |
+
+### 7.1 Como funciona
+
+`POST /webhooks/source/github/events` (`app/Http/Controllers/Webhook/Github.php:394`) valida
+`X-Hub-Signature-256 = sha256=<HMAC-SHA256(corpo cru, webhook_secret)>`
+(`:431`–`:432`). Três detalhes que enganam o diagnóstico:
+
+- **Assinatura inválida ⇒ HTTP `200` com corpo `Invalid signature.`** — não é `401`. O GitHub
+  registra a entrega como **OK** em *Recent Deliveries* e o push **some** sem erro em lugar nenhum.
+- O `webhook_secret` usado é o do **App** (`github_apps.webhook_secret`), não o do repositório.
+- O secret do hook **não é legível pela API** (`GET /app/hook/config` devolve-o mascarado como
+  `********`), então alinhe-o pelo valor do lado Coolify.
+
+Evento `push` em `main` que passa na assinatura → linha em `application_deployment_queues` e
+container recriado (log `webhook.deployment.queued` em `audit_events`).
+
+### 7.2 Sintoma: "push não dispara deploy"
+
+```bash
+# (a) Coolify: saber o motivo exato da rejeição
+sudo docker exec coolify-db psql -U coolify -d coolify -c \
+  "select id, event, metadata->>'reason', created_at from audit_events
+   where event like 'webhook.%' order by id desc limit 10;"
+#    reason = invalid_signature  -> secret divergente (causa da falha de 17/12)
+#    reason = github_app_not_found -> instalação/App_id não bate (header/instalação errada)
+
+# (b) Coolify: a fila não recebe linhas em push?
+sudo docker exec coolify-db psql -U coolify -d coolify -c \
+  "select id, status, left(commit,10), created_at from application_deployment_queues order by id desc limit 5;"
+
+# (c) A rota está viva? (esperado 200; 404/timeout = proxy/URL errada)
+curl -s -o /dev/null -w '%{http_code}\n' -X POST \
+  https://projetos.pedropontes.com.br/webhooks/source/github/events
+
+# (d) GitHub: o *response body* das entregas (Recent Deliveries → *Response*, ou pela API do App)
+#     body '[{"status":"queued","message":"Deployment queued.", ...}]' -> OK
+#     body 'Invalid signature.'                                     -> secret divergente
+```
+
+### 7.3 Correção — alinhar o webhook secret
+
+**Caminho A (recomendado, dono / UI do GitHub).** Leia o secret que o Coolify guarda e cole-o
+no App no GitHub:
+
+```bash
+# 1) imprimir o secret do lado Coolify (dentro do container do Coolify)
+sudo docker exec coolify php artisan tinker \
+  --execute="echo App\Models\GithubApp::find(1)->webhook_secret;"
+```
+
+2) GitHub → org `estudemarxismo` → *Settings → Developer settings → GitHub Apps →
+`estudemarxismo-cms` → Webhook → Secret* → cole o valor → **Save**.
+3) Valide conforme §7.4.
+
+**Caminho B (agente / sem acesso à UI).** O próprio App pode reescrever o seu hook com o JWT
+RS256 (chave privada), sem UI — usado no incidente de 17/12:
+
+```bash
+# dentro do container do Coolify, com o app autenticado (JWT RS256, iss = app_id)
+# PATCH https://api.github.com/app/hook/config   body {"secret": "<webhook_secret do Coolify>"}
+#   -> 200; e-mail de confirmação do GitHub é enviado ao dono da org.
+```
+
+Qualquer que seja o caminho: o secret do **Coolify** permanece a fonte de verdade; não rotacione
+o secret do App no GitHub sem, na mesma janela, atualizar `github_apps.webhook_secret` no Coolify
+(caso contrário o auto-deploy para de novo — foi exatamente o que aconteceu em 17/12 ~01:19Z).
+
+### 7.4 Validação
+
+```bash
+# push de prova (sem código): cria um commit vazio e empurra
+git commit --allow-empty -m "chore(infra): teste de gatilho de deploy"
+git push origin main
+
+# em <=60s deve aparecer a linha na fila, e terminar:
+sudo docker exec coolify-db psql -U coolify -d coolify -c \
+  "select id, status, left(commit,10) from application_deployment_queues order by id desc limit 1;"
+#   status: queued -> running -> finished ; e o container recriado com o novo SHA:
+sudo docker ps --format '{{.Names}}' | grep gi420cyg
+```
+
+Equivalentemente, para **não** poluir o `main`: reenvie a entrega real do GitHub
+(*Recent Deliveries → Redeliver*, ou `POST /app/hook/deliveries/<id>/attempts` com JWT). O GitHub
+assina de novo com o secret atual e o Coolify deve enfileirar o deploy — foi assim que a correção
+de 17/12 foi comprovada (deploy #72 automático, `finished` em ~55s).
+
+### 7.5 Rollback
+
+O secret do webhook só afeta a assinatura das entregas, não build/dados. Para reverter, basta
+reapontar o secret para o valor anterior nos dois lados. Se o auto-deploy voltar a falhar, o deploy
+continua disponível **manualmente** pelo painel Coolify (botão *Deploy* da aplicação).
