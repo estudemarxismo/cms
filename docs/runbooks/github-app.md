@@ -476,6 +476,9 @@ de branch/watch (caso c).
   3. **Gate `workflow_run`**: em vez de confiar no webhook de push, disparar o deploy do Coolify
      **explicitamente** ao fim do CI verde. **Implementado no card `t_0c6a590d`** — ver §9.
 
+> **Nota (card `t_ff0133e8`):** qualquer *escopo extra* acoplado a esse deploy (como a injeção de
+> metadados de versão) é **best-effort** e **nunca** pode condicionar o deploy — ver §9.5.1.
+
 ### 8.6 Rollback
 
 O secret do webhook só afeta a assinatura das entregas, não build/dados. Para reverter, basta
@@ -505,7 +508,7 @@ continua disponível **manualmente** pelo painel Coolify (botão *Deploy* da apl
 | Peça | Onde | O que faz |
 | :--- | :--- | :--- |
 | Workflow de CI | `.github/workflows/ci.yml` (`name: CI — Estude Marxismo CMS`) | Roda em push/PR a `main`. É o **gate**. |
-| Workflow de deploy | `.github/workflows/deploy-cms.yml` | `on: workflow_run` do CI; `if conclusion == 'success' && event == 'push'`; roda em `main`. Passos: (1) *best-effort* injeta `APP_VERSION`/`APP_COMMIT_SHA`/`APP_BUILT_AT` via `PATCH /api/v1/applications/<uuid>/envs/bulk`; (2) `POST` no webhook de deploy do Coolify. |
+| Workflow de deploy | `.github/workflows/deploy-cms.yml` | `on: workflow_run` do CI; `if conclusion == 'success' && event == 'push'`; roda em `main`. Passos: (1) *best-effort* (com `continue-on-error` — **nunca** condiciona o deploy) injeta `APP_VERSION`/`APP_COMMIT_SHA`/`APP_BUILT_AT` via `PATCH /api/v1/applications/<uuid>/envs/bulk`; (2) `POST` no webhook de deploy do Coolify. |
 | Coolify — auto-deploy | `application_settings.is_auto_deploy_enabled = false` | **Desligado**: o push **não** enfileira mais deploy (evita deploy duplo). O webhook do GitHub App continua ativo só para PR previews/integração. |
 | Coolify — API | `instance_settings.is_api_enabled = true` | Habilita a API que o workflow usa (deploy + envs). |
 | Token | Secret `COOLIFY_API_TOKEN` (repo) | Token da API do Coolify, abilities `deploy`+`write`+`read`. |
@@ -566,3 +569,40 @@ Agora o workflow as injeta (`is_buildtime=true`) antes do deploy, lendo a versã
 e o SHA do `workflow_run`. Alternativa nativa do Coolify para o SHA (sem API): definir
 `APP_COMMIT_SHA=$SOURCE_COMMIT` com *Build time = Available during build* e
 `include_source_commit_in_build=true` — ver [`deploy-rollback.md`](./deploy-rollback.md) §1.2.
+
+#### 9.5.1 Best-effort de verdade — o metadata **nunca** condiciona o deploy (card `t_ff0133e8`)
+
+> **Incidente (17/12/2026 16:55Z, run `50107127423`).** O step "Injetar metadados de versão no app"
+> respondeu `HTTP 403` no `PATCH /applications/<uuid>/envs/bulk`; como estava sob `set -euo pipefail`
+> **sem** `continue-on-error`, o `curl -f` (exit 22) **derrubou o job** e o step seguinte
+> ("Disparar deploy") ficou **`skipped`** — o deploy **não rodou**. A ordenação CI→deploy funcionou;
+> o metadata, que é *acessório*, matou o gate na porta.
+
+**Correção aplicada:** o step de metadados agora é **best-effort de verdade**:
+
+- `continue-on-error: true` no step (cinto e suspensório — qualquer exceção inesperada não falha o job);
+- o script **não** usa mais `curl -f` nem `set -e`: captura o código HTTP e o **corpo** da resposta e,
+  em qualquer código ≠ `200/201`, emite `::warning::` e faz `exit 0` (o corpo é impresso, o que torna o
+  403 auditável na próxima run);
+- sem `COOLIFY_API_TOKEN`/`COOLIFY_APP_UUID`: `::warning::` e `exit 0` (o deploy segue).
+- O step "Disparar deploy" **não depende** do resultado do metadata — é o que garante que o deploy
+  nunca fica `skipped` por causa do rodapé.
+
+**Diagnóstico do 403 (não é formato — é *abilidade* do token).** O corpo `{data:[{key,value,is_buildtime,is_runtime,is_preview}]}`
+já é o formato **correto** do bulk update no Coolify v4 (o OpenAPI v4 confirmado usa
+`{ "data": [ … ] }` e devolve **201** no sucesso). Um token **inválido** devolveria **401**
+(`"Invalid token."`), como foi reproduzido empiricamente contra `projetos.pedropontes.com.br`
+(token bogus → `HTTP 401`). Logo o **403** é o middleware `ApiAbility` do Coolify recusando a
+**permissão**: para *criar/atualizar* envs o endpoint exige a ability **`write`**; sem ela o Coolify
+devolve `403` com `"Missing required permissions: write"` (v4.7) / `"Unauthenticated."` (versões mais
+antigas). O `COOLIFY_API_TOKEN` do repositório **não tem `write`** (tem no máximo `read`/`deploy`).
+
+**Para o metadado voltar a funcionar** (opcional — o deploy não depende disso): em
+*Coolify → Keys & Tokens → API Tokens*, editar **o mesmo token** e marcar a permissão
+**`write`** (não é preciso recriar o secret; editar permissões **não muda o valor** do token).
+Feito isso, o próximo deploy injeta os envs e o rodapé volta a mostrar `version`/`commit`/`builtAt`.
+Enquanto o token não tiver `write`, o behavior esperado é: **aviso logado + deploy normal** (rodapé
+com `null`) — que é o aceite deste card.
+
+**Origem no Coolify:** `app/Http/Middleware/ApiAbility.php` → `403` com
+`"Missing required permissions: <abilities>"`; documentação: <https://coolify.io/docs/api/permissions>.
