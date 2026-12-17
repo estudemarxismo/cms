@@ -77,3 +77,41 @@ export async function runBootSync(options: {
     return { ok: false, reason };
   }
 }
+
+/** Resultado (best-effort) da pré-instalação das deps do site no boot. */
+export interface BootDepsWarmupResult {
+  /** `true` quando o aquecimento concluiu (instalou ou já estava pronto). */
+  ok: boolean;
+  /** `true` quando o `npm ci` rodou agora; `false` quando as deps já existiam. */
+  installed?: boolean;
+  /** Motivo da falha (só quando `!ok`). */
+  reason?: string;
+}
+
+/**
+ * Pré-instala (best-effort) as dependências do site no clone persistente.
+ *
+ * Motivo: o `astro check` do publish precisa de `node_modules` no clone. Sem o
+ * aquecimento de boot, o **primeiro publish** após um clone limpo pagaria o `npm
+ * ci` inteiro dentro da requisição HTTP — risco de estourar o timeout do proxy
+ * (Cloudflare ~100s / 524). Aqui a instalação começa no boot, em background,
+ * então o publish encontra as deps prontas (cache). NUNCA lança: falha vira
+ * `logger.warn` e o publish reinstala sob demanda.
+ *
+ * @param options Motor Git do site (só `ensureRuntimeDeps` é usado) e logger.
+ * @returns Resultado com `ok` e, conforme o caso, `installed` ou `reason`.
+ */
+export async function warmSiteDeps(options: {
+  siteRepo: Pick<SiteRepoService, 'ensureRuntimeDeps'>;
+  logger: Logger;
+}): Promise<BootDepsWarmupResult> {
+  try {
+    const { installed } = await options.siteRepo.ensureRuntimeDeps();
+    options.logger.info('site.deps.warm_ok', { installed });
+    return { ok: true, installed };
+  } catch (error) {
+    const reason = error instanceof Error ? error.message : String(error);
+    options.logger.warn('site.deps.warm_failed', { reason });
+    return { ok: false, reason };
+  }
+}

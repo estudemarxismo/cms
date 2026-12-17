@@ -75,12 +75,36 @@ fora do catálogo — é o que torna uma referência "quebrada" detectável.
 
 ### Motor de publicação endurecido (Etapa 0.10 / issue #45)
 
-1. **`astro check` ligado por padrão.** Antes de abrir/atualizar o PR, o motor Git roda
-   `npx astro check` no worktree recém-populado (`apps/api/src/git/site-repo.ts`). Timeout
+1. **`astro check` ligado por padrão.** Antes de abrir/atualizar o PR, o motor Git roda a
+   verificação no worktree recém-populado (`apps/api/src/git/site-repo.ts`). Timeout
    configurável por `ASTRO_CHECK_TIMEOUT_MS` (default `120000` ms). Falha → **HTTP 422
-   `ASTRO_CHECK_FAILED`** com `outputSummary` (resumo da saída), sem abrir PR e sem alterar o
-   status editorial (permanece `in_review`/`pr_open`) + registro `draft.astro_check_failed` no
-   `audit_log`. Desligar apenas em ambientes sem a toolchain do site com `RUN_ASTRO_CHECK=false`.
+   `ASTRO_CHECK_FAILED`** com `outputSummary` (**tail** da saída real do astro), sem abrir PR e
+   sem alterar o status editorial (permanece `in_review`/`pr_open`) + registro
+   `draft.astro_check_failed` no `audit_log`. Desligar apenas em ambientes sem a toolchain do
+   site com `RUN_ASTRO_CHECK=false`.
+
+   **Pré-requisitos da verificação (Fix P0 de 17/12).** O `git worktree add` não traz
+   `node_modules` (é gitignored), então o check precisa das deps instaladas. O publish
+   executa, sob o mesmo mutex do motor Git:
+
+   1. **`npm ci` idempotente no clone** (`SITE_REPO_PATH`, persistente): pula quando
+      `node_modules/astro` **e** `node_modules/@astrojs/check` já existem (cache). Flags
+      `--no-audit --no-fund --ignore-scripts --include=dev --prefer-offline`; o
+      `--include=dev` é **obrigatório** porque o container roda com `NODE_ENV=production` e o
+      `@astrojs/check`/`typescript` são **devDependencies** do site. Timeout por
+      `SITE_DEPS_INSTALL_TIMEOUT_MS` (default `600000` ms).
+   2. **Link de `node_modules` para o worktree** (`symlink`/`junction`) — as deps do clone são
+      reusadas, sem reinstalar a árvore a cada publish; o link é removido logo após o check
+      (o clone nunca é afetado).
+   3. **`npm run check`** (o script canônico `astro check`, **binário LOCAL** — nunca `npx`
+      remoto) em ambiente **não-interativo**: `CI=1`, `ASTRO_TELEMETRY_DISABLED=1`, `NO_COLOR=1`
+      e `npm_config_loglevel=silent`.
+
+   O boot **aquece** as deps em background (`warmSiteDeps` após o `runBootSync`) para que o
+   primeiro publish não pague o `npm ci` inteiro dentro da requisição HTTP (evita timeout de
+   proxy). No **site repo**, `@astrojs/check` e `typescript` permanecem pinados em
+   `devDependencies` e existe o script `check` ("astro check") — o gate é decisão de produto do
+   #42; o bug era a **execução**, não a verificação.
 2. **Webhook GitHub → CMS** (`POST /api/webhooks/github`, rota **pública** — sem Cloudflare
    Access, autenticada por assinatura). Valida `X-Hub-Signature-256` (HMAC-SHA256 do corpo cru
    com `GITHUB_WEBHOOK_SECRET`; secret ausente → **503** e rota inativa). No evento

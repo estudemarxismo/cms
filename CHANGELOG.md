@@ -228,6 +228,30 @@ CMS estiver em beta — ver
 
 <!-- Correções de bugs. -->
 
+- **Publicar via PR falhava sempre no `astro check`** (P0 de produção, reportado pelo
+  dono em 17/12): o motor Git rodava `npx astro check` no **worktree** recém-criado, que
+  não traz `node_modules` (é gitignored). Sem `@astrojs/check` instalado o `npx` sem pin
+  baixava `astro@7.5.2` avulso e o Astro caía num **prompt interativo** — não-TTY na API
+  → falha em todo publish, com a mensagem mostrando só o banner de telemetria.
+  (`apps/api/src/git/site-repo.ts`) Agora o publisher, sob o mesmo mutex do motor Git:
+  (1) roda **`npm ci` idempotente no clone persistente** (`--no-audit --no-fund
+  --ignore-scripts --include=dev --prefer-offline`, pulando quando `node_modules/astro`
+  e `@astrojs/check` já existem; timeout `SITE_DEPS_INSTALL_TIMEOUT_MS`, default
+  `600000` ms) — `--include=dev` é obrigatório porque o container roda
+  `NODE_ENV=production` e o `@astrojs/check`/`typescript` são **devDependencies** do
+  site; (2) expõe o `node_modules` do clone ao worktree por **symlink/junction**,
+  removido logo após o check; (3) executa **`npm run check` com o binário LOCAL**
+  (nunca `npx` remoto) em ambiente não-interativo (`CI=1`,
+  `ASTRO_TELEMETRY_DISABLED=1`, `NO_COLOR=1`, `npm_config_loglevel=silent`).
+  `formatAstroCheckOutput` passa a devolver o **tail** real (10 linhas, teto de 4 KB) em
+  vez do *head*, então o **422 `ASTRO_CHECK_FAILED`** mostra o erro de verdade no painel
+  (o gate continua: o bug era a execução, não a verificação). O boot aquece as deps em
+  background (`warmSiteDeps`) para o primeiro publish não pagar o `npm ci` dentro do
+  HTTP. Cobertura em `apps/api/tests/astro-check-pipeline.test.ts` (6 casos: install+
+  check local, cache com um único `npm ci`, tail do erro, falha do `npm ci`, timeout/
+  2 MB sem travar e API → 422 com clone sem deps). Pré-requisitos documentados em
+  `docs/arquitetura-cms.md` e `.env.example`.
+
 - **Rodapé flutuante com a lista de Rascunhos vazia** (`apps/web`): o shell da
   aplicação não ocupava a altura da viewport, então o `AppVersionFooter` "subia"
   e ficava no meio da página quando o conteúdo era curto (ex.: "Nenhum rascunho

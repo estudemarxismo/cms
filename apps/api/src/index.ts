@@ -4,7 +4,7 @@ import { fileURLToPath } from 'node:url';
 import { serve } from '@hono/node-server';
 import { createApp } from './app.js';
 import { createCloudflareAccessVerifier } from './auth/cloudflare-access.js';
-import { resolveSyncOnBoot, runBootSync } from './boot/sync-on-boot.js';
+import { resolveSyncOnBoot, runBootSync, warmSiteDeps } from './boot/sync-on-boot.js';
 import { enforceProductionBoot, isE2EMockGithubActive } from './config/boot-guard.js';
 import { createDatabase } from './db/client.js';
 import { createE2EMockGitHubClient } from './git/e2e-mock-github.js';
@@ -94,6 +94,10 @@ const siteRepo = new SiteRepoService({
   astroCheckTimeoutMs: resolveAstroCheckTimeoutMs(),
 });
 
+// Etapa 0.10 (#45)/Fix 17-12: `astro check` LIGADO por padrão. Desligado apenas
+// com RUN_ASTRO_CHECK=false (ex.: ambiente sem a toolchain do site).
+const runAstroCheckEnabled = process.env.RUN_ASTRO_CHECK !== 'false';
+
 // Boot-sync best-effort (hardening do incidente de 16/12): com o clone persistente
 // (volume `site_repo`) o catálogo já nasce sincronizado após um deploy. Roda em
 // background — o bind da porta não espera por ele — e uma falha (ex.: credenciais
@@ -106,7 +110,13 @@ if (
     SITE_REPO_REMOTE: process.env.SITE_REPO_REMOTE,
   })
 ) {
-  void runBootSync({ siteRepo, logger: logger.child({ component: 'site-sync' }) });
+  void runBootSync({ siteRepo, logger: logger.child({ component: 'site-sync' }) }).then((result) => {
+    // Fix 17-12: após sincronizar o clone, pré-instala as deps do site em background
+    // para que o primeiro publish não pague o `npm ci` inteiro dentro do HTTP.
+    if (result.ok && runAstroCheckEnabled) {
+      void warmSiteDeps({ siteRepo, logger: logger.child({ component: 'site-deps' }) });
+    }
+  });
 } else {
   logger.info('site.sync.boot_skipped', {
     syncOnBoot: process.env.SYNC_ON_BOOT ?? null,
@@ -134,7 +144,7 @@ const app = createApp({
   githubClient,
   // Etapa 0.10 (#45): `astro check` LIGADO por padrão. Desligue explicitamente com
   // RUN_ASTRO_CHECK=false (ex.: ambiente de desenvolvimento sem toolchain do site).
-  runAstroCheck: process.env.RUN_ASTRO_CHECK !== 'false',
+  runAstroCheck: runAstroCheckEnabled,
   githubWebhookSecret: process.env.GITHUB_WEBHOOK_SECRET,
   mediaDir,
   logger,

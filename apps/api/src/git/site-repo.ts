@@ -7,6 +7,7 @@ import {
   readdirSync,
   readFileSync,
   rmSync,
+  symlinkSync,
   writeFileSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -24,6 +25,14 @@ const execFileAsync = promisify(execFile);
 /** Timeout padrão do `astro check` (2 min) — sobrescrevível via `ASTRO_CHECK_TIMEOUT_MS`. */
 export const DEFAULT_ASTRO_CHECK_TIMEOUT_MS = 120_000;
 
+/**
+ * Timeout padrão do `npm ci` no clone do site (10 min) — sobrescrevível via
+ * `SITE_DEPS_INSTALL_TIMEOUT_MS`. Generoso de propósito: a primeira instalação
+ * (clone limpo) baixa a árvore inteira do site; nas seguintes as deps já estão
+ * no clone (cache) e o passo é pulado.
+ */
+export const DEFAULT_SITE_DEPS_INSTALL_TIMEOUT_MS = 600_000;
+
 /** Prefixo canônico das branches editoriais criadas pelo CMS. */
 export const EDITORIAL_BRANCH_PREFIX = 'editorial/';
 
@@ -37,9 +46,84 @@ export function resolveAstroCheckTimeoutMs(
     : DEFAULT_ASTRO_CHECK_TIMEOUT_MS;
 }
 
+/** resolve o timeout do `npm ci` no clone, ignorando valores inválidos (<= 0 / não numéricos). */
+export function resolveSiteDepsInstallTimeoutMs(
+  raw: string | undefined = process.env.SITE_DEPS_INSTALL_TIMEOUT_MS,
+): number {
+  const parsed = Number(raw);
+  return Number.isFinite(parsed) && parsed > 0
+    ? Math.floor(parsed)
+    : DEFAULT_SITE_DEPS_INSTALL_TIMEOUT_MS;
+}
+
+/**
+ * Ambiente **não-interativo** para `npm ci`/`astro check` no publish.
+ *
+ * `CI=1` + `ASTRO_TELEMETRY_DISABLED=1` impedem o prompt interativo
+ * (`@astrojs/check ... Continue? Yes/No`) que, sem TTY, quebrava o publish em
+ * produção (bug de 17/12). Os `npm_config_*` silenciam o banner de telemetria e o
+ * bloco de erro verboso do npm para que o `outputSummary` do 422 carregue apenas a
+ * saída relevante do `astro check`.
+ */
+export function buildPublishCheckEnv(base: NodeJS.ProcessEnv = process.env): NodeJS.ProcessEnv {
+  return {
+    ...base,
+    CI: '1',
+    ASTRO_TELEMETRY_DISABLED: '1',
+    NO_COLOR: '1',
+    GIT_TERMINAL_PROMPT: '0',
+    npm_config_yes: 'true',
+    npm_config_audit: 'false',
+    npm_config_fund: 'false',
+    npm_config_update_notifier: 'false',
+    npm_config_loglevel: 'silent',
+  };
+}
+
+/**
+ * `true` quando `dir` já tem as dependências do site instaladas o bastante para
+ * rodar `astro check` sem prompt: `astro` **e** `@astrojs/check` presentes.
+ *
+ * Usado como marcador de cache — evita `npm ci` a cada publish. `@astrojs/check`
+ * é o gatilho do prompt interativo, então sua ausência é exatamente o caso que
+ * precisa (re)instalar.
+ */
+export function isSiteDepsInstalled(dir: string): boolean {
+  return (
+    existsSync(join(dir, 'node_modules', 'astro', 'package.json')) &&
+    existsSync(join(dir, 'node_modules', '@astrojs', 'check', 'package.json'))
+  );
+}
+
+/** Resultado cru de um comando do toolchain do site (`npm`/`astro`). */
+export interface SiteRepoCommandResult {
+  stdout: string;
+  stderr: string;
+}
+
+/**
+ * Executor de comandos do toolchain do site, **injetável para testes**. O default
+ * usa `execFile` (sem shell), com timeout e `maxBuffer` de 10 MB.
+ */
+export type SiteRepoCommandRunner = (
+  command: string,
+  args: string[],
+  options: { cwd: string; timeout: number; env: NodeJS.ProcessEnv },
+) => Promise<SiteRepoCommandResult>;
+
+const defaultCommandRunner: SiteRepoCommandRunner = async (command, args, options) => {
+  const { stdout, stderr } = await execFileAsync(command, args, {
+    cwd: options.cwd,
+    timeout: options.timeout,
+    maxBuffer: 10 * 1024 * 1024,
+    env: options.env,
+  });
+  return { stdout: String(stdout), stderr: String(stderr) };
+};
+
 /**
  * Falha do `astro check` no motor de publish. `outputSummary` carrega um resumo
- * (head) da saída do check para aparecer na mensagem de erro da API sem inundar
+ * (tail) da saída do check para aparecer na mensagem de erro da API sem inundar
  * o cliente com centenas de linhas.
  */
 export class AstroCheckError extends Error {
@@ -54,12 +138,21 @@ export class AstroCheckError extends Error {
   }
 }
 
-/** Resume a saída (stdout+stderr) do check, limitando o número de linhas. */
+/**
+ * Resume a saída (stdout+stderr) do check, priorizando as **últimas** linhas.
+ *
+ * O `astro check` imprime o banner de telemetria/avisos no **início** e os ERROS
+ * reais no **fim**; por isso o resumo exposto ao painel é o *tail* do output. Sem
+ * isto, o `outputSummary` do 422 mostrava só o ruído de telemetria — exatamente o
+ * que o dono viu no bug de 17/12. Um teto de caracteres evita despejar um output
+ * gigante (um teste com 2 MB de saída não deve travar o painel).
+ */
 export function formatAstroCheckOutput(
   stdout: string | undefined,
   stderr: string | undefined,
   fallback: string,
-  maxLines = 40,
+  maxLines = 10,
+  maxChars = 4000,
 ): string {
   const raw = [stdout, stderr]
     .filter((part): part is string => Boolean(part && part.trim()))
@@ -67,8 +160,15 @@ export function formatAstroCheckOutput(
     .trim();
   const body = raw || fallback;
   const lines = body.split('\n');
-  if (lines.length <= maxLines) return body;
-  return [...lines.slice(0, maxLines), `... (${lines.length - maxLines} linhas omitidas)`].join('\n');
+  const summarized =
+    lines.length <= maxLines
+      ? body
+      : [`... (${lines.length - maxLines} linhas anteriores omitidas)`, ...lines.slice(-maxLines)].join(
+          '\n',
+        );
+  return summarized.length > maxChars
+    ? `... (início do output omitido)\n${summarized.slice(-maxChars)}`
+    : summarized;
 }
 
 /**
@@ -154,8 +254,12 @@ export interface SiteRepoOptions {
   getAuthToken?: () => Promise<string>;
   /** Timeout do `astro check`; default `resolveAstroCheckTimeoutMs()`. */
   astroCheckTimeoutMs?: number;
-  /** Injeção para testes: substitui a execução real de `npx astro check`. */
+  /** Timeout do `npm ci` no clone antes do check; default `resolveSiteDepsInstallTimeoutMs()`. */
+  siteDepsTimeoutMs?: number;
+  /** Injeção para testes: substitui a execução real do pipeline de `astro check`. */
   astroCheckRunner?: (cwd: string, timeoutMs: number) => Promise<void>;
+  /** Injeção para testes: executor dos comandos `npm`/`astro` do publish. */
+  commandRunner?: SiteRepoCommandRunner;
 }
 
 /** Parâmetros de `commitAndPushBranch`. */
@@ -219,8 +323,10 @@ export class SiteRepoService {
   readonly remoteUrl: string;
   readonly baseBranch: string;
   readonly astroCheckTimeoutMs: number;
+  readonly siteDepsTimeoutMs: number;
   private readonly getAuthToken?: () => Promise<string>;
   private readonly astroCheckRunner?: (cwd: string, timeoutMs: number) => Promise<void>;
+  private readonly commandRunner: SiteRepoCommandRunner;
 
   constructor(options: SiteRepoOptions) {
     this.repoPath = options.repoPath;
@@ -228,7 +334,9 @@ export class SiteRepoService {
     this.baseBranch = options.baseBranch ?? 'main';
     this.getAuthToken = options.getAuthToken;
     this.astroCheckTimeoutMs = options.astroCheckTimeoutMs ?? resolveAstroCheckTimeoutMs();
+    this.siteDepsTimeoutMs = options.siteDepsTimeoutMs ?? resolveSiteDepsInstallTimeoutMs();
     this.astroCheckRunner = options.astroCheckRunner;
+    this.commandRunner = options.commandRunner ?? defaultCommandRunner;
   }
 
   private async runGit(args: string[], cwd = this.repoPath): Promise<string> {
@@ -324,32 +432,121 @@ export class SiteRepoService {
     };
   }
 
-  /** Executa `astro check` no worktree recém-populado. Lança `AstroCheckError` em falha. */
+  /**
+   * Converte a falha de um comando do toolchain em `AstroCheckError`, preservando
+   * o **tail** da saída real (stdout/stderr) para o `outputSummary` do 422.
+   */
+  private toAstroCheckError(error: unknown, timeoutMs: number, stage: string): AstroCheckError {
+    const err = error as {
+      stdout?: string;
+      stderr?: string;
+      message?: string;
+      killed?: boolean;
+    };
+    const fallback = err.killed
+      ? `Processo (\`${stage}\`) excedeu o timeout de ${timeoutMs}ms e foi encerrado.`
+      : (err.message ?? `Erro desconhecido ao executar \`${stage}\`.`);
+    return new AstroCheckError(formatAstroCheckOutput(err.stdout, err.stderr, fallback), timeoutMs);
+  }
+
+  /**
+   * Garante as dependências do site instaladas em `depsDir` (clone persistente),
+   * de forma **idempotente** (pula quando já instalado — cache entre publishes).
+   *
+   * Sem deps instaladas, `astro check` cai no prompt interativo
+   * `@astrojs/check ... Continue? Yes/No` e, não-TTY, falha (bug de 17/12).
+   *
+   * `--include=dev` é obrigatório: o container de produção roda com
+   * `NODE_ENV=production` e, sem forçar dev deps, o `npm ci` pularia
+   * `@astrojs/check`/`typescript` (que são **devDependencies** no site).
+   *
+   * @returns `true` se instalou agora; `false` se já havia deps (cache).
+   */
+  private async installSiteDepsIfNeeded(depsDir: string): Promise<boolean> {
+    if (isSiteDepsInstalled(depsDir)) return false;
+    const timeout = this.siteDepsTimeoutMs;
+    try {
+      await this.commandRunner(
+        'npm',
+        ['ci', '--no-audit', '--no-fund', '--ignore-scripts', '--include=dev', '--prefer-offline'],
+        { cwd: depsDir, timeout, env: buildPublishCheckEnv() },
+      );
+    } catch (error) {
+      throw this.toAstroCheckError(error, timeout, 'npm ci');
+    }
+    return true;
+  }
+
+  /**
+   * Cria o symlink `worktree/node_modules` → `depsDir/node_modules`.
+   *
+   * O `git worktree add` NÃO traz `node_modules` (é gitignored): as deps vivem no
+   * clone persistente e são expostas ao worktree por link, evitando reinstalar a
+   * árvore inteira a cada publish.
+   *
+   * @returns O caminho do link criado, ou `null` quando já existia.
+   */
+  private linkNodeModulesInto(depsDir: string, worktreeDir: string): string | null {
+    const linkPath = join(worktreeDir, 'node_modules');
+    if (existsSync(linkPath)) return null;
+    const type = process.platform === 'win32' ? 'junction' : 'dir';
+    symlinkSync(join(depsDir, 'node_modules'), linkPath, type);
+    return linkPath;
+  }
+
+  /** Remove **apenas o link** criado (`rm` sem seguir o alvo) — o clone não é tocado. */
+  private unlinkNodeModules(linkPath: string | null): void {
+    if (!linkPath) return;
+    try {
+      rmSync(linkPath, { force: true });
+    } catch {
+      // best-effort: o worktree descartável é removido logo depois.
+    }
+  }
+
+  /**
+   * Executa a verificação do site no worktree, com deps reais instaladas no clone:
+   * `npm ci` idempotente no clone → link de `node_modules` para o worktree →
+   * `npm run check` (binário LOCAL, nunca `npx` remoto) em ambiente não-interativo.
+   * Lança `AstroCheckError` (com o tail da saída) em qualquer falha.
+   */
   private async runAstroCheckIn(worktreeDir: string): Promise<void> {
     const timeout = this.astroCheckTimeoutMs;
     if (this.astroCheckRunner) {
       return this.astroCheckRunner(worktreeDir, timeout);
     }
 
+    await this.installSiteDepsIfNeeded(this.repoPath);
+    const linkPath = this.linkNodeModulesInto(this.repoPath, worktreeDir);
     try {
-      await execFileAsync('npx', ['astro', 'check'], {
+      await this.commandRunner('npm', ['run', 'check'], {
         cwd: worktreeDir,
         timeout,
-        maxBuffer: 10 * 1024 * 1024,
-        env: { ...process.env, GIT_TERMINAL_PROMPT: '0' },
+        env: buildPublishCheckEnv(),
       });
     } catch (error) {
-      const err = error as {
-        stdout?: string;
-        stderr?: string;
-        message?: string;
-        killed?: boolean;
-      };
-      const fallback = err.killed
-        ? `Processo excedeu o timeout de ${timeout}ms e foi encerrado.`
-        : (err.message ?? 'Erro desconhecido ao executar astro check.');
-      throw new AstroCheckError(formatAstroCheckOutput(err.stdout, err.stderr, fallback), timeout);
+      throw this.toAstroCheckError(error, timeout, 'astro check');
+    } finally {
+      this.unlinkNodeModules(linkPath);
     }
+  }
+
+  /**
+   * Pré-instala (best-effort) as dependências do site no clone persistente.
+   *
+   * Chamado no boot para que o **primeiro publish** não pague o `npm ci` inteiro
+   * dentro da requisição HTTP (evita estourar timeouts de proxy). Serializado por
+   * `withRepoLock`, como o resto do motor Git. Nunca é fatal para o boot: o
+   * chamador trata a falha como `warn` e o publish reinstala sob demanda.
+   */
+  async ensureRuntimeDeps(): Promise<{ installed: boolean }> {
+    return withRepoLock(this.repoPath, async () => {
+      if (!existsSync(join(this.repoPath, '.git'))) {
+        await this.syncInternal();
+      }
+      const installed = await this.installSiteDepsIfNeeded(this.repoPath);
+      return { installed };
+    });
   }
 
   async commitAndPushBranch(options: CommitBranchOptions): Promise<{ commitSha: string; branchName: string }> {
