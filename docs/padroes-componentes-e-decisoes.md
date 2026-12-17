@@ -85,3 +85,12 @@ Decisões consolidadas em 16/12/2026 para fechar os gates de qualidade do monore
 - **TSDoc 100% (`#66`):** `npm run check:exports-doc` — todo export público de `apps/api/src/**` e `apps/web/src/lib/**` precisa de bloco `/** … */`.
 - **Markdown (`#71`):** `npm run lint:md` = `npx -y markdownlint-cli2@0.24.2` (pinado; **sem dependência nova**). Config em `.markdownlint-cli2.jsonc`. Regras **desligadas por decisão** (não reformatamos prosa/tabelas): `MD013` (comprimento de linha), `MD024` `siblings_only` (headings repetidos entre seções irmãs), `MD029` (numeração intencional de lotes P0/P1/P2), `MD028` (bloco de citação seguido de alerta GitHub), `MD033` (HTML inline pontual), `MD038` (falso positivo com crases escapadas), `MD041`, `MD060` (alinhamento de colunas de tabela).
 - **LOC informativo (`#71`):** `npm run loc:report` gera [`loc.md`](./loc.md) (contagem por área/extensão). **Sem gate** — nunca quebra o CI.
+
+## 5. Shell da aplicação — sticky footer (layout)
+
+- **Regra:** o shell autenticado (`AppShell` em `apps/web/src/App.tsx`, `data-testid="cms-shell"`) é uma **coluna flex que ocupa no mínimo a viewport**: `flex min-h-dvh flex-col`.
+- O conteúdo principal (`<main>`) usa **`flex: 1 0 auto`** (`flex-[1_0_auto]`) para absorver o espaço livre e empurrar o rodapé para a base.
+- O `AppVersionFooter` usa **`flex-shrink: 0`** (`shrink-0`) e **permanece no fluxo do documento** — fixo na base do *documento*, nunca `position: fixed` (o que cobriria conteúdo em páginas longas).
+- **Motivo:** sem isso, com conteúdo curto (ex.: lista de Rascunhos vazia / "Nenhum rascunho encontrado") o rodapé "subia" para o meio da página, deixando área morta abaixo (bug reportado em 17/12/2026 — correção em `apps/web/tests/shell-sticky-footer.test.tsx`).
+- `min-h-dvh` (unidade dinâmica de viewport) é preferido a `min-h-screen`/`100vh` por lidar corretamente com as barras de navegador móveis. Só layout — **nenhum token de cor novo**.
+- Como `testing-library`/jsdom **não mede layout**, a garantia automatizada é **estrutural** (classes aplicadas + rodapé como último filho do shell); a verificação visual (prints 1440px, vazio + com itens) é manual.

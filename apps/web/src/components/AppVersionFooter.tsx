@@ -71,7 +71,7 @@ export function AppVersionFooter() {
   return (
     <footer
       data-testid="app-version-footer"
-      className="border-t border-[var(--border-hairline)] bg-[var(--surface-card)]/60 px-4 py-3 sm:px-6"
+      className="shrink-0 border-t border-[var(--border-hairline)] bg-[var(--surface-card)]/60 px-4 py-3 sm:px-6"
     >
       <div className="mx-auto flex max-w-[1600px] items-center justify-end">
         <span title={title} className="font-mono text-[11px] text-[var(--ink-muted)]">

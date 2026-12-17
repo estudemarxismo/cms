@@ -934,7 +934,13 @@ function AppShell() {
   const visibleNav = navItems.filter((item) => item.visible);
 
   return (
-    <div className="min-h-screen bg-[var(--bg-paper)] text-[var(--ink)]">
+    // Shell da app: coluna flex ocupando no mínimo a viewport (100dvh) para que o
+    // AppVersionFooter permaneça colado à base do documento mesmo com conteúdo curto
+    // (ex.: lista de Rascunhos vazia). O <main> usa flex: 1 0 auto para empurrar o rodapé.
+    <div
+      data-testid="cms-shell"
+      className="flex min-h-dvh flex-col bg-[var(--bg-paper)] text-[var(--ink)]"
+    >
       {/* Navegação horizontal superior — Estúdio Modular Git-Backed (Conceito 3) */}
       <header className="sticky top-0 z-30 border-b border-[var(--border-hairline)] bg-[var(--surface-card)]/95 backdrop-blur-sm">
         <div className="mx-auto flex h-14 max-w-[1600px] items-center justify-between gap-4 px-4 sm:px-6">
@@ -1119,7 +1125,7 @@ function AppShell() {
       </header>
 
       <main
-        className={`mx-auto w-full px-4 sm:px-6 ${
+        className={`mx-auto w-full flex-[1_0_auto] px-4 sm:px-6 ${
           activeDraft ? 'max-w-[1600px] py-4' : 'max-w-6xl py-7'
         }`}
       >

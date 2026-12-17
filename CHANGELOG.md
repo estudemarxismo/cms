@@ -228,6 +228,17 @@ CMS estiver em beta — ver
 
 <!-- Correções de bugs. -->
 
+- **Rodapé flutuante com a lista de Rascunhos vazia** (`apps/web`): o shell da
+  aplicação não ocupava a altura da viewport, então o `AppVersionFooter` "subia"
+  e ficava no meio da página quando o conteúdo era curto (ex.: "Nenhum rascunho
+  encontrado"), deixando uma área morta abaixo. O shell raiz agora é uma **coluna
+  flex com `min-height: 100dvh`** (`flex min-h-dvh flex-col`), o `<main>` empurra o
+  rodapé com `flex: 1 0 auto` (`flex-[1_0_auto]`) e o rodapé é `flex-shrink: 0`
+  (`shrink-0`), permanecendo no fluxo do documento (base do documento, **sem**
+  `position: fixed`) (`apps/web/src/App.tsx`,
+  `apps/web/src/components/AppVersionFooter.tsx`). Cobertura de estrutura em
+  `apps/web/tests/shell-sticky-footer.test.tsx`.
+
 - **"Meus Rascunhos" listava o acervo publicado** (`GET /api/drafts`): sem um
   `status` explícito (ou com `?status=all`, o rótulo "Todos os ativos" da UI) a
   listagem não aplicava filtro algum e devolvia os espelhos `published` criados
