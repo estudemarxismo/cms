@@ -641,4 +641,3 @@ Os IPs dos runners do GitHub são desafiados pela Cloudflare, então **não** h�
 - **Alternativa** (não adotada): criar no WAF da Cloudflare uma regra *Skip* (managed challenge/bot) para `projetos.pedropontes.com.br/api/v1/*`. É ação manual do dono, no painel da Cloudflare — evitada por ser cara e frágil.
 
 - Se o IP do origin mudar (ex.: recriação da VPS), **atualize a variable** `COOLIFY_ORIGIN_IP` (não há necessidade de commit).
-
