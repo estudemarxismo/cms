@@ -46,18 +46,21 @@ jobs:
           fetch-depth: 1
 
       # Escopo adicional (Maestro, 17/12): refletir a versão/commit no rodapé do
-      # painel a cada deploy. Best-effort — sem os secrets o passo é pulado e o
-      # deploy segue no passo seguinte (rodapé volta a mostrar null).
-      - name: Injetar metadados de versão no app (Coolify API)
+      # painel a cada deploy. BEST-EFFORT DE VERDADE — este passo NUNCA falha o job
+      # nem condiciona o deploy (correção do card t_ff0133e8: um 403 aqui derrubou o
+      # deploy no run 50107127423). `continue-on-error: true` + tratamento do erro no
+      # próprio script (sem `set -e` nativo do curl `-f`): qualquer falha vira aviso.
+      - name: Injetar metadados de versão no app (Coolify API) — best-effort
+        continue-on-error: true
         env:
           COOLIFY_API_TOKEN: ${{ secrets.COOLIFY_API_TOKEN }}
           COOLIFY_APP_UUID: ${{ secrets.COOLIFY_APP_UUID }}
           API_BASE: https://projetos.pedropontes.com.br/api/v1
           COMMIT_SHA: ${{ github.event.workflow_run.head_sha }}
         run: |
-          set -euo pipefail
+          set -uo pipefail
           if [ -z "${COOLIFY_API_TOKEN:-}" ] || [ -z "${COOLIFY_APP_UUID:-}" ]; then
-            echo "COOLIFY_API_TOKEN/COOLIFY_APP_UUID ausentes — pulando injeção de metadados."
+            echo "::warning::COOLIFY_API_TOKEN/COOLIFY_APP_UUID ausentes — injeção de metadados pulada; o deploy segue no passo seguinte."
             exit 0
           fi
           APP_VERSION="$(node -p "require('./package.json').version")"
@@ -69,12 +72,21 @@ jobs:
               {key:"APP_COMMIT_SHA", value:$s, is_buildtime:true, is_runtime:true, is_preview:false},
               {key:"APP_BUILT_AT",   value:$t, is_buildtime:true, is_runtime:true, is_preview:false}
             ]}')"
-          curl -fsS -X PATCH \
+          # NÃO usar `curl -f`: um 4xx não deve abortar (404/401/403 são esperados em
+          # best-effort). Capturamos o código e o corpo e só avisamos.
+          RESP_FILE="$(mktemp)"
+          HTTP_CODE="$(curl -sS -o "$RESP_FILE" -w '%{http_code}' -X PATCH \
             "$API_BASE/applications/$COOLIFY_APP_UUID/envs/bulk" \
             -H "Authorization: Bearer $COOLIFY_API_TOKEN" \
             -H "Content-Type: application/json" \
-            --data "$BODY"
-          echo "Env de versão atualizadas no Coolify."
+            --data "$BODY" 2>/dev/null || echo '000')"
+          if [ "$HTTP_CODE" = "200" ] || [ "$HTTP_CODE" = "201" ]; then
+            echo "Env de versão atualizadas no Coolify (HTTP $HTTP_CODE)."
+          else
+            echo "::warning::Coolify respondeu HTTP ${HTTP_CODE} ao injetar metadados (best-effort — o deploy SEGUE). Corpo da resposta:"
+            cat "$RESP_FILE" 2>/dev/null || true
+          fi
+          exit 0
 
       - name: Disparar deploy no Coolify (após CI verde)
         env:
