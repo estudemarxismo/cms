@@ -1,0 +1,90 @@
+# Deploy gateado por CI verde (card t_0c6a590d).
+#
+# O deploy do Coolify deixa de ser disparado pelo webhook de *push* (auto-deploy
+# por push foi DESLIGADO no painel) e passa a ser disparado SÓ quando o workflow
+# de CI "CI — Estude Marxismo CMS" termina com sucesso para um push em `main`.
+# Isso fecha o risco "deploy não espera CI" e o caso "merge não deploya por
+# push perdido/timeout" (ver docs/runbooks/github-app.md §8.5).
+#
+# Secrets necessários no repositório (Settings → Secrets and variables → Actions):
+#   COOLIFY_DEPLOY_WEBHOOK — URL de deploy do app no Coolify
+#     (https://projetos.pedropontes.com.br/api/v1/deploy?uuid=<uuid>&force=false)
+#   COOLIFY_API_TOKEN      — token da API do Coolify (abilities: deploy, write, read)
+#   COOLIFY_APP_UUID       — uuid da aplicação no Coolify
+# Nenhum desses valores vive no repositório.
+
+name: Deploy — Estude Marxismo CMS (pós-CI)
+
+on:
+  workflow_run:
+    # O nome precisa ser EXATO (inclusive o travessão) — é o `name:` do ci.yml.
+    workflows: ["CI — Estude Marxismo CMS"]
+    types: [completed]
+    branches: [main]
+
+permissions:
+  contents: read
+
+# Nunca cancela um deploy em andamento; serializa disparos concorrentes.
+concurrency:
+  group: deploy-cms-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    # Só CI verde de um *push* em main (exclui runs de pull_request e cancelados).
+    if: >-
+      github.event.workflow_run.conclusion == 'success' &&
+      github.event.workflow_run.event == 'push'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout (ler package.json do commit aprovado)
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.workflow_run.head_sha }}
+          fetch-depth: 1
+
+      # Escopo adicional (Maestro, 17/12): refletir a versão/commit no rodapé do
+      # painel a cada deploy. Best-effort — sem os secrets o passo é pulado e o
+      # deploy segue no passo seguinte (rodapé volta a mostrar null).
+      - name: Injetar metadados de versão no app (Coolify API)
+        env:
+          COOLIFY_API_TOKEN: ${{ secrets.COOLIFY_API_TOKEN }}
+          COOLIFY_APP_UUID: ${{ secrets.COOLIFY_APP_UUID }}
+          API_BASE: https://projetos.pedropontes.com.br/api/v1
+          COMMIT_SHA: ${{ github.event.workflow_run.head_sha }}
+        run: |
+          set -euo pipefail
+          if [ -z "${COOLIFY_API_TOKEN:-}" ] || [ -z "${COOLIFY_APP_UUID:-}" ]; then
+            echo "COOLIFY_API_TOKEN/COOLIFY_APP_UUID ausentes — pulando injeção de metadados."
+            exit 0
+          fi
+          APP_VERSION="$(node -p "require('./package.json').version")"
+          APP_BUILT_AT="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+          echo "Metadados: version=$APP_VERSION sha=${COMMIT_SHA:0:7} builtAt=$APP_BUILT_AT"
+          BODY="$(jq -n --arg v "$APP_VERSION" --arg s "$COMMIT_SHA" --arg t "$APP_BUILT_AT" \
+            '{data:[
+              {key:"APP_VERSION",    value:$v, is_buildtime:true, is_runtime:true, is_preview:false},
+              {key:"APP_COMMIT_SHA", value:$s, is_buildtime:true, is_runtime:true, is_preview:false},
+              {key:"APP_BUILT_AT",   value:$t, is_buildtime:true, is_runtime:true, is_preview:false}
+            ]}')"
+          curl -fsS -X PATCH \
+            "$API_BASE/applications/$COOLIFY_APP_UUID/envs/bulk" \
+            -H "Authorization: Bearer $COOLIFY_API_TOKEN" \
+            -H "Content-Type: application/json" \
+            --data "$BODY"
+          echo "Env de versão atualizadas no Coolify."
+
+      - name: Disparar deploy no Coolify (após CI verde)
+        env:
+          COOLIFY_DEPLOY_WEBHOOK: ${{ secrets.COOLIFY_DEPLOY_WEBHOOK }}
+          COOLIFY_API_TOKEN: ${{ secrets.COOLIFY_API_TOKEN }}
+        run: |
+          set -euo pipefail
+          TS="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+          SHA="${{ github.event.workflow_run.head_sha }}"
+          echo "CI verde para $SHA — disparando deploy em $TS"
+          curl -fsS -X POST "$COOLIFY_DEPLOY_WEBHOOK" \
+            -H "Authorization: Bearer $COOLIFY_API_TOKEN"
+          echo "Deploy enfileirado em $TS."

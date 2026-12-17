@@ -50,6 +50,13 @@ imagem do `Dockerfile`** e trocar o container.
 
 ### 1.2 Disparar o deploy
 
+> **Deploy automático pós-CI (card `t_0c6a590d`, 17/12/2026).** Um push em `main` **não** dispara
+> mais o auto-deploy do Coolify (o toggle foi desligado). O deploy é disparado pelo workflow
+> `.github/workflows/deploy-cms.yml` (`workflow_run` do CI) **só depois do CI verde**. Ou seja:
+> o **caminho normal** é *mergear o PR e esperar o CI* — o deploy vem sozinho. Os passos manuais
+> abaixo valem como **fallback** (CI/API fora do ar) ou para um deploy fora do fluxo. Detalhes e
+> prova em [`github-app.md`](./github-app.md) §9.
+
 - **No painel (Coolify):** abra a aplicação do CMS → botão **Deploy** (primeiro deploy) ou
   **Redeploy** (aplicar mudanças de código/`Dockerfile`/build args). Confirme na janela e
   acompanhe em **Deployment Logs**.
@@ -67,6 +74,9 @@ imagem do `Dockerfile`** e trocar o container.
 >   Defina também `APP_VERSION` (ex.: a tag) e `APP_BUILT_AT`.
 > - Sem esses valores, `commit`/`builtAt` voltam **`null`** (nunca inventados) —
 >   `apps/api/src/version.ts:85`.
+> - **Desde o card `t_0c6a590d`** as três envs são injetadas **automaticamente** pelo workflow de
+>   deploy (`PATCH .../envs/bulk` antes do deploy), com `is_buildtime=true`; não é mais preciso
+>   configurá-las à mão. O passo documentado acima continua válido como alternativa/fallback.
 
 ### 1.3 Aguardar o health subir
 
