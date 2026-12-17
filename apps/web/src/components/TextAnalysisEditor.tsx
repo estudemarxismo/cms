@@ -44,7 +44,15 @@ import {
   type ReviewComment,
   type User,
 } from '@estudemarxismo/shared';
-import { ApiError, cmsApi, describePublishError, resolvePublishExpectedVersion, type SiteContentSummary } from '../lib/api.js';
+import {
+  ApiError,
+  cmsApi,
+  describePublishConflict,
+  describePublishError,
+  resolvePublishExpectedVersion,
+  type PublishConflict,
+  type SiteContentSummary,
+} from '../lib/api.js';
 import {
   canPublishDraftViaPr,
   isReadOnlyWorkflowStatus,
@@ -56,8 +64,10 @@ import { isPrimaryActionShortcut } from '../lib/shortcuts.js';
 import { AuthorsListField } from './AuthorsListField.js';
 import { DeferredBoundary } from './DeferredBoundary.js';
 import {
+  PublishConflictBanner,
   PublishFeedbackBanner,
   PublishProgressBanner,
+  describePublishConflictContent,
   type PublishFeedback,
 } from './SiteCatalogFeedback.js';
 import {
@@ -217,6 +227,14 @@ interface TextAnalysisEditorProps {
   initialTab?: WorkspaceTab;
   onBack: () => void;
   onDraftUpdated: (draft: Draft) => void;
+  /**
+   * ADR-0010d — recarrega o rascunho do servidor após um `409` do publish
+   * (`STALE_DRAFT`/`PUBLISH_IN_PROGRESS`). O pai deve refazer o `GET` e
+   * **re-montar** o editor (nova `key`) para reidratar o estado local com a
+   * versão atual. Deve lançar em caso de falha (o editor mostra o erro e mantém
+   * o banner).
+   */
+  onReloadDraft?: () => Promise<void> | void;
   onVirtualDraftPromoted?: (draft: Draft) => void;
   onDraftDeleted?: (draftId: string) => void;
   onDirtyChange?: (dirty: boolean) => void;
@@ -232,6 +250,7 @@ export function TextAnalysisEditor({
   initialTab = 'editor',
   onBack,
   onDraftUpdated,
+  onReloadDraft,
   onVirtualDraftPromoted,
   onDraftDeleted,
   onDirtyChange,
@@ -335,6 +354,10 @@ export function TextAnalysisEditor({
   // compartilhado com enviar-para-revisão/excluir/arquivar; o banner de
   // progresso só deve aparecer na publicação, não nas outras ações).
   const [isPublishingViaPr, setIsPublishingViaPr] = useState(false);
+  // ADR-0010d — conflito `409` do publish normalizado (banner acionável) e o
+  // estado de "recarregando" enquanto a versão atual é buscada.
+  const [publishConflict, setPublishConflict] = useState<PublishConflict | null>(null);
+  const [reloadingDraft, setReloadingDraft] = useState(false);
   const [showValidationSummary, setShowValidationSummary] = useState(initialTab === 'metadata');
   const [touchedFields, setTouchedFields] = useState<Record<string, boolean>>({});
 
@@ -1016,6 +1039,7 @@ export function TextAnalysisEditor({
   async function handlePublishViaPr() {
     setActionError(null);
     setPublishFeedback(null);
+    setPublishConflict(null);
     setShowValidationSummary(true);
     if (canEditContent && !isFormValid) {
       setActiveTab('metadata');
@@ -1052,16 +1076,53 @@ export function TextAnalysisEditor({
         tone: 'success',
       });
     } catch (err) {
-      const info =
-        err instanceof ApiError
-          ? describePublishError(err)
-          : { message: 'Não foi possível publicar via Pull Request.', details: [] };
-      setActionError(info.message);
-      setPublishFeedback({ tone: 'error', message: info.message, details: info.details });
-      notify({ message: info.message, tone: 'error' });
+      // ADR-0010d — os `409` de concorrência (STALE_DRAFT/PUBLISH_IN_PROGRESS/
+      // PUBLISH_BRANCH_CONFLICT) têm banner acionável próprio; os demais erros
+      // continuam no banner genérico com detalhes.
+      const conflict = err instanceof ApiError ? describePublishConflict(err) : null;
+      if (conflict) {
+        setPublishConflict(conflict);
+        setPublishFeedback(null);
+        notify({ message: describePublishConflictContent(conflict).title, tone: 'error' });
+      } else {
+        const info =
+          err instanceof ApiError
+            ? describePublishError(err)
+            : { message: 'Não foi possível publicar via Pull Request.', details: [] };
+        setActionError(info.message);
+        setPublishFeedback({ tone: 'error', message: info.message, details: info.details });
+        notify({ message: info.message, tone: 'error' });
+      }
     } finally {
       setSubmittingAction(false);
       setIsPublishingViaPr(false);
+    }
+  }
+
+  /**
+   * ADR-0010d — ação do banner de conflito: recarrega o rascunho do servidor para
+   * obter a versão atual (`STALE_DRAFT`) ou o status do publish em voo
+   * (`PUBLISH_IN_PROGRESS`). Delega ao pai (`onReloadDraft`), que refaz o `GET` e
+   * re-monta o editor; sem o prop, cai num refetch local (a versão em memória é
+   * atualizada — suficiente para republicar).
+   */
+  async function handleReloadDraft() {
+    setReloadingDraft(true);
+    try {
+      if (onReloadDraft) {
+        await onReloadDraft();
+      } else {
+        const { draft: fresh } = await cmsApi.getDraft(draft.id);
+        onDraftUpdated(fresh);
+      }
+      setPublishConflict(null);
+      notify({ message: 'Rascunho recarregado com a versão atual.', tone: 'info' });
+    } catch (err) {
+      const msg =
+        err instanceof ApiError ? err.message : 'Não foi possível recarregar o rascunho.';
+      notify({ message: msg, tone: 'error' });
+    } finally {
+      setReloadingDraft(false);
     }
   }
 
@@ -1621,6 +1682,17 @@ export function TextAnalysisEditor({
             <p className="mt-0.5">{readOnlyNotice}</p>
           </div>
         </div>
+      )}
+
+      {/* ADR-0010d — banner acionável dos `409` do publish (concorrência). Fica
+          acima do progresso/resultado: recarregar/atualizar status é a ação. */}
+      {publishConflict && (
+        <PublishConflictBanner
+          conflict={publishConflict}
+          loading={reloadingDraft}
+          onReload={() => void handleReloadDraft()}
+          onDismiss={() => setPublishConflict(null)}
+        />
       )}
 
       {/* UX 17/12 — durante o publish via PR (POST único, 30–90s) mostramos o

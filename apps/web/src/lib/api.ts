@@ -227,6 +227,12 @@ const PUBLISH_FRIENDLY_MESSAGES: Record<string, string> = {
   MEDIA_VALIDATION_ERROR:
     'Há pendências de mídia que impedem a publicação. Corrija e publique novamente.',
   DRAFT_NOT_FOUND: 'Rascunho não encontrado — ele pode ter sido removido ou arquivado.',
+  // ADR-0010b — single-flight: já há um publish em voo para esta revisão.
+  PUBLISH_IN_PROGRESS:
+    'Já existe uma publicação em andamento para este rascunho. Aguarde ela concluir antes de publicar novamente.',
+  // ADR-0010c — lease explícito: o branch editorial remoto divergiu do que se ia empurrar.
+  PUBLISH_BRANCH_CONFLICT:
+    'O branch de publicação divergiu no GitHub (outra publicação alterou ou removeu o mesmo branch). Nada foi sobrescrito — publique novamente para refazer o push.',
   // ADR-0010a — concorrência otimista: a revisão mudou desde que a aba carregou.
   // Nada foi enviado ao repositório; recarregar a versão e republicar resolve.
   STALE_DRAFT:
@@ -285,6 +291,86 @@ export function describePublishError(error: ApiError): PublishErrorInfo {
     message: PUBLISH_FRIENDLY_MESSAGES[error.code] ?? error.message,
     details: extractPublishErrorDetails(error),
   };
+}
+
+/**
+ * Conflito acionável (HTTP `409`) do fluxo de publish, normalizado para a UI
+ * (ADR-0010d). Três desfechos distintos, cada um com uma ação própria:
+ *
+ * - `stale_draft` — outra aba/pessoa salvou primeiro (`STALE_DRAFT`); o operador
+ *   precisa **recarregar** a versão atual antes de republicar;
+ * - `publish_in_progress` — já há um publish em voo para a mesma revisão
+ *   (`PUBLISH_IN_PROGRESS`); o operador deve **aguardar** e atualizar o status;
+ * - `branch_conflict` — o branch editorial remoto divergiu (`PUBLISH_BRANCH_CONFLICT`).
+ *
+ * Distinto de `describePublishError` (mensagem genérica): aqui o contrato traz
+ * campos estruturados (`lastEditedBy`/`lastEditedAt`, `startedAt`) que a UI usa
+ * para montar o banner acionável com "quem/quando".
+ */
+export type PublishConflict =
+  | {
+      kind: 'stale_draft';
+      /** Versão atual da revisão no servidor (quando informada no corpo). */
+      currentVersion: number | null;
+      /** Quem editou por último (quando informado). */
+      lastEditedBy: string | null;
+      /** Quando foi a última edição, ISO 8601 (quando informado). */
+      lastEditedAt: string | null;
+    }
+  | {
+      kind: 'publish_in_progress';
+      /** Início do publish em voo, ISO 8601 (quando informado). */
+      startedAt: string | null;
+    }
+  | {
+      kind: 'branch_conflict';
+      /** Subcódigo estável do push (`BRANCH_CONFLICT`), quando informado. */
+      subcode: string | null;
+    };
+
+/** Lê uma string não-vazia de um campo do corpo de erro, ou `null`. */
+function readErrorString(
+  source: Record<string, unknown> | undefined,
+  key: string,
+): string | null {
+  const value = source?.[key];
+  return typeof value === 'string' && value.trim() ? value : null;
+}
+
+/**
+ * Traduz um `ApiError` do publish para um `PublishConflict` estruturado, quando o
+ * código é um dos três `409` de conflito do ADR-0010. Devolve `null` para os
+ * demais erros (ficam a cargo de `describePublishError`).
+ *
+ * @param error Erro normalizado do `cmsApi`.
+ * @returns Conflito estruturado ou `null` quando não é um `409` acionável conhecido.
+ */
+export function describePublishConflict(error: ApiError): PublishConflict | null {
+  if (error.status !== 409) return null;
+  const details = error.details;
+
+  if (error.code === 'STALE_DRAFT') {
+    const currentVersion = details?.currentVersion;
+    return {
+      kind: 'stale_draft',
+      currentVersion:
+        typeof currentVersion === 'number' && Number.isInteger(currentVersion)
+          ? currentVersion
+          : null,
+      lastEditedBy: readErrorString(details, 'lastEditedBy'),
+      lastEditedAt: readErrorString(details, 'lastEditedAt'),
+    };
+  }
+
+  if (error.code === 'PUBLISH_IN_PROGRESS') {
+    return { kind: 'publish_in_progress', startedAt: readErrorString(details, 'startedAt') };
+  }
+
+  if (error.code === 'PUBLISH_BRANCH_CONFLICT') {
+    return { kind: 'branch_conflict', subcode: readErrorString(details, 'subcode') };
+  }
+
+  return null;
 }
 
 /**

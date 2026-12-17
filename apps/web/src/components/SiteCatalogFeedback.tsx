@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
-import { AlertTriangle, CheckCircle2, RefreshCw, X } from 'lucide-react';
+import { AlertTriangle, CheckCircle2, GitBranch, RefreshCw, X } from 'lucide-react';
+import type { PublishConflict } from '../lib/api.js';
 
 /**
  * Blocos de feedback visual do Acervo Publicado (`SiteCatalogView`).
@@ -461,6 +462,178 @@ export function PublishProgressBanner({ draftTitle }: PublishProgressBannerProps
             reducedMotion ? 'w-full' : 'cms-progress-indeterminate w-2/5'
           }`}
         />
+      </div>
+    </div>
+  );
+}
+
+/**
+ * Formata um timestamp ISO em `dd/mm/aaaa hh:mm` (pt-BR). Devolve `null` quando o
+ * valor está ausente ou é inválido — o banner então omite o trecho "quem/quando".
+ */
+export function formatConflictTimestamp(iso: string | null): string | null {
+  if (!iso) return null;
+  const date = new Date(iso);
+  if (Number.isNaN(date.getTime())) return null;
+  return date.toLocaleString('pt-BR', { dateStyle: 'short', timeStyle: 'short' });
+}
+
+/** Texto acessível + rótulo de ação do banner de conflito, derivados do `kind`. */
+export interface PublishConflictContent {
+  title: string;
+  message: string;
+  note?: string;
+  actionLabel: string;
+}
+
+/**
+ * Monta o texto do banner de conflito (ADR-0010d) a partir do `PublishConflict`.
+ * Exportado para o editor reaproveitar o mesmo texto no toast de erro (fonte única
+ * de verdade da cópia).
+ */
+export function describePublishConflictContent(
+  conflict: PublishConflict,
+): PublishConflictContent {
+  if (conflict.kind === 'stale_draft') {
+    const when = formatConflictTimestamp(conflict.lastEditedAt);
+    const attribution =
+      conflict.lastEditedBy && when
+        ? ` (${conflict.lastEditedBy} às ${when})`
+        : conflict.lastEditedBy
+          ? ` (${conflict.lastEditedBy})`
+          : when
+            ? ` (às ${when})`
+            : '';
+    return {
+      title: 'Rascunho desatualizado',
+      message: `Outra pessoa alterou este rascunho${attribution}. Recarregue para ver a versão atual antes de publicar.`,
+      note: 'Nada foi enviado ao repositório.',
+      actionLabel: 'Recarregar rascunho',
+    };
+  }
+
+  if (conflict.kind === 'publish_in_progress') {
+    const since = formatConflictTimestamp(conflict.startedAt);
+    return {
+      title: 'Publicação em andamento',
+      message: `Já existe uma publicação em andamento para este rascunho${
+        since ? ` (desde ${since})` : ''
+      }. Aguarde concluir.`,
+      actionLabel: 'Atualizar status',
+    };
+  }
+
+  return {
+    title: 'Conflito no branch de publicação',
+    message:
+      'O branch de publicação diverge no GitHub — outra publicação alterou ou removeu o mesmo branch. Nada foi sobrescrito.',
+    note: 'Republicar do zero reenviaria este conteúdo ignorando o branch remoto divergente.',
+    actionLabel: 'Republicar do zero',
+  };
+}
+
+interface PublishConflictBannerProps {
+  /** Conflito normalizado (`describePublishConflict`). */
+  conflict: PublishConflict;
+  /** `true` enquanto o recarregamento/atualização de status está em andamento. */
+  loading?: boolean;
+  /** Ação do banner para `stale_draft`/`publish_in_progress` (recarregar/atualizar). */
+  onReload: () => void;
+  /**
+   * `branch_conflict`: habilita "Republicar do zero". Enquanto o backend não
+   * expuser o parâmetro (ADR-0010c), fica `false` e o CTA aparece desabilitado
+   * com o tooltip "em breve".
+   */
+  republishAvailable?: boolean;
+  onRepublish?: () => void;
+  onDismiss: () => void;
+}
+
+/**
+ * Banner **acionável** dos conflitos `409` do publish (ADR-0010d). Reaproveita a
+ * chrome/a11y dos demais banners (`role="alert"`, `aria-atomic`, `BANNER_BUTTON_CLASS`),
+ * com tom âmbar (ação necessária — nada foi publicado, não é uma falha dura).
+ *
+ * - `stale_draft` / `publish_in_progress` → botão de recarregar/atualizar;
+ * - `branch_conflict` → botão "Republicar do zero" (desabilitado enquanto
+ *   `republishAvailable` for `false`, com tooltip "em breve").
+ */
+export function PublishConflictBanner({
+  conflict,
+  loading = false,
+  onReload,
+  republishAvailable = false,
+  onRepublish,
+  onDismiss,
+}: PublishConflictBannerProps) {
+  const content = describePublishConflictContent(conflict);
+  const isBranchConflict = conflict.kind === 'branch_conflict';
+
+  return (
+    <div
+      role="alert"
+      aria-atomic="true"
+      data-testid="publish-conflict-banner"
+      data-conflict-kind={conflict.kind}
+      className="flex flex-wrap items-start justify-between gap-3 rounded-lg border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-950"
+    >
+      <div className="flex items-start gap-2">
+        <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-amber-700" aria-hidden="true" />
+        <div className="min-w-0">
+          <p className="font-medium" data-testid="publish-conflict-title">
+            {content.title}
+          </p>
+          <p className="mt-0.5" data-testid="publish-conflict-message">
+            {content.message}
+          </p>
+          {content.note && (
+            <p className="mt-1 text-xs text-amber-800" data-testid="publish-conflict-note">
+              {content.note}
+            </p>
+          )}
+        </div>
+      </div>
+      <div className="flex items-center gap-2">
+        {isBranchConflict ? (
+          <button
+            type="button"
+            data-testid="publish-conflict-republish-button"
+            disabled={!republishAvailable || loading}
+            title={
+              republishAvailable
+                ? 'Republicar do zero (ignora o branch remoto divergente)'
+                : 'Republicar do zero — em breve'
+            }
+            onClick={() => onRepublish?.()}
+            className={`${BANNER_BUTTON_CLASS} text-amber-800`}
+          >
+            <GitBranch className="h-3.5 w-3.5" aria-hidden="true" />
+            Republicar do zero
+          </button>
+        ) : (
+          <button
+            type="button"
+            data-testid="publish-conflict-reload-button"
+            disabled={loading}
+            onClick={onReload}
+            className={`${BANNER_BUTTON_CLASS} text-amber-800`}
+          >
+            <RefreshCw
+              className={`h-3.5 w-3.5 motion-reduce:animate-none ${loading ? 'animate-spin' : ''}`}
+              aria-hidden="true"
+            />
+            {loading ? 'Atualizando…' : content.actionLabel}
+          </button>
+        )}
+        <button
+          type="button"
+          onClick={onDismiss}
+          aria-label="Fechar aviso de conflito de publicação"
+          data-testid="publish-conflict-dismiss"
+          className={`${BANNER_BUTTON_CLASS} text-amber-800`}
+        >
+          <X className="h-3.5 w-3.5" aria-hidden="true" />
+        </button>
       </div>
     </div>
   );

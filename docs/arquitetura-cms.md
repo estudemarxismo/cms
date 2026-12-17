@@ -234,6 +234,17 @@ fora do catálogo — é o que torna uma referência "quebrada" detectável.
    um **lock durável** (tabela `publish_locks` com TTL/heartbeat ou advisory lock do banco).
    Aceitável no deploy atual (single-instance).
 
+   **UX dos conflitos (ADR-0010d, 17/12).** Os `409` de concorrência deixaram de cair no
+   banner genérico de erro: o editor (`TextAnalysisEditor`) troca-os por um
+   **`PublishConflictBanner`** acionável (`role="alert"`, tom âmbar — nada foi publicado),
+   com o texto derivado de `describePublishConflict` (`apps/web/src/lib/api.ts`) +
+   `describePublishConflictContent` (`apps/web/src/components/SiteCatalogFeedback.tsx`):
+   `STALE_DRAFT` → "Recarregar rascunho" (refaz `GET /api/drafts/:id` e **re-monta** o editor
+   via nova `key` em `App.tsx`, reidratando a versão atual — nunca publica corpo velho);
+   `PUBLISH_IN_PROGRESS` → "Atualizar status" (mesmo refetch); `PUBLISH_BRANCH_CONFLICT` →
+   "Republicar do zero" (CTA **desabilitado** com tooltip "em breve" enquanto o item 6/(c) não
+   expuser o parâmetro de reset no contrato). Cobertura: `apps/web/tests/publish-conflict-banner.test.tsx`.
+
 **Configuração no GitHub App (ação do dono):** em *Settings → Developer settings → GitHub Apps →
 Webhook*, definir a **Webhook URL** `https://central.estudemarxismo.com.br/api/webhooks/github` e
 um **Webhook secret** (o mesmo valor de `GITHUB_WEBHOOK_SECRET` no `.env` do CMS); habilitar os

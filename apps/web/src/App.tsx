@@ -344,6 +344,29 @@ function AppShell() {
       });
   }
 
+  /**
+   * ADR-0010d — recarrega o rascunho aberto após um `409` do publish
+   * (`STALE_DRAFT`/`PUBLISH_IN_PROGRESS`). Refaz o `GET` e **re-monta** o editor
+   * (nova `key`) para reidratar o estado local com a versão atual — publicar
+   * reutilizando o corpo velho com a versão nova está justamente descartado. A
+   * linha correspondente na listagem também é atualizada. Lança em caso de falha
+   * (o editor trata e mantém o banner acionável).
+   */
+  async function handleReloadActiveDraft() {
+    if (!activeDraft) return;
+    const { draft } = await cmsApi.getDraft(activeDraft.id);
+    setActiveDraftIsVirtual(false);
+    setActiveDraft(draft);
+    setDrafts((prev) =>
+      prev.some((d) => d.id === draft.id)
+        ? prev.map((d) => (d.id === draft.id ? draft : d))
+        : prev,
+    );
+    // Nova `key` força o remount do editor com o estado local reidratado.
+    setEditorSessionKey(`${draft.id}:${draft.version}:${Date.now()}`);
+    setEditorDirty(false);
+  }
+
   function navigateWithEditorGuard(label: string, action: () => void) {
     if (activeDraft && editorDirty) {
       setMobileMenuOpen(false);
@@ -1168,6 +1191,7 @@ function AppShell() {
                     : [updated, ...prev],
                 );
               }}
+              onReloadDraft={handleReloadActiveDraft}
               onVirtualDraftPromoted={(created) => {
                 setActiveDraftIsVirtual(false);
                 setActiveDraft(created);
