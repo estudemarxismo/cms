@@ -401,7 +401,7 @@ de 17/12 foi comprovada (deploy #72 automático, `finished` em ~55s).
 
 > **Achado do card `t_c01bb1c3` (17/12 ~15:21Z).** A hipótese "o GitHub **não** emite push no merge"
 > é **falsa**. O GitHub **emite** normalmente o `push` para `main` no merge de PR. O que houve em
-> 17/12 foi uma **entrega malsucedida por _timeout_** — não ausência de evento. Quem olha só o banco
+> 17/12 foi uma **entrega malsucedida por *timeout*** — não ausência de evento. Quem olha só o banco
 > do Coolify (`audit_events`/fila) **não vê** a entrega falha, porque ela nunca chegou ao app.
 
 **Evidência** (`GET /app/hook/deliveries` com JWT RS256 do App `estudemarxismo-cms`):
@@ -414,7 +414,7 @@ de 17/12 foi comprovada (deploy #72 automático, `finished` em ~55s).
 
 O `status` da entrega que falhou é explícito:
 
-```
+```text
 POST https://projetos.pedropontes.com.br/webhooks/source/github/events
   giving up after 1 attempt(s): context deadline exceeded
   (Client.Timeout exceeded while awaiting headers)   # duration = 10s
@@ -423,11 +423,11 @@ POST https://projetos.pedropontes.com.br/webhooks/source/github/events
 Ou seja, o HTTPS **chegou a ser tentado**, mas o **Coolify não devolveu os headers em 10 s** (limite
 do Hookshot do GitHub) — provável pico transitório de carga no container do Coolify no instante
 (havia um `workflow_job` `in_progress` no mesmo segundo). O `500` é a classificação do **GitHub**;
-o Coolify não registrou nada. **O GitHub _não_ re-entrega webhooks automaticamente** — a entrega
+o Coolify não registrou nada. **O GitHub *não* re-entrega webhooks automaticamente** — a entrega
 fica só em *Recent Deliveries* como **Failed** e o deploy some em silêncio.
 
 **Conclusão (card `t_c01bb1c3`): caso (b)** — o GitHub **emitiu** o `push` do merge; o Coolify **não
-o processou** por _timeout_ na entrega. **Não** é regra do GitHub sobre merges (caso a), nem filtro
+o processou** por *timeout* na entrega. **Não** é regra do GitHub sobre merges (caso a), nem filtro
 de branch/watch (caso c).
 
 #### 8.5.1 Diagnosticar esse modo de falha
@@ -448,12 +448,14 @@ de branch/watch (caso c).
 #### 8.5.2 Procedimento após **mergear** um PR (evitar deploy perdido)
 
 1. **Confirme o deploy em ≤2 min.** Cheque a fila **e** os eventos:
+
    ```bash
    sudo docker exec coolify-db psql -U coolify -d coolify -c \
      "select id, status, left(commit,10), created_at from application_deployment_queues order by id desc limit 3;"
    sudo docker exec coolify-db psql -U coolify -d coolify -c \
      "select event, created_at from audit_events where event='webhook.deployment.queued' order by id desc limit 3;"
    ```
+
    Não apareceu linha nova correspondente ao merge? Trate como entrega perdida (passo 2).
 2. **Reenvie o deploy** (qualquer uma das opções; a 1ª não polui o `main`):
    - **Redeliver pela API do App** (preferida): `POST /app/hook/deliveries/<id>/attempts` (JWT do
@@ -468,13 +470,13 @@ de branch/watch (caso c).
   configurável** pelo usuário; o GitHub não faz retry. Mitigações possíveis, de menor para maior
   esforço:
   1. **Verificação pós-merge** (humana ou em CI): após mergear, conferir a fila (§8.5.2, passo 1) e
-     redelivery se necessário — resolve 100% dos casos de _timeout_ isolado com custo zero.
+     redelivery se necessário — resolve 100% dos casos de *timeout* isolado com custo zero.
   2. **Watchdog**: script que consulta `GET /app/hook/deliveries` e faz `POST …/attempts` para todo
      `push` a `refs/heads/main` com `status_code >= 500` nas últimas N horas.
   3. **Gate `workflow_run`**: em vez de confiar no webhook de push, disparar o deploy do Coolify
      **explicitamente** ao fim do CI verde (card futuro do Maestro). Gap conhecido: o webhook de
      push nem sempre é o caminho mais confiável para "só deploya se o CI passar".
-- Nada disso muda o secret nem o fluxo atual; é robustez para o caso de _timeout_ (§8.3 continua
+- Nada disso muda o secret nem o fluxo atual; é robustez para o caso de *timeout* (§8.3 continua
   valendo para `invalid_signature`).
 
 ### 8.6 Rollback
