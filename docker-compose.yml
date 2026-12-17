@@ -84,6 +84,50 @@ services:
         max-size: "10m"
         max-file: "3"
 
+  # Backup automático do SQLite (Fase 4.1 / issue #16).
+  #
+  # Por que um serviço próprio (e não o container `cms` nem um cron no host):
+  # - o `cms` é recriado a cada deploy — um loop dentro dele morreria no restart;
+  # - o host da VPS/Coolify nem sempre dá acesso a cron/systemd, então tirar o
+  #   agendamento do compose tornaria o backup dependente de ação manual;
+  # - este serviço tem o MESMO Dockerfile/imagem do cms (reusa as camadas), roda
+  #   o loop `--loop` (1x/dia por default) e só ele enxerga o volume de backups.
+  #
+  # Monta `cms_data` em `/data` (read-write é exigido pelo WAL: o leitor precisa
+  # do `-shm`; o script abre a conexão como **readOnly** e nunca escreve no banco).
+  # `cms_backups:/backups` é o destino persistente dos snapshots.
+  #
+  # Camadas opcionais por env (ausentes → no-op com `warn`, o backup local segue):
+  #   BACKUP_ENCRYPTION_KEY, BACKUP_R2_*, BACKUP_HEALTHCHECKS_URL.
+  backup:
+    build:
+      context: .
+    container_name: estudemarxismo-cms-backup
+    restart: unless-stopped
+    init: true
+    command: ['node', 'scripts/backup-sqlite.mjs', '--loop']
+    env_file:
+      - .env
+    environment:
+      - DATABASE_PATH=/data/cms.db
+      - BACKUP_DIR=/backups
+    volumes:
+      - cms_data:/data
+      - cms_backups:/backups
+    depends_on:
+      cms:
+        condition: service_healthy
+    mem_limit: 256m
+    cpus: 0.5
+    pids_limit: 128
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+
 volumes:
   cms_data:
   site_repo:
+  # Snapshots do SQLite (14 diários + 4 semanais por retenção do script).
+  cms_backups:

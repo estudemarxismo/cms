@@ -441,7 +441,7 @@ Pular pontualmente com `git commit --no-verify` ou `HUSKY=0`. O hook gerado em `
    - Editores estruturados de **cabeçalho** (`navigation.ts` / `SiteHeader`), **rodapé** (`SiteFooter`), categorias e FAQ.
    - Tela de revisão com diff visual, comentários internos no rascunho e aprovação com 1 clique.
 5. **Fase 4 — Hardening, Backups & Go-Live:**
-   - Backup automático diário do SQLite na VPS (ex.: snapshot local + envio criptografado para Cloudflare R2 gratuito).
+   - Backup automático diário do SQLite na VPS (**implementado — Fase 4.1 / #16**): serviço `backup` no `docker-compose.yml` roda `scripts/backup-sqlite.mjs` (snapshot consistente via `node:sqlite`, integridade, retenção 14 diários + 4 semanais, cifra AES-256-GCM e envio S3/R2 opcionais, ping Healthchecks) no volume `cms_backups`; restore pelo `scripts/restore-sqlite.mjs`. Procedimento completo em [`docs/runbooks/backup-restore.md`](./runbooks/backup-restore.md).
    - Auditoria de segurança, testes E2E completos e treinamento com os guias já criados.
 
 ---

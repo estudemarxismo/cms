@@ -39,6 +39,11 @@ COPY --from=build /app/package.json ./
 COPY --from=build /app/apps/api/package.json ./apps/api/
 COPY --from=build /app/apps/api/dist ./apps/api/dist
 COPY --from=build /app/apps/web/dist ./apps/web/dist
+# Fase 4.1 (issue #16): scripts de backup/restore do SQLite. O serviço `backup`
+# do compose usa ESTA imagem e roda `node scripts/backup-sqlite.mjs --loop`.
+# Só dependem de módulos nativos do Node (`node:sqlite`, `node:crypto`), então
+# entram direto do contexto (não passam pelo estágio de build).
+COPY scripts/backup-sqlite.mjs scripts/restore-sqlite.mjs ./scripts/
 
 RUN mkdir -p /data /workspace/site && chown -R node:node /app /data /workspace
 USER node

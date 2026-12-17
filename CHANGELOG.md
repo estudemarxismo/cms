@@ -32,6 +32,24 @@ CMS estiver em beta — ver
 
 <!-- Novas funcionalidades. -->
 
+- **Backup automático do SQLite (Fase 4.1 / #16):** rotina de backup do banco
+  operacional de ponta a ponta. `scripts/backup-sqlite.mjs` gera snapshots
+  **consistentes** com a *online backup API* do `node:sqlite` (equivalente a
+  `sqlite3 .backup`; abre a origem **read-only** e produz um arquivo único e
+  autocontido), roda `PRAGMA integrity_check` na cópia, aplica **retenção
+  14 diários + 4 semanais** e emite **log estruturado JSON**. Camadas *opt-in*
+  (ausentes → **no-op com `warn`**, o backup local segue): **cifra AES-256-GCM**
+  (`BACKUP_ENCRYPTION_KEY`), **envio offsite ao Cloudflare R2** por `PUT` S3
+  **SigV4 sem SDK** (só `node:crypto`; exige cifra — nunca sobe backup em claro)
+  e **ping de dead-man's switch** no Healthchecks (`BACKUP_HEALTHCHECKS_URL`).
+  Agendamento no serviço `backup` do `docker-compose.yml` (`--loop`, mesmo
+  Dockerfile do cms, volume persistente `cms_backups`), com o par
+  `scripts/restore-sqlite.mjs` (decifra + verifica + grava; `--verify-only`).
+  Runbook reescrito com o procedimento e as ações do dono
+  (`docs/runbooks/backup-restore.md`) e testes em
+  `apps/api/tests/backup-sqlite.test.ts` (SigV4 validado contra vetores
+  independentes, cifra, retenção e ciclo backup→restore em banco descartável).
+
 - **Publicar via PR na interface (#42, Etapa 0.7):** a UI deixa de "Aprovar" direto
   para `published` no SQLite e passa a **publicar via Pull Request**
   (`POST /api/drafts/:id/publish`). O botão "Publicar via PR" (revisor/webmaster em

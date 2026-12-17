@@ -1,172 +1,233 @@
 # Runbook — Backup e Restore do SQLite (CMS)
 
 **Escopo:** o banco operacional do CMS — **SQLite** em `node:sqlite` + `drizzle-orm/sqlite-proxy`
-(`apps/api/src/db/client.ts:20`). Fase 6 / issue **#67**.
+(`apps/api/src/db/client.ts:20`). Fase 4.1 / issue **#16**.
 
-> **Status da automação.** **Ainda não existe** rotina automatizada de backup. A tabela
-> `backup_runs` está no schema mas **sem uso em runtime** — reservada à Fase 4.1 / issue
-> **#16** (backup do SQLite → R2), ainda `OPEN` (`apps/api/src/db/schema.ts:62`,
-> `docs/limpeza-fase6.md:16`). Este runbook documenta o procedimento **manual** até lá.
-
----
-
-## Pré-requisitos
-
-| Item | Observação |
-| :--- | :--- |
-| Acesso ao **host** da VPS (SSH) com `docker` | Para localizar volumes e rodar o dump. |
-| Cliente `sqlite3` | O container `cms` **não** traz `sqlite3` (imagem `node:24-alpine`, `Dockerfile:36`). Use um container efêmero com `sqlite3` montando o volume. |
-| Cópia **fora** do servidor | Um backup no mesmo servidor não protege contra perda do servidor — leve o arquivo para o seu disco / R2. |
-| Saber o caminho do banco em produção | Default de produção: **`/data/cms.db`** (`apps/api/src/index.ts:32`), no volume `cms_data` (`docker-compose.yml:27`). |
+> **Status da automação.** Rotina **automatizada** desde a Fase 4.1: o script
+> `scripts/backup-sqlite.mjs` roda no serviço `backup` do `docker-compose.yml`
+> (loop diário), gera snapshots consistentes, verifica integridade, aplica
+> retenção (14 diários + 4 semanais), e — quando configurado — cifra e envia para
+> o Cloudflare R2 e pinga o Healthchecks. O procedimento **manual** da §2 continua
+> válido como *fallback* (host sem o serviço, recuperação pontual).
 
 ---
 
-## 1. Por que WAL muda tudo
+## 1. Arquitetura da rotina automática
+
+| Peça | Onde | O quê |
+| :--- | :--- | :--- |
+| Script | `scripts/backup-sqlite.mjs` | Snapshot (`node:sqlite` *online backup API*), `PRAGMA integrity_check` na cópia, cifra AES-256-GCM opcional, retenção, upload R2 opcional, ping Healthchecks opcional. |
+| Script (par) | `scripts/restore-sqlite.mjs` | Decifra (se `.db.enc`), verifica integridade e grava o destino; `--verify-only` para só conferir. |
+| Agendamento | serviço `backup` do `docker-compose.yml` | `node scripts/backup-sqlite.mjs --loop` (1×/dia; intervalo em `BACKUP_INTERVAL_SECONDS`). |
+| Volume de dados | `cms_data:/data` | Banco de produção (`/data/cms.db`). Montado **rw** (o WAL exige o `-shm`), mas a conexão é **readOnly** — o script nunca escreve no banco. |
+| Volume de backups | `cms_backups:/backups` | Snapshots persistentes. Sobrevive a redeploys. |
+
+### Por que um serviço próprio (e não cron/systemd no host)
+
+- O container `cms` é **recriado a cada deploy** — um loop dentro dele morreria no restart e o agendamento se perderia.
+- A VPS gerenciada por **Coolify** não expõe de forma confiável cron/systemd do host; tirar o agendamento do compose tornaria o backup dependente de ação manual (o oposto do objetivo).
+- O serviço `backup` usa a **mesma imagem** do cms (mesmo Dockerfile, reusa camadas) e é o único que enxerga `cms_backups`. `depends_on: cms: service_healthy` garante que o banco já existe quando o primeiro ciclo roda.
+
+### Como o snapshot é feito (por que não `cp`)
 
 O boot liga **WAL mode** (`apps/api/src/db/client.ts:30`). Em WAL, transações commitadas podem
-viver no arquivo **`cms.db-wal`** (e metadados em `cms.db-shm`) e ainda **não** estar no
-`cms.db`. Consequências:
-
-- **Nunca** copie só o `cms.db` (ex.: `cp`) com a API **rodando** — você perde o que está no
-  WAL e pode levar um arquivo inconsistente.
-- O caminho seguro é `sqlite3 .backup` ou `VACUUM INTO`, que geram um **snapshot consistente
-  único** mesmo com escritores concorrentes (usam a *backup API* do SQLite).
+viver no `cms.db-wal` e **ainda não** estar no `cms.db`. Copiar o `.db` com `cp` produz um
+arquivo inconsistente. O script usa a **online backup API** do SQLite (`backup()` de
+`node:sqlite`, equivalente a `sqlite3 .backup`): abre a origem **read-only** e grava um
+**arquivo único e autocontido** (a cópia é comutada para `journal_mode=DELETE` e os
+`-wal`/`-shm` são removidos). Nenhuma dependência externa: só módulos nativos do Node.
 
 ---
 
-## 2. Gerar o dump (consistente, com a API no ar)
+## 2. Procedimento manual (fallback)
 
-1. Descubra o nome real do volume no host:
+Use quando o serviço `backup` não estiver disponível ou para um snapshot pontual.
 
-   ```bash
-   docker volume ls | grep cms_data
-   ```
+| Pré-requisito | Observação |
+| :--- | :--- |
+| Acesso ao host da VPS (SSH) com `docker` | Para localizar volumes e rodar o dump. |
+| Cliente `sqlite3` | O container `cms` **não** traz `sqlite3` (`node:24-alpine`). Use o script novo (Node) ou um container efêmero com `sqlite3`. |
+| Saber o caminho do banco em produção | Default: **`/data/cms.db`** (`DATABASE_PATH`), no volume `cms_data`. |
 
-2. Gere o snapshot com um container efêmero que monta o volume e instala o `sqlite3`:
+**Opção A — script novo (recomendado, sem instalar nada):**
 
-   ```bash
-   # .backup: snapshot consistente; grava o destino NA RAIZ do volume de dados
-   docker run --rm \
-     -v <projeto>_cms_data:/data \
-     alpine sh -c "apk add --no-cache sqlite && \
-       sqlite3 /data/cms.db \".backup '/data/cms-backup-$(date -u +%Y%m%dT%H%M%SZ).db'\""
-   ```
+```bash
+# do host, com o projeto buildado/clonado:
+docker compose run --rm backup node scripts/backup-sqlite.mjs --db /data/cms.db --out /backups
+```
 
-   Alternativa (**`VACUUM INTO`**, gera um arquivo compacto e desfragmentado):
+**Opção B — container efêmero com `sqlite3`** (equivalente ao histórico):
 
-   ```bash
-   docker run --rm \
-     -v <projeto>_cms_data:/data \
-     alpine sh -c "apk add --no-cache sqlite && \
-       sqlite3 /data/cms.db \"VACUUM INTO '/data/cms-backup-$(date -u +%Y%m%dT%H%M%SZ).db'\""
-   ```
+```bash
+# .backup: snapshot consistente; destino NA RAIZ do volume de dados
+docker run --rm -v <projeto>_cms_data:/data alpine sh -c "apk add --no-cache sqlite && \
+  sqlite3 /data/cms.db \".backup '/data/cms-backup-$(date -u +%Y%m%dT%H%M%SZ).db'\""
+# validação
+docker run --rm -v <projeto>_cms_data:/data alpine sh -c "apk add --no-cache sqlite && \
+  sqlite3 /data/cms-backup-<STAMP>.db 'PRAGMA integrity_check;'"   # espera: ok
+```
 
-   > Substitua `<projeto>` pelo nome do projeto do Compose/Coolify. Em Coolify, o volume pode
-   > aparecer com um prefixo diferente — confirme no passo 1.
-
-3. **Valide o snapshot** (integridade + sanidade):
-
-   ```bash
-   docker run --rm -v <projeto>_cms_data:/data alpine sh -c "apk add --no-cache sqlite && \
-     sqlite3 /data/cms-backup-<STAMP>.db 'PRAGMA integrity_check;'"
-   # espera: ok
-   ```
-
-4. **Tire o arquivo do servidor** (é a parte que dá valor ao backup):
-
-   ```bash
-   # do host, copie para fora (o destino é onde você guarda backups)
-   docker run --rm -v <projeto>_cms_data:/data -v "$PWD":/out alpine \
-     cp /data/cms-backup-<STAMP>.db /out/
-   # depois, mova /out/cms-backup-<STAMP>.db para o seu armazenamento externo
-   ```
-
-### Onde guardar
-
-- **Fora da VPS** (disco local do operador ou objeto/cripto). A evolução planejada (#16) é
-  enviar para **Cloudflare R2**.
-- Nomeie com o **timestamp UTC** (já no comando acima) para ordenar releases.
+Tire o arquivo do servidor (backup no mesmo host não protege contra perda do host).
 
 ---
 
-## 3. Como saber que deu certo
+## 3. Camadas opcionais (cifra, offsite e monitor)
 
-- `PRAGMA integrity_check;` responde **`ok`** (§2.3).
-- O snapshot tem **tamanho plausível** (mesma ordem de grandeza do `cms.db`) e a **data**
-  bate.
-- Contagens de sanidade no snapshot (compare com a produção, devem ser próximas/iguais):
+Todas **opt-in por env** (ver `.env.example`). Ausentes → **no-op com `warn`** e o backup
+local segue normalmente. **Nunca** quebram o ciclo.
 
-  ```bash
-  sqlite3 /caminho/cms-backup-<STAMP>.db \
-    "SELECT 'content_items', count(*) FROM content_items UNION ALL \
-     SELECT 'users', count(*) FROM users UNION ALL \
-     SELECT 'media_assets', count(*) FROM media_assets;"
-  ```
+### 3.1 Cifra dos snapshots
+
+```bash
+# gere uma chave AES-256 e guarde em cofre (sem ela o restore de .db.enc é impossível):
+node -e "console.log(require('crypto').randomBytes(32).toString('base64'))"
+# defina no .env:
+BACKUP_ENCRYPTION_KEY=<base64 de 32 bytes>
+```
+
+Com a chave definida, cada snapshot vira `cms-backup-<STAMP>.db.enc`
+(AES-256-GCM: `magic || iv || tag || ciphertext`). A chave é **obrigatória** para subir
+o backup ao R2 (recusamos enviar backup em claro).
+
+### 3.2 Envio offsite ao Cloudflare R2
+
+Só ocorre quando **as quatro** `BACKUP_R2_*` **e** `BACKUP_ENCRYPTION_KEY` estão definidas.
+O upload é um `PUT` S3 com **AWS Signature V4** implementado em `node:crypto` (sem SDK).
+
+**Criação do bucket (ação do dono):**
+
+1. No painel Cloudflare → **R2** → **Create bucket**. Sugestão de nome: `estudemarxismo-cms-backups`. Deixe **privado** (sem acesso público — são dados de produção).
+2. **R2 → Manage API Tokens → Create API Token** com permissão **Object Read & Write** restrita **a este bucket**.
+3. Anote: **Access Key ID** e **Secret Access Key** (o secret só aparece uma vez) e o **endpoint** `https://<accountid>.r2.cloudflarestorage.com` (o *Account ID* aparece no dashboard do R2).
+4. Preencha no `.env` da VPS:
+
+   ```bash
+   BACKUP_R2_ENDPOINT=https://<accountid>.r2.cloudflarestorage.com
+   BACKUP_R2_BUCKET=estudemarxismo-cms-backups
+   BACKUP_R2_ACCESS_KEY_ID=<access key id>
+   BACKUP_R2_SECRET_ACCESS_KEY=<secret access key>
+   BACKUP_R2_PREFIX=backups
+   ```
+
+5. Redeploy do serviço `backup` (Coolify ou `docker compose up -d --build backup`). O próximo ciclo deve logar `backup.uploaded` com `bucket`/`key`.
+6. **Teste de leitura offsite** (recomendado): baixe um objeto com `aws s3 cp s3://<bucket>/backups/<arquivo> . --endpoint-url <endpoint>` (ou `rclone`) e rode `restore-sqlite.mjs --verify-only`.
+
+### 3.3 Dead-man's switch (Healthchecks.io)
+
+1. Em [healthchecks.io](https://healthchecks.io) (Free), crie um check (ex.: período 1 dia,
+   grace ~1 h). Copie a **Ping URL**.
+2. `BACKUP_HEALTHCHECKS_URL=https://hc-ping.com/<uuid>` no `.env`.
+3. O script pinga `GET <url>` no fim OK e `GET <url>/fail` quando o ciclo falha. Sem a env → sem ping.
 
 ---
 
-## 4. Restore passo a passo
+## 4. Contributors — rodar/conferir localmente
+
+```bash
+npm run backup -- --db <caminho> --out <dir>   # um ciclo
+npm run restore -- --in <artefato> --verify-only
+```
+
+Evidência real (banco descartável em tmp, 17/12/2026): snapshot `ok`, `integrity=ok`,
+restore cifrado com contagem idêntica (`users=3`, `content_items=2`). Ver §7.
+
+---
+
+## 5. Restore passo a passo (produção)
 
 > **Isto é destrutivo para o estado atual.** Antes de sobrescrever, **salve o banco atual**
-> (mesmo que suspeito) — você pode precisar dele para diagnosticar. Pare a API primeiro.
+> (mesmo que suspeito). Pare a API primeiro.
 
-1. **Pare o CMS** (para nenhuma conexão segurar o arquivo):
-   - **No painel (Coolify):** app do CMS → **Stop**.
-   - **Ou no host:** `docker compose stop cms` (o `cloudflared` fica sem upstream — esperado).
-2. **Preserve o banco atual** (renomeie, não apague):
+1. **Pare o CMS** — Coolify: app do CMS → **Stop**; ou no host: `docker compose stop cms`
+   (o `cloudflared` fica sem upstream — esperado).
+2. **Preserve o banco atual** (renomeie, não apague) e **remova o WAL/SHM** (WAL órfão de
+   outro banco corrompe o restore):
 
    ```bash
    docker run --rm -v <projeto>_cms_data:/data alpine sh -c "\
      mv /data/cms.db      /data/cms.pre-restore-$(date -u +%Y%m%dT%H%M%SZ).db 2>/dev/null; \
-     mv /data/cms.db-wal  /data/cms.pre-restore-$(date -u +%Y%m%dT%H%M%SZ).db-wal 2>/dev/null; \
-     mv /data/cms.db-shm  /data/cms.pre-restore-$(date -u +%Y%m%dT%H%M%SZ).db-shm 2>/dev/null; \
-     true"
+     rm -f /data/cms.db-wal /data/cms.db-shm; true"
    ```
 
-   > Remover/renomear `-wal`/`-shm` é essencial: um WAL órfão de outro banco corrompe o
-   > restore.
-3. **Coloque o backup no lugar** como `/data/cms.db`:
+3. **Restaure o snapshot** com o script novo (decifra, verifica integridade e grava):
 
    ```bash
-   docker run --rm -v <projeto>_cms_data:/data -v "$PWD":/in alpine \
-     cp /in/cms-backup-<STAMP>.db /data/cms.db
+   # coloque o artefato em /backups (ou onde o serviço vê) e restaure:
+   docker compose run --rm backup node scripts/restore-sqlite.mjs \
+     --in /backups/cms-backup-<STAMP>.db.enc --out /data/cms.db --force
+   # espera nos logs: restore.integrity_ok e restore.written
    ```
 
-4. **Suba o CMS:**
-   - **No painel (Coolify):** **Start**/**Redeploy**.
-   - **Ou no host:** `docker compose up -d cms`.
-5. **As migrações rodam no boot** automaticamente (não há comando manual): `createDatabase`
-   aplica `PRAGMA journal_mode=WAL` e o runner versionado (`apps/api/src/db/client.ts:36`,
-   `apps/api/src/db/migrations/runner.ts:75`). O log mostra `database.ready` com
-   `appliedMigrations` (`apps/api/src/index.ts:124`).
+   Sem cifra (`BACKUP_ENCRYPTION_KEY` vazio), use o `.db` direto — o script detecta que não é cifrado.
+
+4. **Suba o CMS** — Coolify: **Start**/**Redeploy**; ou `docker compose up -d cms`.
+5. As migrações rodam **no boot** (`createDatabase` + runner versionado). O log mostra
+   `database.ready` com `appliedMigrations`.
 
 ### Validar o restore
 
 ```bash
 # 1) Health profundo: status "ok", migrations.pending == []
 curl -fsS https://central.estudemarxismo.com.br/api/health | jq '{status, checks}'
-
-# 2) Migrações aplicadas no banco restaurado (espera 0001..0007)
-docker run --rm -v <projeto>_cms_data:/data alpine sh -c "apk add --no-cache sqlite && \
-  sqlite3 /data/cms.db 'SELECT version FROM schema_migrations ORDER BY version;'"
-
-# 3) Contagens batem com o snapshot (§3)
-docker run --rm -v <projeto>_cms_data:/data alpine sh -c "apk add --no-cache sqlite && \
-  sqlite3 /data/cms.db \"SELECT count(*) FROM content_items;\""
+# 2) Migrações aplicadas (espera 0001..0008)
+docker compose run --rm backup node -e "const{DatabaseSync}=require('node:sqlite');\
+  const d=new DatabaseSync('/data/cms.db',{readOnly:true});\
+  console.log(d.prepare('SELECT version FROM schema_migrations ORDER BY version').all());"
+# 3) Contagens batem com o snapshot
+docker compose run --rm backup node -e "const{DatabaseSync}=require('node:sqlite');\
+  const d=new DatabaseSync('/data/cms.db',{readOnly:true});\
+  console.log(d.prepare('SELECT count(*) c FROM content_items').get());"
 ```
 
 - Check `db.ok=true`, `wal.journalMode="wal"`, `migrations.pending=[]`
   (`apps/api/src/health.ts:107`, `:122`, `:149`).
-- As migrações esperadas são `0001`–`0007` (`apps/api/src/db/migrations/runner.ts:15`).
+- Migrações esperadas: `0001`–`0008` (`apps/api/src/db/migrations/runner.ts`).
 
 ---
 
-## 5. Rollback (desfazer um restore)
+## 6. Retenção
 
-Se o restore foi o errado (restaurou versão antiga / corrompeu), **volte para a cópia
-preservada** no passo §4.2, repetindo exatamente os passos §4.1–§4.4 trocando o arquivo de
-origem por `cms.pre-restore-<STAMP>.db`. O restore **não** mexe no Git nem no site — o conteúdo
-publicado no repositório do site segue pela rota do [`deploy-rollback.md`](./deploy-rollback.md).
+- **14 diários** (`BACKUP_RETENTION_DAILY`) + **4 semanais** (`BACKUP_RETENTION_WEEKLY`),
+  política *grandfather-father-son* implementada em `selectBackupsToPrune`.
+- O tier semanal preserva o snapshot mais recente de cada semana ISO **além** da janela
+  diária, então na prática ficam ~14–18 arquivos. Deletados são logados em
+  `backup.retention_applied`.
+
+---
+
+## 7. Evidência (execução real, banco descartável)
+
+Sessão de 17/12/2026 (nenhum toque no DB de produção — banco de teste em tmp):
+
+```text
+# backup em claro
+{"msg":"backup.snapshot_ok","file":"cms-backup-20261217T030952Z.db","sizeBytes":12288,"encrypted":false,"integrity":"ok"}
+{"msg":"backup.upload_disabled","reason":"BACKUP_R2_* ausente (no-op)"}
+# backup cifrado (com BACKUP_ENCRYPTION_KEY)
+{"msg":"backup.snapshot_ok","file":"cms-backup-20261217T030953Z.db.enc","sizeBytes":12322,"encrypted":true,"integrity":"ok"}
+# retenção (mesmo dia → mantém o mais recente)
+{"msg":"backup.retention_applied","deleted":["cms-backup-20261217T030952Z.db"]}
+# restore --verify-only
+{"msg":"restore.integrity_ok","encrypted":true,"sizeBytes":12288}
+# restore real
+{"msg":"restore.written","outPath":".../restored/cms.db","sizeBytes":12288}
+# dados restaurados
+users {"c":3} · content_items {"c":2} · integrity ok
+```
+
+Suíte automatizada: `apps/api/tests/backup-sqlite.test.ts` (25 testes) — SigV4 contra
+vetores independentes, cifra, retenção, ciclo backup→restore em tmp e camadas best-effort.
+
+---
+
+## 8. Ações do dono (pendentes)
+
+| # | Ação | Onde |
+| :-- | :--- | :--- |
+| 1 | Criar bucket R2 privado + API token (Object Read & Write no bucket) | §3.2 |
+| 2 | Definir `BACKUP_ENCRYPTION_KEY` (gerar e guardar em cofre) | §3.1 |
+| 3 | Criar check no Healthchecks.io e definir `BACKUP_HEALTHCHECKS_URL` | §3.3 |
+| 4 | Redeploy do serviço `backup` e conferir o 1º `backup.uploaded`/ping | §3.2/§3.3 |
 
 ---
 
@@ -175,11 +236,11 @@ publicado no repositório do site segue pela rota do [`deploy-rollback.md`](./de
 | Situação | Acionar |
 | :--- | :--- |
 | Restore necessário / banco corrompido | **@be** (dono do back-end). |
-| Volume/disco da VPS, espaço para o dump | **@infra**. |
-| Corrupção com suspeita de hardware/RAM (já houve 2 BSODs de corrupção) | **@infra** + dono (**Pedro**). |
-| Aprovar rotina automática de backup (#16) / destino R2 | Dono (**Pedro**) via **@pm**. |
+| Volume/disco da VPS, serviço `backup`, volume `cms_backups` | **@infra**. |
+| Chave de cifra perdida / bucket R2 / Healthchecks | Dono (**Pedro**). |
 
-**Refs deste runbook (verificadas):** `apps/api/src/index.ts:32`, `:124`,
-`apps/api/src/db/client.ts:20`, `:30`, `:36`, `apps/api/src/db/migrations/runner.ts:15`, `:75`,
-`apps/api/src/db/schema.ts:62`, `apps/api/src/health.ts:107`, `:122`, `:149`,
-`docker-compose.yml:27`, `Dockerfile:36`, `docs/limpeza-fase6.md:16`.
+**Refs deste runbook (verificadas):** `scripts/backup-sqlite.mjs`, `scripts/restore-sqlite.mjs`,
+`apps/api/tests/backup-sqlite.test.ts`, `docker-compose.yml` (serviço `backup`),
+`Dockerfile` (COPY dos scripts), `apps/api/src/index.ts:32`, `apps/api/src/db/client.ts:20`,
+`:30`, `apps/api/src/db/migrations/runner.ts`, `apps/api/src/health.ts:107`, `:122`, `:149`,
+`.env.example` (bloco `BACKUP_*`).
