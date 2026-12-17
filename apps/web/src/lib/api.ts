@@ -364,7 +364,19 @@ export const cmsApi = {
       pr: { number: number; url: string };
     }>(`/api/drafts/${id}/publish`, { method: 'POST' }),
 
-  syncSite: () => requestJson<{ synced: boolean; headSha: string }>('/api/site/sync', { method: 'POST' }),
+  /**
+   * Dispara o sync do acervo publicado (`POST /api/site/sync`).
+   *
+   * `catalog` só vem quando o backend tem banco configurado — o CMS calcula o
+   * resumo 4FN (`syncedItems` + `byType`) para a UI exibir a contagem real no
+   * feedback de sucesso. A UI trata a ausência do campo com um fallback.
+   */
+  syncSite: () =>
+    requestJson<{
+      synced: boolean;
+      headSha: string;
+      catalog?: { syncedItems: number; byType?: Partial<Record<ContentType, number>> };
+    }>('/api/site/sync', { method: 'POST' }),
   listSiteContent: (type: ContentType) =>
     requestJson<{ items: SiteContentSummary[]; synced: boolean }>(`/api/site/content/${type}`),
   getSiteContent: (type: ContentType, slug: string) =>

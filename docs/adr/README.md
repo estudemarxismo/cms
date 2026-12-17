@@ -35,6 +35,7 @@ Os documentos em `docs/` descrevem o **estado atual** (arquitetura, DER, identid
 | [adr-0006](./adr-0006-code-splitting-bundle-budget.md) | Code-splitting e orçamento de bundle do CMS web (`React.lazy` + boundary único + grupos de vendor + gate `npm run check:bundle`) | Proposto | 16/12/2026 |
 | [adr-0007](./adr-0007-a11y-automatizada-teclado-husky.md) | Acessibilidade automatizada (axe-core no Vitest) + teclado (focus-trap e grafo) + gate de pré-commit (husky) | Proposto | 16/12/2026 |
 | [adr-0008](./adr-0008-variantes-de-imagem-sharp.md) | Variantes de imagem `avif`/`webp` geradas com `sharp` no publish (não-fatal, sem upscale, teto de 1600px) | Proposto | 16/12/2026 |
+| [adr-0009](./adr-0009-feedback-visual-sync-acervo.md) | Feedback visual de operações assíncronas — spinner inline, banner transitório (sucesso) e persistente (erro) + skeleton de primeira carga | Proposto | 17/12/2026 |
 
 ## Como criar um ADR
 

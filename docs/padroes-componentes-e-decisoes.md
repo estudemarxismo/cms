@@ -1,6 +1,6 @@
 # Padrões de Componentes, UX/UI e Decisões Consolidadas
 
-Documento vivo com as decisões globais de interface, comportamento de edição, autenticação e reaproveitamento de componentes consolidadas até as Issues `#31`, `#34`, `#35` e `#54`.
+Documento vivo com as decisões globais de interface, comportamento de edição, autenticação e reaproveitamento de componentes consolidadas até as Issues `#31`, `#34`, `#35`, `#54` e o feedback visual de sync do Acervo Publicado (17/12/2026, ADR-0009).
 
 > **Convenção de registro de decisões:** toda decisão **global** de arquitetura, modelagem de dados, UX/UI ou padrão de componentes deve ser registrada como um **ADR numerado** em `docs/adr/` (formato `adr-NNNN-<slug>.md`, imutável após aprovação; mudança de rumo = novo ADR marcando o anterior como *Superseded*). Ver [adr/README.md](./adr/README.md) e [adr/TEMPLATE.md](./adr/TEMPLATE.md). Padrão de documentação exigido pelo dono (16/12/2026).
 
@@ -18,6 +18,7 @@ Sempre reutilize os primitivos exportados em `apps/web/src/components/forms/inde
 - **`FilterBar`**: barra de filtros e busca reutilizável nas listagens (*Meus Rascunhos*, *Acervo do Site*, *Arquivos*, *Usuários*).
 - **`DeferredBoundary`** (`apps/web/src/components/DeferredBoundary.tsx`, não vive em `forms/`): boundary único de carregamento sob demanda (`React.lazy` + `Suspense`) com fallback acessível (`role="status"` + `aria-live="polite"`, spinner decorativo). **Regra:** todo módulo pesado que não é necessário na primeira pintura entra por `lazy` + `DeferredBoundary` — nunca por `import` estático (ver ADR-0006 e § Política de bundle em `docs/arquitetura-cms.md`).
 - **`useFocusTrap`** (`apps/web/src/lib/focus-trap.ts`, não vive em `forms/`): prende o foco do teclado em diálogos/drawers enquanto abertos (`Tab`/`Shift+Tab` ciclam dentro do container) e **devolve o foco ao gatilho** ao fechar. **Regra:** todo diálogo modal (ex.: `DraftHistoryTimeline`) usa `useFocusTrap`; o container recebe `tabIndex={-1}`; o `Esc` continua no próprio componente. (Issue #54, ADR-0007.)
+- **`SiteCatalogFeedback`** (`apps/web/src/components/SiteCatalogFeedback.tsx`, não vive em `forms/`): blocos de feedback de **operação assíncrona** — `SyncSuccessBanner` (verde, transitório, `role="status"` + `aria-live="polite"`), `SyncErrorBanner` (vermelho, **persistente**, `role="alert"` + "Tentar de novo"), `SyncFeedbackBanner` (dispatcher por `tone`), `CatalogLoadingSkeleton` (skeleton da primeira carga) e `SyncInProgressOverlay` (overlay leve durante o sync). **Regra:** sucesso = banner **transitório** com o número real do resultado (fonte: resposta do endpoint); erro = banner **persistente** com a `message` acionável do backend + repetição; ação assíncrona em andamento = botão `disabled` + `aria-busy` + spinner inline, com guard contra clique duplo. Spinners/skeletons usam `motion-reduce:animate-none`. (Issue de UX 17/12, ADR-0009.)
 
 ## 2. Regras de Fluxo de Criação, Edição e Salvamento
 

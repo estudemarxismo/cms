@@ -11,6 +11,13 @@ import {
 } from '@estudemarxismo/shared';
 import { ApiError, cmsApi, type DraftListItem, type SiteContentEntry, type SiteContentSummary } from '../lib/api.js';
 import { FilterBar, InlineConfirm } from './forms/index.js';
+import {
+  BANNER_BUTTON_CLASS,
+  CatalogLoadingSkeleton,
+  SyncFeedbackBanner,
+  SyncInProgressOverlay,
+  type SyncFeedback,
+} from './SiteCatalogFeedback.js';
 import { useToast } from './ToastProvider.js';
 
 const TYPE_LABELS: Record<ContentType, string> = {
@@ -30,6 +37,40 @@ interface SiteCatalogViewProps {
 
 const OPEN_DRAFT_STATUSES = new Set(['draft', 'in_review', 'changes_requested', 'pr_open']);
 
+/** Tempo (ms) que o banner verde de sucesso permanece visível antes de sumir. */
+const SYNC_SUCCESS_DISMISS_MS = 5000;
+
+/**
+ * Resposta real de `POST /api/site/sync` (contrato do endpoint — não alterado aqui).
+ */
+interface SyncSiteResult {
+  headSha: string;
+  catalog?: { syncedItems: number; byType?: Partial<Record<ContentType, number>> };
+}
+
+/**
+ * Traduz a resposta do sync em texto para o banner de sucesso: contagem total
+ * (`syncedItems`) + detalhamento por coleção quando vier, com fallback para o
+ * SHA curto caso o backend não tenha banco (sem `catalog`).
+ */
+function describeSyncResult(res: SyncSiteResult): { message: string; detail?: string } {
+  const shortSha = res.headSha.slice(0, 7);
+  if (!res.catalog) {
+    return { message: `Acervo sincronizado com GitHub (${shortSha}).` };
+  }
+
+  const total = res.catalog.syncedItems;
+  const breakdown = (Object.entries(res.catalog.byType ?? {}) as [ContentType, number][])
+    .filter(([, count]) => count > 0)
+    .map(([type, count]) => `${TYPE_LABELS[type] ?? type}: ${count}`)
+    .join(' · ');
+
+  return {
+    message: `Acervo atualizado — ${total} ${total === 1 ? 'item' : 'itens'}`,
+    detail: [breakdown, `commit ${shortSha}`].filter(Boolean).join(' · ') || undefined,
+  };
+}
+
 export function SiteCatalogView({
   canSync,
   canArchive,
@@ -48,6 +89,7 @@ export function SiteCatalogView({
   const [copyingSlug, setCopyingSlug] = useState<string | null>(null);
   const [confirmDeleteSlug, setConfirmDeleteSlug] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [syncFeedback, setSyncFeedback] = useState<SyncFeedback | null>(null);
 
   const loadItems = useCallback(async (type: ContentType) => {
     setLoading(true);
@@ -74,20 +116,28 @@ export function SiteCatalogView({
     void loadItems(selectedType);
   }, [selectedType, loadItems]);
 
+  // O banner de sucesso é transitório: some sozinho depois de alguns segundos.
+  // O de erro é persistente (o usuário precisa ler a mensagem acionável e agir).
+  useEffect(() => {
+    if (syncFeedback?.tone !== 'success') return;
+    const timer = setTimeout(() => setSyncFeedback(null), SYNC_SUCCESS_DISMISS_MS);
+    return () => clearTimeout(timer);
+  }, [syncFeedback]);
+
   async function handleSync() {
+    if (syncing) return; // guarda extra: além do `disabled`, evita sync concorrente
     setSyncing(true);
+    setSyncFeedback(null);
     setError(null);
     try {
       const res = await cmsApi.syncSite();
-      notify({
-        message: `Acervo sincronizado com GitHub (${res.headSha.slice(0, 7)}).`,
-        tone: 'success',
-      });
+      setSyncFeedback({ tone: 'success', ...describeSyncResult(res) });
       await loadItems(selectedType);
     } catch (err) {
-      const msg = err instanceof ApiError ? err.message : 'Falha ao sincronizar com o GitHub.';
-      setError(msg);
-      notify({ message: msg, tone: 'error' });
+      setSyncFeedback({
+        tone: 'error',
+        message: err instanceof ApiError ? err.message : 'Falha ao sincronizar com o GitHub.',
+      });
     } finally {
       setSyncing(false);
     }
@@ -244,17 +294,32 @@ export function SiteCatalogView({
           <button
             type="button"
             disabled={syncing}
+            aria-busy={syncing}
             onClick={() => void handleSync()}
-            className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--border-strong)] bg-[var(--surface-pure)] px-3.5 py-2 text-xs font-semibold text-[var(--ink)] transition-colors hover:border-[var(--accent)] hover:text-[var(--accent)] disabled:opacity-60"
+            data-testid="site-sync-button"
+            className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--border-strong)] bg-[var(--surface-pure)] px-3.5 py-2 text-xs font-semibold text-[var(--ink)] transition-colors hover:border-[var(--accent)] hover:text-[var(--accent)] disabled:cursor-not-allowed disabled:opacity-60"
           >
-            <RefreshCw className={`h-3.5 w-3.5 ${syncing ? 'animate-spin' : ''}`} aria-hidden="true" />
-            {syncing ? 'Sincronizando...' : 'Sincronizar com GitHub'}
+            <RefreshCw
+              className={`h-3.5 w-3.5 motion-reduce:animate-none ${syncing ? 'animate-spin' : ''}`}
+              aria-hidden="true"
+            />
+            {syncing ? 'Sincronizando…' : 'Sincronizar com GitHub'}
           </button>
         )}
       </div>
 
+      {/* Feedback do sync: banner verde transitório (sucesso) ou vermelho persistente (erro). */}
+      {syncFeedback && (
+        <SyncFeedbackBanner
+          feedback={syncFeedback}
+          syncing={syncing}
+          onRetry={() => void handleSync()}
+          onDismiss={() => setSyncFeedback(null)}
+        />
+      )}
+
       {/* Abas de coleção + busca e categoria */}
-      <div className="cms-card overflow-hidden">
+      <div className="cms-card relative overflow-hidden" aria-busy={syncing || loading}>
         <div
           className="flex items-center gap-1 overflow-x-auto border-b border-[var(--border-hairline)] bg-[var(--surface-card)] px-4"
           role="tablist"
@@ -347,13 +412,29 @@ export function SiteCatalogView({
         </FilterBar>
 
         {error && (
-          <p role="alert" className="border-b border-red-200 bg-red-50 px-5 py-3 text-sm text-red-800">
-            {error}
-          </p>
+          <div
+            role="alert"
+            className="flex flex-wrap items-center justify-between gap-3 border-b border-red-200 bg-red-50 px-5 py-3 text-sm text-red-800"
+          >
+            <p>{error}</p>
+            <button
+              type="button"
+              disabled={loading}
+              onClick={() => void loadItems(selectedType)}
+              data-testid="catalog-retry-button"
+              className={`${BANNER_BUTTON_CLASS} text-red-700`}
+            >
+              <RefreshCw className="h-3.5 w-3.5" aria-hidden="true" />
+              Tentar de novo
+            </button>
+          </div>
         )}
 
+        {/* Enquanto o sync roda, o acervo fica coberto por um overlay leve. */}
+        {syncing && <SyncInProgressOverlay />}
+
         {loading ? (
-          <p className="p-6 text-sm text-[var(--ink-muted)]">Carregando acervo publicado...</p>
+          <CatalogLoadingSkeleton />
         ) : synced === false ? (
           <div role="status" className="border-b border-amber-200 bg-amber-50 px-5 py-4 text-sm">
             <p className="font-medium text-amber-900">
