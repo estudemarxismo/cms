@@ -58,5 +58,7 @@ Adotar **concorrência otimista por revisão como mecanismo primário**, complem
 ## Consequências
 
 - **Positivas:** detecta o conflito que originou o incidente com um primitivo já existente e barato; erros `409` acionáveis em vez de 500; publicação idempotente e auditável; base pronta para multi-réplica (só trocar o mutex in-process por lock em banco/advisory lock).
-- **Negativas / custos:** exige o cliente enviar `expectedVersion` (retrocompatível: campo opcional, sem ele o comportamento atual permanece até o endurecimento); mais códigos `409` a documentar; o lock in-process não protege contra múltiplas réplicas (aceitável no deploy atual).
+- **Negativas / custos:** exige o cliente enviar `expectedVersion` (**obrigatório** — ver Errata abaixo); mais códigos `409` a documentar; o lock in-process não protege contra múltiplas réplicas (aceitável no deploy atual).
 - **Follow-ups:** testes de corrida (2 publishers concorrentes com mutex artificial; edição durante publish), UX do `409`, atualização de `docs/arquitetura-cms.md` (§ motor de publicação) e do runbook de incidentes.
+
+> **Errata (17/12/2026, ratificada pelo dono):** `expectedVersion` é **obrigatório** no publish — não há clientes legados (CMS é o único consumidor); publish sem versão → 400 VALIDATION_ERROR.
