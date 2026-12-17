@@ -243,7 +243,16 @@ describe('ADR-0010a — publish com expectedVersion (CAS por revisão)', () => {
       for (const { label, init } of invalidBodies) {
         const res = await h.req(`/api/drafts/${draft.id}/publish`, init);
         expect(res.status, label).toBe(400);
-        expect((await h.json<{ error: string }>(res)).error, label).toBe('VALIDATION_ERROR');
+        // O corpo inválido é barrado pelo `PublishDraftInputSchema` do pacote
+        // compartilhado (fonte única) → 400 no padrão das demais rotas (`issues`).
+        // Sem corpo o Zod erra no objeto inteiro (`fieldErrors` vazio, como em qualquer
+        // rota do repo); com objeto, o campo obrigatório aparece em `issues.expectedVersion`.
+        const body = await h.json<{ error: string; issues?: Record<string, string[]> }>(res);
+        expect(body.error, label).toBe('VALIDATION_ERROR');
+        expect(body.issues, label).toBeTypeOf('object');
+        if (init.body !== undefined) {
+          expect(body.issues, label).toHaveProperty('expectedVersion');
+        }
       }
 
       // O rascunho inexistente continua 404 (a existência é checada antes do contrato).

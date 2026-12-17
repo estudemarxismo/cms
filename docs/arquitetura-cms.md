@@ -185,20 +185,18 @@ fora do catálogo — é o que torna uma referência "quebrada" detectável.
    inválido → **400 `VALIDATION_ERROR`**; divergente de `content_revisions.version` →
    **409 `STALE_DRAFT`** com `{ currentVersion, lastEditedBy, lastEditedAt }` (quem/quando da
    edição concorrente, dados já no modelo) → a UI pede "recarregue a versão e publique
-   novamente". Implementação em `resolvePublishVersionGuard`/`readExpectedVersion`
-   (`apps/api/src/routes/publish.ts`); cobertura em `apps/api/tests/publish-stale-draft.test.ts`
+   novamente". O corpo é validado pelo **schema canônico do pacote compartilhado** —
+   `PublishDraftInputSchema` (`@estudemarxismo/shared@1.1.0`) via `safeParse` →
+   **400 `VALIDATION_ERROR`** com `issues`/`fieldErrors` no padrão das demais rotas; a
+   divergência de versão (o 409) é resolvida em `resolvePublishVersionGuard`
+   (`apps/api/src/routes/publish.ts`). Cobertura em
+   `apps/api/tests/publish-stale-draft.test.ts`
    (unit da rota + integração **save-durante-publish → 409**) e no contrato do pacote
    compartilhado (`PublishDraftInputSchema`, `tests/contracts.test.ts` do
    `estudemarxismo-schemas`). A UI envia o campo nas duas entradas do fluxo (`App.tsx`, lista
    editorial; `TextAnalysisEditor.tsx`, editor) via `resolvePublishExpectedVersion`
    (`apps/web/src/lib/api.ts`), que usa a versão já carregada e só lê no fetch quando ela não
    veio no payload.
-   **Pendência de release (fonte única):** o schema canônico do corpo vive no pacote
-   compartilhado — `PublishDraftInputSchema` em `estudemarxismo-schemas`
-   (`@estudemarxismo/shared@1.1.0`, minor aditivo). Enquanto a versão **não** estiver publicada
-   no GitHub Packages e o pin exato não for bumpado nos **dois** consumidores (cms + site), a
-   rota valida esse único campo inline (sem copiar schema no consumidor) — a troca pelo
-   `safeParse` do pacote é o card de release.
    **Errata 2 (17/12) — revalidação DENTRO da transação.** O CAS acima é avaliado no
    **carregamento** do handler; sozinho, **não** cobre a edição que comita **durante** o
    publish (janela do `commitAndPushBranch`, segundos) — o publish publicaria o **corpo

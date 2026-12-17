@@ -6,6 +6,7 @@ import { Hono } from 'hono';
 import type { Context } from 'hono';
 import {
   ContentTypeSchema,
+  PublishDraftInputSchema,
   resolveContentRelativePath,
   type ContentType,
   type IdiomaConteudo,
@@ -102,27 +103,6 @@ async function stageImageVariants(
   }
 }
 
-/**
- * Lê a versão da revisão que o cliente carregou (`expectedVersion`) do corpo do
- * `POST /api/drafts/:id/publish`.
- *
- * **Contrato canônico:** `PublishDraftInputSchema` (`@estudemarxismo/shared`,
- * `estudemarxismo-schemas/src/api-contracts.ts`) — campo **obrigatório** desde o
- * ADR-0010a (concorrência otimista por revisão). Enquanto a versão `1.1.0` do
- * pacote (que traz o schema) não estiver publicada no GitHub Packages e pinada
- * aqui, a rota valida o único campo do contrato inline — a troca pelo
- * `safeParse` do pacote é o card de release (ver `docs/arquitetura-cms.md`
- * § Motor de publicação).
- *
- * @param raw Corpo já desserializado (`null` quando ausente/inválido).
- * @returns A versão (inteiro > 0) ou `null` quando o campo falta/é inválido.
- */
-function readExpectedVersion(raw: unknown): number | null {
-  if (!raw || typeof raw !== 'object') return null;
-  const value = (raw as { expectedVersion?: unknown }).expectedVersion;
-  return typeof value === 'number' && Number.isInteger(value) && value > 0 ? value : null;
-}
-
 /** Registro de rascunho resolvido (conteúdo ou página), não nulo. */
 type DraftRecord = NonNullable<Awaited<ReturnType<typeof findDraftRecordById>>>;
 
@@ -183,12 +163,13 @@ type PublishVersionGuard = { ok: true; expectedVersion: number } | { ok: false; 
 /**
  * Guarda de concorrência otimista do publish (ADR-0010a) — avaliação **no carregamento**.
  *
- * O cliente envia a versão da revisão que carregou (`expectedVersion`); se o servidor
- * já está numa versão mais nova, o corpo que a aba tem é **velho** e publicá-lo
- * sobrescreveria a branch com conteúdo obsoleto — staleness de NEGÓCIO, que o
- * `git push --force-with-lease` não detecta (ele compara refs Git, não a revisão).
+ * O cliente envia a versão da revisão que carregou (`expectedVersion`, validada pelo
+ * `PublishDraftInputSchema` do pacote compartilhado — corpo inválido é 400 `VALIDATION_ERROR`
+ * antes daqui); se o servidor já está numa versão mais nova, o corpo que a aba tem é
+ * **velho** e publicá-lo sobrescreveria a branch com conteúdo obsoleto — staleness de
+ * NEGÓCIO, que o `git push --force-with-lease` não detecta (ele compara refs Git, não a
+ * revisão).
  *
- * - `expectedVersion` ausente/inválido → **400 `VALIDATION_ERROR`** (campo obrigatório);
  * - divergente de `revision.version` → **409 `STALE_DRAFT`** com
  *   `{ currentVersion, lastEditedBy, lastEditedAt }` (o cliente recarrega e republica).
  *
@@ -197,30 +178,16 @@ type PublishVersionGuard = { ok: true; expectedVersion: number } | { ok: false; 
  * final (`StaleDraftError`). Isolada do handler para manter a complexidade ciclomática
  * do fluxo de publish sob o gate do lint (≤ 20 em `routes|services`).
  *
- * @param c Contexto Hono da requisição (para montar a resposta 400/409).
- * @param expectedVersion Versão declarada pelo cliente (`null` quando ausente/inválida).
+ * @param c Contexto Hono da requisição (para montar a resposta 409).
+ * @param expectedVersion Versão declarada pelo cliente (inteiro > 0, já validado pelo schema).
  * @param revision Revisão carregada do banco (versão + quem/quando editou por último).
  * @returns `{ ok: true, expectedVersion }` quando a versão confere; `{ ok: false, response }` caso contrário.
  */
 function resolvePublishVersionGuard(
   c: Context<AppEnv>,
-  expectedVersion: number | null,
+  expectedVersion: number,
   revision: { version: number; lastEditedBy: string | null; lastEditedAt: string | null },
 ): PublishVersionGuard {
-  if (expectedVersion === null) {
-    return {
-      ok: false,
-      response: c.json(
-        {
-          error: 'VALIDATION_ERROR',
-          message:
-            'Informe a versão da revisão carregada (`expectedVersion`) para publicar. Recarregue o rascunho e tente novamente.',
-        },
-        400,
-      ),
-    };
-  }
-
   if (expectedVersion !== revision.version) {
     return {
       ok: false,
@@ -887,10 +854,23 @@ export function createPublishRouter(options: PublishRouterOptions) {
       // qualquer trabalho de domínio (status/grafo/serialização/Git). É a mais barata
       // (compara dois inteiros) e a mais acionável — o operador precisa recarregar a
       // versão, não "corrigir" erros de domínio que a revisão mais nova já resolveu.
-      // O corpo é lido UMA vez aqui (`expectedVersion` também alimenta a revalidação
-      // fresca dentro da transação final — Errata 2 do ADR-0010).
-      const expectedVersion = readExpectedVersion(await c.req.json().catch(() => null));
-      const versionGuard = resolvePublishVersionGuard(c, expectedVersion, record.revision);
+      // O corpo é validado pelo contrato canônico do pacote compartilhado
+      // (`PublishDraftInputSchema`) — fonte única, sem parse inline no consumidor — e é
+      // lido UMA vez aqui (`expectedVersion` também alimenta a revalidação fresca dentro
+      // da transação final — Errata 2 do ADR-0010).
+      const raw = await c.req.json().catch(() => null);
+      const parsed = PublishDraftInputSchema.safeParse(raw);
+      if (!parsed.success) {
+        return c.json(
+          { error: 'VALIDATION_ERROR', issues: parsed.error.flatten().fieldErrors },
+          400,
+        );
+      }
+      const versionGuard = resolvePublishVersionGuard(
+        c,
+        parsed.data.expectedVersion,
+        record.revision,
+      );
       if (!versionGuard.ok) return versionGuard.response;
       const publishVersion = versionGuard.expectedVersion;
 
