@@ -125,7 +125,10 @@ describe('#72 — publish: alertas e auditoria', () => {
     try {
       const draft = await h.createDraft('glossario', 'alerta-sem-motor', glossarioPayload());
       await h.req(`/api/drafts/${draft.id}/status`, { method: 'POST', body: { status: 'in_review' } });
-      const res = await h.req(`/api/drafts/${draft.id}/publish`, { method: 'POST' });
+      const res = await h.req(`/api/drafts/${draft.id}/publish`, {
+        method: 'POST',
+        body: { expectedVersion: 1 },
+      });
       expect(res.status).toBe(503);
       expect(notify).toHaveBeenCalledWith(
         expect.objectContaining({
@@ -152,7 +155,10 @@ describe('#72 — publish: alertas e auditoria', () => {
     try {
       const draft = await h.createDraft('glossario', 'alerta-astro', glossarioPayload());
       await h.req(`/api/drafts/${draft.id}/status`, { method: 'POST', body: { status: 'in_review' } });
-      const res = await h.req(`/api/drafts/${draft.id}/publish`, { method: 'POST' });
+      const res = await h.req(`/api/drafts/${draft.id}/publish`, {
+        method: 'POST',
+        body: { expectedVersion: 1 },
+      });
       expect(res.status).toBe(422);
 
       const audits = await h.db.select().from(auditLogs).all();
@@ -173,7 +179,10 @@ describe('#72 — publish: alertas e auditoria', () => {
     try {
       const draft = await h.createDraft('glossario', 'audit-pr-opened', glossarioPayload());
       await h.req(`/api/drafts/${draft.id}/status`, { method: 'POST', body: { status: 'in_review' } });
-      const res = await h.req(`/api/drafts/${draft.id}/publish`, { method: 'POST' });
+      const res = await h.req(`/api/drafts/${draft.id}/publish`, {
+        method: 'POST',
+        body: { expectedVersion: 1 },
+      });
       expect(res.status).toBe(200);
 
       const audits = await h.db.select().from(auditLogs).all();
@@ -199,7 +208,10 @@ describe('#72 — sync-pr: auditoria do merge', () => {
     try {
       const draft = await h.createDraft('glossario', 'audit-pr-merged', glossarioPayload());
       await h.req(`/api/drafts/${draft.id}/status`, { method: 'POST', body: { status: 'in_review' } });
-      await h.req(`/api/drafts/${draft.id}/publish`, { method: 'POST' });
+      await h.req(`/api/drafts/${draft.id}/publish`, {
+        method: 'POST',
+        body: { expectedVersion: 1 },
+      });
 
       const res = await h.req(`/api/drafts/${draft.id}/sync-pr`, { method: 'POST' });
       expect(res.status).toBe(200);

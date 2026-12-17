@@ -406,6 +406,8 @@ describe('Fase 2.1, #19 e #20 (Conceito 3) — Navegação superior, RBAC, filtr
 
     const reviewDraft: Draft = {
       id: 'd-rev-1',
+      // ADR-0010a — o publish envia a versão da revisão carregada (`expectedVersion`).
+      version: 1,
       targetType: 'textos',
       slug: 'teses-sobre-feuerbach',
       title: 'Teses sobre Feuerbach',
@@ -1125,6 +1127,8 @@ describe('Fase 2.1, #19 e #20 (Conceito 3) — Navegação superior, RBAC, filtr
     };
     const draft: Draft = {
       id: 'd-pr-422',
+      // ADR-0010a — o publish envia a versão da revisão carregada (`expectedVersion`).
+      version: 1,
       targetType: 'textos',
       slug: 'manifesto',
       title: 'Manifesto Comunista',

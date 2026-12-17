@@ -173,6 +173,32 @@ fora do catálogo — é o que torna uma referência "quebrada" detectável.
    `describeGitPushError` (`apps/api/src/observability/errors.ts`). Cobertura em
    `apps/api/tests/publish-branch-lease.test.ts` (retry contra remoto *bare* real + lease no argv +
    classificação do stderr do incidente) e no `publish-hardening.test.ts` (409/502/500).
+7. **Concorrência otimista por revisão no publish (ADR-0010a, 17/12).** O
+   `POST /api/drafts/:id/publish` passou a **exigir corpo** com `{ "expectedVersion": <n> }` —
+   a versão da revisão que a aba carregou (`Draft.version`), o **mesmo primitivo** do CAS do
+   save (`PATCH /api/drafts/:id`, 409 `VERSION_CONFLICT`). A checagem roda **antes** de
+   qualquer trabalho de domínio (status/grafo/serialização/Git) e é o único guard que detecta
+   **staleness de negócio**: o lease explícito do item 6 compara **refs Git**, então uma aba
+   com revisão obsoleta ainda conseguia publicar o **corpo velho** e sobrescrever a branch
+   editorial (o incidente `stale info` de 17/12). Contrato de erro (nada é escrito no
+   repositório/GitHub nem no banco em nenhum dos dois): corpo ausente/`expectedVersion`
+   inválido → **400 `VALIDATION_ERROR`**; divergente de `content_revisions.version` →
+   **409 `STALE_DRAFT`** com `{ currentVersion, lastEditedBy, lastEditedAt }` (quem/quando da
+   edição concorrente, dados já no modelo) → a UI pede "recarregue a versão e publique
+   novamente". Implementação em `resolvePublishVersionGuard`/`readExpectedVersion`
+   (`apps/api/src/routes/publish.ts`); cobertura em `apps/api/tests/publish-stale-draft.test.ts`
+   (unit da rota + integração **save-durante-publish → 409**) e no contrato do pacote
+   compartilhado (`PublishDraftInputSchema`, `tests/contracts.test.ts` do
+   `estudemarxismo-schemas`). A UI envia o campo nas duas entradas do fluxo (`App.tsx`, lista
+   editorial; `TextAnalysisEditor.tsx`, editor) via `resolvePublishExpectedVersion`
+   (`apps/web/src/lib/api.ts`), que usa a versão já carregada e só lê no fetch quando ela não
+   veio no payload.
+   **Pendência de release (fonte única):** o schema canônico do corpo vive no pacote
+   compartilhado — `PublishDraftInputSchema` em `estudemarxismo-schemas`
+   (`@estudemarxismo/shared@1.1.0`, minor aditivo). Enquanto a versão **não** estiver publicada
+   no GitHub Packages e o pin exato não for bumpado nos **dois** consumidores (cms + site), a
+   rota valida esse único campo inline (sem copiar schema no consumidor) — a troca pelo
+   `safeParse` do pacote é o card de release.
 
 **Configuração no GitHub App (ação do dono):** em *Settings → Developer settings → GitHub Apps →
 Webhook*, definir a **Webhook URL** `https://central.estudemarxismo.com.br/api/webhooks/github` e

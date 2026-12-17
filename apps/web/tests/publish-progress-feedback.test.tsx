@@ -85,6 +85,9 @@ const reviewer: User = {
 
 const reviewDraft: Draft = {
   id: 'd-rev-1',
+  // ADR-0010a — o publish envia a versão da revisão carregada (`expectedVersion`);
+  // a UI a lê do rascunho, então a fixture precisa trazê-la (como o backend faz).
+  version: 1,
   targetType: 'textos',
   slug: 'teses-sobre-feuerbach',
   title: 'Teses sobre Feuerbach',

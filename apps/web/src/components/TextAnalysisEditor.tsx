@@ -44,7 +44,7 @@ import {
   type ReviewComment,
   type User,
 } from '@estudemarxismo/shared';
-import { ApiError, cmsApi, describePublishError, type SiteContentSummary } from '../lib/api.js';
+import { ApiError, cmsApi, describePublishError, resolvePublishExpectedVersion, type SiteContentSummary } from '../lib/api.js';
 import {
   canPublishDraftViaPr,
   isReadOnlyWorkflowStatus,
@@ -1036,7 +1036,10 @@ export function TextAnalysisEditor({
         if (!persisted) return;
         current = persisted;
       }
-      const res = await cmsApi.publishDraft(current.id);
+      // ADR-0010a — concorrência otimista: enviamos a versão da revisão que o editor
+      // carregou (`current` já é o rascunho recém-persistido quando houve edição).
+      const expectedVersion = await resolvePublishExpectedVersion(current.id, current.version);
+      const res = await cmsApi.publishDraft(current.id, expectedVersion);
       onDraftUpdated({
         ...current,
         status: 'pr_open',

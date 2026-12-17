@@ -112,6 +112,20 @@ CMS estiver em beta — ver
 
 <!-- Mudanças em funcionalidades existentes. -->
 
+- **Concorrência otimista no publish — `expectedVersion` obrigatório (ADR-0010a):**
+  `POST /api/drafts/:id/publish` passou a **exigir corpo** com `{ "expectedVersion": <n> }`
+  (a versão da revisão carregada na aba, `Draft.version` — o mesmo primitivo do CAS do save).
+  O servidor recusa com **409 `STALE_DRAFT`** + `{ currentVersion, lastEditedBy, lastEditedAt }`
+  quando a revisão já avançou: antes, uma aba com revisão obsoleta publicava o **corpo velho** e
+  sobrescrevia a branch editorial (o `--force-with-lease` compara refs Git, não a revisão de
+  negócio — incidente `stale info` de 17/12). Corpo ausente/`expectedVersion` inválido →
+  **400 `VALIDATION_ERROR`**. Nos dois casos **nada** é escrito no repositório/GitHub nem no
+  banco. A UI (lista editorial e editor) passou a enviar a versão carregada
+  (`resolvePublishExpectedVersion`, `apps/web/src/lib/api.ts`); a UX completa do conflito
+  (banner com "quem alterou/quando" + recarregar) é a parte **(d)** do ADR. Cobertura em
+  `apps/api/tests/publish-stale-draft.test.ts` e no contrato compartilhado
+  (`PublishDraftInputSchema`, `estudemarxismo-schemas`). Documentado em
+  `docs/arquitetura-cms.md` (§ Motor de publicação) e no runbook de incidentes.
 - chore(deps): bump `@hono/node-server` 1.19.19 → 1.19.20 (pin exato) — corrige
   *Host header spoofing* percent-encoded sob proxy (GHSA-9p9w-j23h-x3px) e o
   bypass de middleware em dot-segments, relevantes atrás do `cloudflared`.

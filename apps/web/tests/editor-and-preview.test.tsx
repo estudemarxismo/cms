@@ -52,6 +52,8 @@ const writer: User = {
 
 const baseDraft: Draft = {
   id: 'd-edit-1',
+  // ADR-0010a — o publish envia a versão da revisão carregada (`expectedVersion`).
+  version: 1,
   targetType: 'textos',
   slug: 'a-guerra-civil-na-franca',
   title: 'A Guerra Civil na França',

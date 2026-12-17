@@ -338,6 +338,9 @@ describe('Etapa 0.3 (#38) — rollback em fluxos HTTP reais', () => {
 
       const publishRes = await app.request(`/api/drafts/${draft.id}/publish`, {
         method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        // ADR-0010a — o publish exige a versão da revisão carregada (`expectedVersion`).
+        body: JSON.stringify({ expectedVersion: 1 }),
       });
 
       expect(publishRes.status).toBe(500);

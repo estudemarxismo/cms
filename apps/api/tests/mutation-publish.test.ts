@@ -116,7 +116,10 @@ describe('#72 — publish: pré-condições de erro', () => {
     const h = createHarness();
     try {
       const footer = await h.createDraft('footer', 'site-footer', { columns: ['A'] });
-      const res = await h.req(`/api/drafts/${footer.id}/publish`, { method: 'POST' });
+      const res = await h.req(`/api/drafts/${footer.id}/publish`, {
+        method: 'POST',
+        body: { expectedVersion: 1 },
+      });
       expect(res.status).toBe(400);
       expect(((await res.json()) as { error: string }).error).toBe('UNSUPPORTED_PUBLISH_TARGET');
     } finally {
@@ -129,7 +132,10 @@ describe('#72 — publish: pré-condições de erro', () => {
     try {
       const draft = await h.createDraft('glossario', 'mais-valia-sem-motor', h.glossarioPayload());
       expect((await h.submit(draft.id)).status).toBe(200);
-      const res = await h.req(`/api/drafts/${draft.id}/publish`, { method: 'POST' });
+      const res = await h.req(`/api/drafts/${draft.id}/publish`, {
+        method: 'POST',
+        body: { expectedVersion: 1 },
+      });
       expect(res.status).toBe(503);
       expect(((await res.json()) as { error: string }).error).toBe('PUBLISHER_NOT_CONFIGURED');
     } finally {
@@ -182,7 +188,10 @@ describe('#72 — sync-pr: pré-condições e transição por merge', () => {
       const draft = await h.createDraft('glossario', 'mais-valia-merge', h.glossarioPayload());
       expect((await h.submit(draft.id)).status).toBe(200);
 
-      const publishRes = await h.req(`/api/drafts/${draft.id}/publish`, { method: 'POST' });
+      const publishRes = await h.req(`/api/drafts/${draft.id}/publish`, {
+        method: 'POST',
+        body: { expectedVersion: 1 },
+      });
       expect(publishRes.status).toBe(200);
       const { branchName } = (await publishRes.json()) as { branchName: string };
       expect(branchName).toBe('editorial/glossario-mais-valia-merge');
@@ -215,7 +224,10 @@ describe('#72 — sync-pr: pré-condições e transição por merge', () => {
     try {
       const draft = await h.createDraft('glossario', 'mais-valia-aberto', h.glossarioPayload());
       expect((await h.submit(draft.id)).status).toBe(200);
-      await h.req(`/api/drafts/${draft.id}/publish`, { method: 'POST' });
+      await h.req(`/api/drafts/${draft.id}/publish`, {
+        method: 'POST',
+        body: { expectedVersion: 1 },
+      });
 
       const syncRes = await h.req(`/api/drafts/${draft.id}/sync-pr`, { method: 'POST' });
       expect(syncRes.status).toBe(200);

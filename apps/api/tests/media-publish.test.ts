@@ -168,7 +168,9 @@ describe('Etapa 0.9 (#44) — Pipeline de mídia no publish', () => {
       });
 
       // 3. Publica (abre PR / cria branch no bare repo).
-      const pubRes = await req(`/api/drafts/${draft.id}/publish`, 'webmaster@estudemarxismo.test', 'POST');
+      const pubRes = await req(`/api/drafts/${draft.id}/publish`, 'webmaster@estudemarxismo.test', 'POST', {
+        expectedVersion: 1,
+      });
       expect(pubRes.status).toBe(200);
       const pubJson = (await pubRes.json()) as {
         branchName: string;
@@ -243,7 +245,9 @@ describe('Etapa 0.9 (#44) — Pipeline de mídia no publish', () => {
         status: 'in_review',
       });
 
-      const pubRes = await req(`/api/drafts/${draft.id}/publish`, 'webmaster@estudemarxismo.test', 'POST');
+      const pubRes = await req(`/api/drafts/${draft.id}/publish`, 'webmaster@estudemarxismo.test', 'POST', {
+        expectedVersion: 1,
+      });
       expect(pubRes.status).toBe(200);
       const pubJson = (await pubRes.json()) as {
         branchName: string;
@@ -319,7 +323,9 @@ describe('Etapa 0.9 (#44) — Pipeline de mídia no publish', () => {
         status: 'in_review',
       });
 
-      const pubRes = await req(`/api/drafts/${draft.id}/publish`, 'webmaster@estudemarxismo.test', 'POST');
+      const pubRes = await req(`/api/drafts/${draft.id}/publish`, 'webmaster@estudemarxismo.test', 'POST', {
+        expectedVersion: 1,
+      });
       expect(pubRes.status).toBe(400);
       const pubJson = (await pubRes.json()) as { error: string; fieldErrors: Record<string, string[]> };
       expect(pubJson.error).toBe('MEDIA_VALIDATION_ERROR');

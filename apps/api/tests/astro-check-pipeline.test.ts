@@ -409,7 +409,7 @@ describe('Fix 17/12 — API: falha do check mapeada em 422 com outputSummary do 
       const submit = await req(`/api/drafts/${draft.id}/status`, 'POST', { status: 'in_review' });
       expect(submit.status).toBe(200);
 
-      const pubRes = await req(`/api/drafts/${draft.id}/publish`, 'POST');
+      const pubRes = await req(`/api/drafts/${draft.id}/publish`, 'POST', { expectedVersion: 1 });
       expect(pubRes.status).toBe(422);
       const body = (await pubRes.json()) as { error: string; message: string; outputSummary?: string };
       expect(body.error).toBe('ASTRO_CHECK_FAILED');
@@ -901,7 +901,9 @@ describe('Fix P0b — API: install vs check distinguíveis e credencial ausente 
     });
 
     try {
-      const res = await harness.req(`/api/drafts/${harness.draft.id}/publish`, 'POST');
+      const res = await harness.req(`/api/drafts/${harness.draft.id}/publish`, 'POST', {
+        expectedVersion: 1,
+      });
       // Credencial ≠ conteúdo: 503 acionável (não 422 ASTRO_CHECK_FAILED stage=install).
       expect(res.status).toBe(503);
       const body = (await res.json()) as { error: string; message: string };
@@ -935,7 +937,9 @@ describe('Fix P0b — API: install vs check distinguíveis e credencial ausente 
     });
 
     try {
-      const res = await harness.req(`/api/drafts/${harness.draft.id}/publish`, 'POST');
+      const res = await harness.req(`/api/drafts/${harness.draft.id}/publish`, 'POST', {
+        expectedVersion: 1,
+      });
       expect(res.status).toBe(422);
       const body = (await res.json()) as { error: string; stage?: string; outputSummary?: string };
       expect(body.error).toBe('ASTRO_CHECK_FAILED');
@@ -955,7 +959,9 @@ describe('Fix P0b — API: install vs check distinguíveis e credencial ausente 
     });
 
     try {
-      const res = await harness.req(`/api/drafts/${harness.draft.id}/publish`, 'POST');
+      const res = await harness.req(`/api/drafts/${harness.draft.id}/publish`, 'POST', {
+        expectedVersion: 1,
+      });
       expect(res.status).toBe(503);
       const body = (await res.json()) as { error: string; message: string };
       expect(body.error).toBe('PUBLISH_REGISTRY_AUTH_MISSING');

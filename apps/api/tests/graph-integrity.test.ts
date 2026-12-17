@@ -211,7 +211,10 @@ describe('Issue #43 — gate do Grafo de Conhecimento no publish', () => {
       );
       await h.submitForReview(draft.id);
 
-      const res = await h.req(`/api/drafts/${draft.id}/publish`, WEBMASTER, { method: 'POST' });
+      const res = await h.req(`/api/drafts/${draft.id}/publish`, WEBMASTER, {
+        method: 'POST',
+        body: { expectedVersion: 1 },
+      });
       expect(res.status).toBe(409);
       const body = (await res.json()) as {
         error: string;
@@ -251,7 +254,10 @@ describe('Issue #43 — gate do Grafo de Conhecimento no publish', () => {
       );
       await h.submitForReview(a.id);
 
-      const res = await h.req(`/api/drafts/${a.id}/publish`, WEBMASTER, { method: 'POST' });
+      const res = await h.req(`/api/drafts/${a.id}/publish`, WEBMASTER, {
+        method: 'POST',
+        body: { expectedVersion: 1 },
+      });
       expect(res.status).toBe(409);
       const body = (await res.json()) as {
         error: string;
@@ -281,6 +287,7 @@ describe('Issue #43 — gate do Grafo de Conhecimento no publish', () => {
 
       const res = await h.req(`/api/drafts/${comConceito.id}/publish`, WEBMASTER, {
         method: 'POST',
+        body: { expectedVersion: 1 },
       });
       expect(res.status).toBe(409);
       const body = (await res.json()) as {
@@ -313,7 +320,10 @@ describe('Issue #43 — gate do Grafo de Conhecimento no publish', () => {
       );
       await h.submitForReview(self.id);
 
-      const res = await h.req(`/api/drafts/${self.id}/publish`, WEBMASTER, { method: 'POST' });
+      const res = await h.req(`/api/drafts/${self.id}/publish`, WEBMASTER, {
+        method: 'POST',
+        body: { expectedVersion: 1 },
+      });
       expect(res.status).toBe(409);
       const body = (await res.json()) as { error: string; errors: { code: string }[] };
       expect(body.error).toBe('GRAPH_INTEGRITY');
@@ -361,7 +371,10 @@ describe('Issue #43 — gate do Grafo de Conhecimento no publish', () => {
       );
       await h.submitForReview(valido.id);
 
-      const res = await h.req(`/api/drafts/${valido.id}/publish`, WEBMASTER, { method: 'POST' });
+      const res = await h.req(`/api/drafts/${valido.id}/publish`, WEBMASTER, {
+        method: 'POST',
+        body: { expectedVersion: 1 },
+      });
       expect(res.status).toBe(200);
       const body = (await res.json()) as { published: boolean; branchName: string };
       expect(body.published).toBe(true);

@@ -3,6 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { desc, eq } from 'drizzle-orm';
 import { Hono } from 'hono';
+import type { Context } from 'hono';
 import {
   ContentTypeSchema,
   resolveContentRelativePath,
@@ -97,6 +98,80 @@ async function stageImageVariants(
     rmSync(stagingDir, { recursive: true, force: true });
     return { variants: [] };
   }
+}
+
+/**
+ * Lê a versão da revisão que o cliente carregou (`expectedVersion`) do corpo do
+ * `POST /api/drafts/:id/publish`.
+ *
+ * **Contrato canônico:** `PublishDraftInputSchema` (`@estudemarxismo/shared`,
+ * `estudemarxismo-schemas/src/api-contracts.ts`) — campo **obrigatório** desde o
+ * ADR-0010a (concorrência otimista por revisão). Enquanto a versão `1.1.0` do
+ * pacote (que traz o schema) não estiver publicada no GitHub Packages e pinada
+ * aqui, a rota valida o único campo do contrato inline — a troca pelo
+ * `safeParse` do pacote é o card de release (ver `docs/arquitetura-cms.md`
+ * § Motor de publicação).
+ *
+ * @param raw Corpo já desserializado (`null` quando ausente/inválido).
+ * @returns A versão (inteiro > 0) ou `null` quando o campo falta/é inválido.
+ */
+function readExpectedVersion(raw: unknown): number | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const value = (raw as { expectedVersion?: unknown }).expectedVersion;
+  return typeof value === 'number' && Number.isInteger(value) && value > 0 ? value : null;
+}
+
+/**
+ * Guarda de concorrência otimista do publish (ADR-0010a).
+ *
+ * O cliente envia a versão da revisão que carregou (`expectedVersion`); se o servidor
+ * já está numa versão mais nova, o corpo que a aba tem é **velho** e publicá-lo
+ * sobrescreveria a branch com conteúdo obsoleto — staleness de NEGÓCIO, que o
+ * `git push --force-with-lease` não detecta (ele compara refs Git, não a revisão).
+ *
+ * - `expectedVersion` ausente/inválido → **400 `VALIDATION_ERROR`** (campo obrigatório);
+ * - divergente de `revision.version` → **409 `STALE_DRAFT`** com
+ *   `{ currentVersion, lastEditedBy, lastEditedAt }` (o cliente recarrega e republica).
+ *
+ * Isolado do handler para manter a complexidade ciclomática do fluxo de publish sob o
+ * gate do lint (≤ 20 em `routes|services`), como os demais tradutores de falha.
+ *
+ * @param c Contexto Hono da requisição (para ler o corpo JSON).
+ * @param revision Revisão carregada do banco (versão + quem/quando editou por último).
+ * @returns `null` quando a versão confere; a resposta pronta (400/409) caso contrário.
+ */
+async function resolvePublishVersionGuard(
+  c: Context<AppEnv>,
+  revision: { version: number; lastEditedBy: string | null; lastEditedAt: string | null },
+): Promise<Response | null> {
+  const expectedVersion = readExpectedVersion(await c.req.json().catch(() => null));
+
+  if (expectedVersion === null) {
+    return c.json(
+      {
+        error: 'VALIDATION_ERROR',
+        message:
+          'Informe a versão da revisão carregada (`expectedVersion`) para publicar. Recarregue o rascunho e tente novamente.',
+      },
+      400,
+    );
+  }
+
+  if (expectedVersion !== revision.version) {
+    return c.json(
+      {
+        error: 'STALE_DRAFT',
+        message:
+          'Este rascunho foi modificado em outra aba ou por outro colaborador depois que você o carregou. Recarregue a versão antes de publicar.',
+        currentVersion: revision.version,
+        lastEditedBy: revision.lastEditedBy ?? null,
+        lastEditedAt: revision.lastEditedAt ?? null,
+      },
+      409,
+    );
+  }
+
+  return null;
 }
 
 /** Desfecho de erro do passo de verificação do publish (status HTTP + corpo JSON). */
@@ -275,6 +350,12 @@ async function resolvePublishFailure(
  * Rotas: `POST /:id/publish` (serializa + branch + `astro check` + PR) e
  * `POST /:id/sync-pr` (reconcilia o estado do PR já aberto).
  *
+ * **Contrato do publish (ADR-0010a):** o corpo é obrigatório —
+ * `{ "expectedVersion": <versão da revisão carregada no cliente> }`. Ausente/inválido →
+ * **400 `VALIDATION_ERROR`**; divergente da versão atual no servidor →
+ * **409 `STALE_DRAFT`** com `{ currentVersion, lastEditedBy, lastEditedAt }` (o cliente
+ * recarrega a revisão e republica). Nada é escrito no repositório nesses dois casos.
+ *
  * @param options Banco, motor Git do site, cliente GitHub, `astro check` e sink de alertas.
  * @returns Hono router do fluxo de publicação via Pull Request.
  * @example
@@ -292,6 +373,13 @@ export function createPublishRouter(options: PublishRouterOptions) {
     if (!record || record.draft.deletedAt) {
       return c.json({ error: 'DRAFT_NOT_FOUND', message: 'Rascunho não encontrado.' }, 404);
     }
+
+    // ADR-0010a — concorrência otimista por revisão (CAS): a checagem vem ANTES de
+    // qualquer trabalho de domínio (status/grafo/serialização/Git). É a mais barata
+    // (compara dois inteiros) e a mais acionável — o operador precisa recarregar a
+    // versão, não "corrigir" erros de domínio que a revisão mais nova já resolveu.
+    const versionGuard = await resolvePublishVersionGuard(c, record.revision);
+    if (versionGuard) return versionGuard;
 
     const parsedType = ContentTypeSchema.safeParse(record.draft.targetType);
     if (!parsedType.success || record.kind !== 'content') {

@@ -189,8 +189,9 @@ describe('Fase 1.3 & 1.4 — Clone Git local, validação Zod, GitHub App e aber
 
       // Escritor não pode publicar PR (403)
       expect(
-        (await req(`/api/drafts/${draft.id}/publish`, TEST_EMAILS.escritor, 'POST'))
-          .status,
+        (await req(`/api/drafts/${draft.id}/publish`, TEST_EMAILS.escritor, 'POST', {
+          expectedVersion: 1,
+        })).status,
       ).toBe(403);
 
       // 5. Publicação via PR exige `in_review` (Issue #39): webmaster envia para revisão primeiro
@@ -207,6 +208,7 @@ describe('Fase 1.3 & 1.4 — Clone Git local, validação Zod, GitHub App e aber
         `/api/drafts/${draft.id}/publish`,
         TEST_EMAILS.webmaster,
         'POST',
+        { expectedVersion: 1 },
       );
       expect(pubRes.status).toBe(200);
       const pubJson = (await pubRes.json()) as {

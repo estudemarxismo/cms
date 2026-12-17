@@ -54,7 +54,7 @@ import {
 } from './components/forms/index.js';
 import { ToastProvider, useToast } from './components/ToastProvider.js';
 import { PublishFeedbackBanner, PublishProgressBanner } from './components/SiteCatalogFeedback.js';
-import { ApiError, DRAFTS_PAGE_SIZE, cmsApi, describePublishError, onAuthFailure, type DraftListItem } from './lib/api.js';
+import { ApiError, DRAFTS_PAGE_SIZE, cmsApi, describePublishError, onAuthFailure, resolvePublishExpectedVersion, type DraftListItem } from './lib/api.js';
 import {
   canEditDraftContent,
   canPublishDraftViaPr,
@@ -604,7 +604,10 @@ function AppShell() {
     setPublishAttempt(null);
     setDashboardError(null);
     try {
-      const res = await cmsApi.publishDraft(draft.id);
+      // ADR-0010a — concorrência otimista: enviamos a versão da revisão carregada
+      // (a linha da lista já traz `version`; se faltar no payload, o helper lê no fetch).
+      const expectedVersion = await resolvePublishExpectedVersion(draft.id, draft.version);
+      const res = await cmsApi.publishDraft(draft.id, expectedVersion);
       // `pr_open` não é mais `in_review`: o item sai da Fila de Revisão. Nas demais
       // seções mantemos a linha visível já com o status/badge atualizados + link.
       setDrafts((prev) =>

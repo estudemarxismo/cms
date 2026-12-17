@@ -142,6 +142,7 @@ describe('Issue #39 — máquina de estados inviolável (publish / PATCH / pages
       // (a) revisor tenta publicar rascunho ainda em `draft` -> 409 INVALID_STATUS_TRANSITION
       const publishDraft = await h.req(`/api/drafts/${draft.id}/publish`, REVISOR, {
         method: 'POST',
+        body: { expectedVersion: 1 },
       });
       expect(publishDraft.status).toBe(409);
       const publishDraftBody = await h.json<{ error: string; message: string }>(publishDraft);
@@ -163,6 +164,7 @@ describe('Issue #39 — máquina de estados inviolável (publish / PATCH / pages
 
       const publishChangesRequested = await h.req(`/api/drafts/${draft.id}/publish`, REVISOR, {
         method: 'POST',
+        body: { expectedVersion: 1 },
       });
       expect(publishChangesRequested.status).toBe(409);
       expect(
@@ -175,7 +177,10 @@ describe('Issue #39 — máquina de estados inviolável (publish / PATCH / pages
       expect((await h.transition(draft.id, ESCRITOR, 'in_review')).status).toBe(200);
       expect((await h.transition(draft.id, REVISOR, 'published')).status).toBe(200);
       expect(
-        (await h.req(`/api/drafts/${draft.id}/publish`, REVISOR, { method: 'POST' })).status,
+        (await h.req(`/api/drafts/${draft.id}/publish`, REVISOR, {
+          method: 'POST',
+          body: { expectedVersion: 1 },
+        })).status,
       ).toBe(409);
       expect(h.createPullRequest).not.toHaveBeenCalled();
     } finally {
@@ -195,7 +200,10 @@ describe('Issue #39 — máquina de estados inviolável (publish / PATCH / pages
       expect((await h.transition(draft.id, ESCRITOR, 'in_review')).status).toBe(200);
 
       // Revisor publica: fluxo existente segue verde
-      const publishRes = await h.req(`/api/drafts/${draft.id}/publish`, REVISOR, { method: 'POST' });
+      const publishRes = await h.req(`/api/drafts/${draft.id}/publish`, REVISOR, {
+        method: 'POST',
+        body: { expectedVersion: 1 },
+      });
       expect(publishRes.status).toBe(200);
       const publishBody = await h.json<{
         published: boolean;
@@ -217,6 +225,7 @@ describe('Issue #39 — máquina de estados inviolável (publish / PATCH / pages
       // Republicação idempotente do mesmo branch/PR a partir de `pr_open` continua permitida
       const republishRes = await h.req(`/api/drafts/${draft.id}/publish`, REVISOR, {
         method: 'POST',
+        body: { expectedVersion: 1 },
       });
       expect(republishRes.status).toBe(200);
       expect(h.createPullRequest).toHaveBeenCalledTimes(2);
@@ -426,7 +435,10 @@ describe('Issue #39 — máquina de estados inviolável (publish / PATCH / pages
       const draft = ((await createRes.json()) as { draft: Draft }).draft;
 
       // Status inválido -> 409 mesmo sem publicador configurado
-      const invalid = await req(`/api/drafts/${draft.id}/publish`, WEBMASTER, { method: 'POST' });
+      const invalid = await req(`/api/drafts/${draft.id}/publish`, WEBMASTER, {
+        method: 'POST',
+        body: { expectedVersion: 1 },
+      });
       expect(invalid.status).toBe(409);
       expect(((await invalid.json()) as { error: string }).error).toBe('INVALID_STATUS_TRANSITION');
 
@@ -439,6 +451,7 @@ describe('Issue #39 — máquina de estados inviolável (publish / PATCH / pages
 
       const notConfigured = await req(`/api/drafts/${draft.id}/publish`, WEBMASTER, {
         method: 'POST',
+        body: { expectedVersion: 1 },
       });
       expect(notConfigured.status).toBe(503);
       expect(((await notConfigured.json()) as { error: string }).error).toBe(

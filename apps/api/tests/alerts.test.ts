@@ -425,7 +425,7 @@ describe('#59 — publish (integração)', () => {
     const ctx = await setupApp({ siteRepo, githubClient: createGitHubClient(), alert: sink });
     try {
       const id = await ctx.createInReviewGlossario('alerta-astro-quebrado');
-      const res = await ctx.req(`/api/drafts/${id}/publish`, 'POST');
+      const res = await ctx.req(`/api/drafts/${id}/publish`, 'POST', { expectedVersion: 1 });
       expect(res.status).toBe(422);
       expect(notify).toHaveBeenCalledTimes(1);
       expect(notify).toHaveBeenCalledWith(
@@ -459,12 +459,12 @@ describe('#59 — publish (integração)', () => {
     const ctx = await setupApp({ alert: sink });
     try {
       const id = await ctx.createInReviewGlossario('alerta-publisher-off');
-      const first = await ctx.req(`/api/drafts/${id}/publish`, 'POST');
+      const first = await ctx.req(`/api/drafts/${id}/publish`, 'POST', { expectedVersion: 1 });
       expect(first.status).toBe(503);
       expect(fetchFn).toHaveBeenCalledTimes(1);
 
       clock += 1_000; // dentro do cooldown
-      const second = await ctx.req(`/api/drafts/${id}/publish`, 'POST');
+      const second = await ctx.req(`/api/drafts/${id}/publish`, 'POST', { expectedVersion: 1 });
       expect(second.status).toBe(503);
       expect(fetchFn).toHaveBeenCalledTimes(1); // deduplicado
     } finally {
@@ -478,7 +478,7 @@ describe('#59 — publish (integração)', () => {
     const ctx = await setupApp({ siteRepo, githubClient: createGitHubClient(), alert: sink });
     try {
       const id = await ctx.createInReviewGlossario('alerta-publish-ok');
-      const res = await ctx.req(`/api/drafts/${id}/publish`, 'POST');
+      const res = await ctx.req(`/api/drafts/${id}/publish`, 'POST', { expectedVersion: 1 });
       expect(res.status).toBe(200);
       expect(notify).not.toHaveBeenCalled();
     } finally {

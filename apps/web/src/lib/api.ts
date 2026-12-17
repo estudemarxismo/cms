@@ -227,6 +227,10 @@ const PUBLISH_FRIENDLY_MESSAGES: Record<string, string> = {
   MEDIA_VALIDATION_ERROR:
     'Há pendências de mídia que impedem a publicação. Corrija e publique novamente.',
   DRAFT_NOT_FOUND: 'Rascunho não encontrado — ele pode ter sido removido ou arquivado.',
+  // ADR-0010a — concorrência otimista: a revisão mudou desde que a aba carregou.
+  // Nada foi enviado ao repositório; recarregar a versão e republicar resolve.
+  STALE_DRAFT:
+    'Este rascunho foi modificado em outra aba ou por outro colaborador depois que você o carregou. Recarregue a versão e publique novamente — nada foi enviado ao repositório.',
 };
 
 /** Mensagem amigável + detalhes acionáveis de um erro de publicação. */
@@ -281,6 +285,37 @@ export function describePublishError(error: ApiError): PublishErrorInfo {
     message: PUBLISH_FRIENDLY_MESSAGES[error.code] ?? error.message,
     details: extractPublishErrorDetails(error),
   };
+}
+
+/**
+ * Resolve a versão da revisão a enviar no `expectedVersion` do publish (ADR-0010a).
+ *
+ * A tela já tem a revisão carregada (`Draft.version`, hidratado pelo backend); quando
+ * ela não vier no payload, lê a versão no fetch do rascunho — o contrato do publish
+ * exige o campo (sem ele a rota responde 400 `VALIDATION_ERROR`).
+ *
+ * @param draftId Id da revisão a publicar.
+ * @param loadedVersion Versão já carregada na tela (quando disponível).
+ * @returns A versão da revisão a declarar como "carregada" no publish.
+ * @throws {ApiError} Quando a versão não pode ser determinada (o rascunho precisa ser recarregado).
+ */
+export async function resolvePublishExpectedVersion(
+  draftId: string,
+  loadedVersion?: number,
+): Promise<number> {
+  if (typeof loadedVersion === 'number' && Number.isInteger(loadedVersion) && loadedVersion > 0) {
+    return loadedVersion;
+  }
+
+  const { draft } = await cmsApi.getDraft(draftId);
+  if (typeof draft.version !== 'number' || !Number.isInteger(draft.version) || draft.version <= 0) {
+    throw new ApiError(
+      500,
+      'DRAFT_VERSION_UNAVAILABLE',
+      'Não foi possível ler a versão da revisão para publicar. Recarregue o rascunho e tente novamente.',
+    );
+  }
+  return draft.version;
 }
 
 /**
@@ -439,14 +474,20 @@ export const cmsApi = {
     requestJson<{ draft: Draft }>(`/api/drafts/${id}/restore`, {
       method: 'POST',
     }),
-  publishDraft: (id: string) =>
+  publishDraft: (id: string, expectedVersion: number) =>
     requestJson<{
       published: boolean;
       branchName: string;
       relativePath: string;
       commitSha: string;
       pr: { number: number; url: string };
-    }>(`/api/drafts/${id}/publish`, { method: 'POST' }),
+    }>(`/api/drafts/${id}/publish`, {
+      method: 'POST',
+      // ADR-0010a — concorrência otimista: o servidor compara a versão que o cliente
+      // carregou com a versão atual da revisão e recusa (409 `STALE_DRAFT`) quando a
+      // aba está desatualizada. Sem o campo a rota responde 400 `VALIDATION_ERROR`.
+      body: JSON.stringify({ expectedVersion }),
+    }),
 
   /**
    * Dispara o sync do acervo publicado (`POST /api/site/sync`).

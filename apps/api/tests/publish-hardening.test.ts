@@ -301,7 +301,7 @@ describe('#45 — astro check no publish (ON por padrão)', () => {
     const ctx = await setupApp({ siteRepo: fake.service });
     try {
       const id = await ctx.createInReviewGlossario('mais-valia-padrao');
-      const res = await ctx.req(`/api/drafts/${id}/publish`, 'POST');
+      const res = await ctx.req(`/api/drafts/${id}/publish`, 'POST', { expectedVersion: 1 });
       expect(res.status).toBe(200);
       expect(fake.spies.commitAndPushBranch).toHaveBeenCalledOnce();
       const call = fake.spies.commitAndPushBranch.mock.calls[0][0] as { runAstroCheck?: boolean };
@@ -316,7 +316,7 @@ describe('#45 — astro check no publish (ON por padrão)', () => {
     const ctx = await setupApp({ siteRepo: fake.service, runAstroCheck: false });
     try {
       const id = await ctx.createInReviewGlossario('mais-valia-desligado');
-      const res = await ctx.req(`/api/drafts/${id}/publish`, 'POST');
+      const res = await ctx.req(`/api/drafts/${id}/publish`, 'POST', { expectedVersion: 1 });
       expect(res.status).toBe(200);
       const call = fake.spies.commitAndPushBranch.mock.calls[0][0] as { runAstroCheck?: boolean };
       expect(call.runAstroCheck).toBe(false);
@@ -334,7 +334,7 @@ describe('#45 — astro check no publish (ON por padrão)', () => {
     const ctx = await setupApp({ siteRepo: fake.service });
     try {
       const id = await ctx.createInReviewGlossario('mais-valia-quebrado');
-      const res = await ctx.req(`/api/drafts/${id}/publish`, 'POST');
+      const res = await ctx.req(`/api/drafts/${id}/publish`, 'POST', { expectedVersion: 1 });
       expect(res.status).toBe(422);
       const body = (await res.json()) as { error: string; outputSummary?: string };
       expect(body.error).toBe('ASTRO_CHECK_FAILED');
@@ -369,7 +369,7 @@ describe('#45 — webhook GitHub (merge → published)', () => {
     const ctx = await setupApp({ siteRepo: fake.service });
     try {
       const id = await ctx.createInReviewGlossario('mais-valia-webhook');
-      const publish = await ctx.req(`/api/drafts/${id}/publish`, 'POST');
+      const publish = await ctx.req(`/api/drafts/${id}/publish`, 'POST', { expectedVersion: 1 });
       expect(publish.status).toBe(200);
       const publishBody = (await publish.json()) as { branchName: string };
       expect(publishBody.branchName).toBe('editorial/glossario-mais-valia-webhook');
@@ -436,7 +436,7 @@ describe('#45 — webhook GitHub (merge → published)', () => {
     const ctx = await setupApp({ siteRepo: fake.service });
     try {
       const id = await ctx.createInReviewGlossario('mais-valia-sem-poda');
-      await ctx.req(`/api/drafts/${id}/publish`, 'POST');
+      await ctx.req(`/api/drafts/${id}/publish`, 'POST', { expectedVersion: 1 });
 
       const body = prMergedBody(123, 'feature/nao-editorial');
       const res = await ctx.app.request('/api/webhooks/github', {
@@ -535,7 +535,7 @@ describe('P0 — publish grava commit_sha de repo sha256 (formato de objeto sha2
     const ctx = await setupApp({ siteRepo: fake.service });
     try {
       const id = await ctx.createInReviewGlossario('commit-sha256-objeto');
-      const res = await ctx.req(`/api/drafts/${id}/publish`, 'POST');
+      const res = await ctx.req(`/api/drafts/${id}/publish`, 'POST', { expectedVersion: 1 });
       expect(res.status).toBe(200);
       const body = (await res.json()) as { published: boolean; commitSha: string };
       expect(body.published).toBe(true);
@@ -565,7 +565,7 @@ describe('P0 — push rejeitado no publish: 409/502 acionável (nunca 500 genér
     const ctx = await setupApp({ siteRepo: fake.service });
     try {
       const id = await ctx.createInReviewGlossario('branch-conflito');
-      const res = await ctx.req(`/api/drafts/${id}/publish`, 'POST');
+      const res = await ctx.req(`/api/drafts/${id}/publish`, 'POST', { expectedVersion: 1 });
       expect(res.status).toBe(409);
       const body = (await res.json()) as {
         error: string;
@@ -601,7 +601,7 @@ describe('P0 — push rejeitado no publish: 409/502 acionável (nunca 500 genér
     const ctx = await setupApp({ siteRepo: fake.service });
     try {
       const id = await ctx.createInReviewGlossario('push-negado');
-      const res = await ctx.req(`/api/drafts/${id}/publish`, 'POST');
+      const res = await ctx.req(`/api/drafts/${id}/publish`, 'POST', { expectedVersion: 1 });
       expect(res.status).toBe(502);
       const body = (await res.json()) as { error: string; message: string; subcode?: string };
       expect(body.error).toBe('PUBLISH_GIT_PUSH_DENIED');
@@ -624,7 +624,7 @@ describe('P0 — push rejeitado no publish: 409/502 acionável (nunca 500 genér
     const ctx = await setupApp({ siteRepo: fake.service });
     try {
       const id = await ctx.createInReviewGlossario('push-desconhecido');
-      const res = await ctx.req(`/api/drafts/${id}/publish`, 'POST');
+      const res = await ctx.req(`/api/drafts/${id}/publish`, 'POST', { expectedVersion: 1 });
       expect(res.status).toBe(500);
       expect(((await res.json()) as { error: string }).error).toBe('INTERNAL_ERROR');
     } finally {
