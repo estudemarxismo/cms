@@ -197,6 +197,16 @@ CMS estiver em beta — ver
 
 <!-- Correções de bugs. -->
 
+- **"Meus Rascunhos" listava o acervo publicado** (`GET /api/drafts`): sem um
+  `status` explícito (ou com `?status=all`, o rótulo "Todos os ativos" da UI) a
+  listagem não aplicava filtro algum e devolvia os espelhos `published` criados
+  por `syncSiteCatalogToDatabase` — a tela do estúdio exibia os itens do acervo
+  com badge "Publicado". Agora o default filtra os **status ATIVOS**
+  (`draft`, `in_review`, `changes_requested`); `published` e `archived` só
+  aparecem com filtro explícito (`?status=published` / `?status=archived`) e as
+  visões de lixeira (`onlyDeleted`/`includeDeleted`) permanecem inalteradas
+  (`apps/api/src/routes/drafts.ts`, `apps/api/src/services/content-repository.ts`).
+
 ### Security
 
 <!-- Correções de vulnerabilidade / endurecimento. -->

@@ -49,6 +49,14 @@ import type { AppEnv } from '../types.js';
 
 const OPEN_WORKFLOW_STATUSES = ['draft', 'in_review', 'changes_requested', 'pr_open'] as const;
 
+/**
+ * Status "**ativos**" da tela "Meus Rascunhos": rascunhos ainda no estúdio,
+ * antes de revisão/publicação. NÃO inclui `published` (acervo espelhado do site,
+ * criado por `syncSiteCatalogToDatabase`) nem `archived`/`pr_open`. É o filtro
+ * default de `GET /api/drafts` quando nenhum `status` é informado.
+ */
+const ACTIVE_DRAFT_STATUSES = ['draft', 'in_review', 'changes_requested'] as const;
+
 // Transação serializada de `revision_number` (Etapa 0.5 / Issue #40) agora usa o
 // helper compartilhado `withTransaction` (Etapa 0.3 / Issue #38), que generaliza
 // o padrão `BEGIN IMMEDIATE … COMMIT/ROLLBACK` + fila in-process para TODOS os
@@ -122,8 +130,13 @@ export function createDraftsRouter(db: CmsDatabase) {
     const includeDeletedParam = c.req.query('includeDeleted');
     const onlyDeletedParam = c.req.query('onlyDeleted');
 
+    const includeDeleted = includeDeletedParam === 'true';
+    const onlyDeleted = onlyDeletedParam === 'true';
+
     let status: EditorialStatus | undefined;
-    if (statusParam) {
+    // `all` é o rótulo "Todos os ativos" da UI: tratado como AUSÊNCIA de status
+    // (nunca como um valor inválido), caindo no filtro default de status ativos.
+    if (statusParam && statusParam !== 'all') {
       const parsedStatus = EditorialStatusSchema.safeParse(statusParam);
       if (!parsedStatus.success) {
         return c.json({ error: 'INVALID_FILTER', message: 'Status inválido.' }, 400);
@@ -140,14 +153,24 @@ export function createDraftsRouter(db: CmsDatabase) {
       targetType = parsedType.data;
     }
 
+    // Semântica "ativos" (fix "Meus Rascunhos lista acervo publicado"): sem um
+    // `status` explícito (ou com `all`), a listagem devolve APENAS rascunhos
+    // ativos — `draft`/`in_review`/`changes_requested` — e jamais os espelhos
+    // `published` do acervo. `published`/`archived` só aparecem com filtro
+    // explícito (`?status=published` etc.). As visões de lixeira
+    // (`onlyDeleted`/`includeDeleted`) listam tudo, ignorando este default.
+    const statuses: readonly EditorialStatus[] | undefined =
+      status || onlyDeleted || includeDeleted ? undefined : ACTIVE_DRAFT_STATUSES;
+
     const drafts = await listDraftsFiltered(
       db,
       {
         authorId: user.role === 'escritor' || mineParam === 'true' ? user.id : undefined,
         status,
+        statuses,
         targetType,
-        onlyDeleted: onlyDeletedParam === 'true',
-        includeDeleted: includeDeletedParam === 'true',
+        onlyDeleted,
+        includeDeleted,
       },
       parsePagination(c),
     );

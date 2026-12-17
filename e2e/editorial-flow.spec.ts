@@ -266,14 +266,25 @@ test('(a–f) fluxo editorial: login → criar → editar → revisar → public
   };
   expect(webhookBody).toMatchObject({ handled: true, status: 'published', branchPruned: true });
 
-  // ── Verificação final na UI: escritor vê o conteúdo como PUBLICADO ────────
+  // ── Verificação final: após o merge, o conteúdo sai do estúdio. A tela
+  //    "Meus Rascunhos" (default = status ATIVOS) NÃO deve mais listá-lo; ele só
+  //    aparece com filtro explícito `?status=published`. ─────────────────────
   await logout(page);
   await loginAs(page, E2E_WRITER.name);
   await expect(page.getByRole('heading', { name: 'Meus Rascunhos' })).toBeVisible();
 
-  const publishedRow = page.getByTestId(`draft-row-${draftId}`);
-  await expect(publishedRow).toContainText(DRAFT_TITLE);
-  await expect(publishedRow).toContainText('Publicado');
+  // Fix "Meus Rascunhos lista acervo publicado": o default ativo exclui o publicado.
+  await expect(page.getByTestId(`draft-row-${draftId}`)).toHaveCount(0);
+
+  // Contrato do endpoint confirmado ponta a ponta: o rascunho do autor está
+  // `published` e é acessível apenas com o filtro explícito correspondente.
+  const publishedListRes = await page.request.get('/api/drafts?mine=true&status=published');
+  expect(publishedListRes.status()).toBe(200);
+  const publishedList = (await publishedListRes.json()) as {
+    drafts: Array<{ id: string; status: string }>;
+  };
+  const publishedItem = publishedList.drafts.find((item) => item.id === draftId);
+  expect(publishedItem?.status).toBe('published');
 
   // Histórico editorial (leitura autenticada) fecha o ciclo com rastreabilidade.
   const historyRes = await page.request.get(`/api/drafts/${draftId}/history`);

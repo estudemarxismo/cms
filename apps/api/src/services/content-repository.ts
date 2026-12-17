@@ -1844,7 +1844,13 @@ export async function listDraftsFiltered(
   db: CmsDatabase,
   filters: {
     authorId?: string;
+    /** Filtra por um único `workflow_status` (filtro explícito `?status=`). */
     status?: EditorialStatus;
+    /**
+     * Filtra por um conjunto de `workflow_status` (ex.: os status ATIVOS da tela
+     * "Meus Rascunhos"). Tem precedência sobre `status` quando ambos vêm preenchidos.
+     */
+    statuses?: readonly EditorialStatus[];
     targetType?: DraftTargetType;
     onlyDeleted?: boolean;
     includeDeleted?: boolean;
@@ -1862,7 +1868,11 @@ export async function listDraftsFiltered(
     if (filters.onlyDeleted) conds.push(isNotNull(contentRevisions.deletedAt));
     else if (!filters.includeDeleted) conds.push(isNull(contentRevisions.deletedAt));
     if (filters.authorId) conds.push(eq(contentRevisions.createdBy, filters.authorId));
-    if (filters.status) conds.push(eq(contentRevisions.workflowStatus, filters.status));
+    if (filters.statuses && filters.statuses.length > 0) {
+      conds.push(inArray(contentRevisions.workflowStatus, [...filters.statuses]));
+    } else if (filters.status) {
+      conds.push(eq(contentRevisions.workflowStatus, filters.status));
+    }
     if (filters.targetType && isContentType(filters.targetType)) {
       conds.push(eq(contentItems.contentType, filters.targetType));
     }
@@ -1901,7 +1911,11 @@ export async function listDraftsFiltered(
       if (filters.onlyDeleted) conds.push(isNotNull(pageRevisions.deletedAt));
       else if (!filters.includeDeleted) conds.push(isNull(pageRevisions.deletedAt));
       if (filters.authorId) conds.push(eq(pageRevisions.createdBy, filters.authorId));
-      if (filters.status) conds.push(eq(pageRevisions.workflowStatus, filters.status));
+      if (filters.statuses && filters.statuses.length > 0) {
+        conds.push(inArray(pageRevisions.workflowStatus, [...filters.statuses]));
+      } else if (filters.status) {
+        conds.push(eq(pageRevisions.workflowStatus, filters.status));
+      }
 
       const ids = (
         await db

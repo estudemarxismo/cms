@@ -208,9 +208,11 @@ describe('Fase 1.2 — SQLite/Drizzle: usuários, rascunhos, revisões e auditor
       expect(actions).toContain('draft.updated');
       expect(actions.filter((a) => a === 'draft.status_changed')).toHaveLength(5);
 
-      // Listagem inclui criador, último editor e último revisor resolvidos por nome
+      // Listagem inclui criador, último editor e último revisor resolvidos por nome.
+      // O rascunho já está `published`, então precisa de filtro explícito —
+      // a listagem default só devolve status ATIVOS.
       const enrichedList = (await (
-        await req('/api/drafts', 'revisor@estudemarxismo.test')
+        await req('/api/drafts?status=published', 'revisor@estudemarxismo.test')
       ).json()) as { drafts: Draft[] };
       const enriched = enrichedList.drafts.find((item) => item.id === draft.id)!;
       expect(enriched.authorName).toBe('Escritor Um');
@@ -469,6 +471,84 @@ describe('Fase 1.2 — SQLite/Drizzle: usuários, rascunhos, revisões e auditor
         await req('/api/drafts?limit=9999', 'webmaster@estudemarxismo.test')
       ).json()) as { drafts: unknown[] };
       expect(clamped.drafts).toHaveLength(5);
+    } finally {
+      close();
+    }
+  });
+
+  // Fix "Meus Rascunhos lista acervo publicado": o filtro default de
+  // `GET /api/drafts` deve devolver apenas status ATIVOS
+  // (draft/in_review/changes_requested), nunca os espelhos `published`.
+  it('lista apenas status ATIVOS por padrão (sem status / status=all) e só devolve published com filtro explícito', async () => {
+    const { close, req } = createMockAuthApp();
+    try {
+      // Dois conteúdos do webmaster: um permanece rascunho ativo, o outro é publicado.
+      const ativoRes = await req('/api/drafts', 'webmaster@estudemarxismo.test', {
+        method: 'POST',
+        body: { targetType: 'textos', slug: 'ativo-padrao', title: 'Rascunho Ativo' },
+      });
+      const aPublicarRes = await req('/api/drafts', 'webmaster@estudemarxismo.test', {
+        method: 'POST',
+        body: { targetType: 'textos', slug: 'publicado-padrao', title: 'Rascunho a Publicar' },
+      });
+      const ativo = ((await ativoRes.json()) as { draft: Draft }).draft;
+      const aPublicar = ((await aPublicarRes.json()) as { draft: Draft }).draft;
+      expect(ativo.status).toBe('draft');
+
+      // draft -> in_review -> published (transições permitidas ao webmaster).
+      expect(
+        (
+          await req(`/api/drafts/${aPublicar.id}/status`, 'webmaster@estudemarxismo.test', {
+            method: 'POST',
+            body: { status: 'in_review' },
+          })
+        ).status,
+      ).toBe(200);
+      const publishedRes = await req(
+        `/api/drafts/${aPublicar.id}/status`,
+        'webmaster@estudemarxismo.test',
+        { method: 'POST', body: { status: 'published' } },
+      );
+      expect(publishedRes.status).toBe(200);
+      expect(((await publishedRes.json()) as { draft: Draft }).draft.status).toBe('published');
+
+      // 1) Sem `status` → só ativos; o publicado NÃO aparece (núcleo do bug).
+      const defaultList = (await (
+        await req('/api/drafts', 'webmaster@estudemarxismo.test')
+      ).json()) as { drafts: Draft[] };
+      const defaultIds = defaultList.drafts.map((d) => d.id);
+      expect(defaultIds).toContain(ativo.id);
+      expect(defaultIds).not.toContain(aPublicar.id);
+      expect(
+        defaultList.drafts.every((d) =>
+          ['draft', 'in_review', 'changes_requested'].includes(d.status),
+        ),
+      ).toBe(true);
+
+      // 2) `status=all` (rótulo "Todos os ativos" da UI) → mesmo comportamento.
+      const allList = (await (
+        await req('/api/drafts?status=all', 'webmaster@estudemarxismo.test')
+      ).json()) as { drafts: Draft[] };
+      const allIds = allList.drafts.map((d) => d.id);
+      expect(allIds).toContain(ativo.id);
+      expect(allIds).not.toContain(aPublicar.id);
+
+      // 3) `status=published` explícito → o publicado aparece; o ativo, não.
+      const publishedList = (await (
+        await req('/api/drafts?status=published', 'webmaster@estudemarxismo.test')
+      ).json()) as { drafts: Draft[] };
+      const publishedIds = publishedList.drafts.map((d) => d.id);
+      expect(publishedIds).toContain(aPublicar.id);
+      expect(publishedIds).not.toContain(ativo.id);
+
+      // 4) `includeDeleted` continua funcionando: a visão (inclusive lixeira)
+      //    ignora o default de ativos e volta a listar o publicado.
+      const includeDeletedList = (await (
+        await req('/api/drafts?includeDeleted=true', 'webmaster@estudemarxismo.test')
+      ).json()) as { drafts: Draft[] };
+      const incIds = includeDeletedList.drafts.map((d) => d.id);
+      expect(incIds).toContain(ativo.id);
+      expect(incIds).toContain(aPublicar.id);
     } finally {
       close();
     }
