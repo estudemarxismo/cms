@@ -15,6 +15,22 @@ Este diretório reúne as definições globais consolidadas de arquitetura, mode
 | [mutation-testing.md](./mutation-testing.md) | **Mutation testing spot** (Fase 6 / `#72`): configuração do Stryker (vitest runner via `npx`, sem devDependency), como rodar (`npm run test:mutation`), scores por arquivo, thresholds no baseline medido e triagem dos sobreviventes. |
 | [RECONSTRUCAO.md](./RECONSTRUCAO.md) | Guia de reconstrução do CMS **do zero ao deploy**: pré-requisitos, setup local, tabela de envs, estrutura, fluxo Git/PR, autenticação, deploy e troubleshooting. |
 
+## Handoffs por fase (encerramento)
+
+Documentos de **encerramento de bloco**: escopo `issue → entrega (SHA) → evidência`, decisões (ADRs),
+operações de produção, pendências e como verificar. Índice completo em
+[`handoffs/README.md`](./handoffs/README.md).
+
+| Bloco | Handoff |
+| :--- | :--- |
+| Fase 0 — Fundação & Infraestrutura | [`handoffs/HANDOFF_FASE_0_FUNDACAO_E_INFRA.md`](./handoffs/HANDOFF_FASE_0_FUNDACAO_E_INFRA.md) |
+| Etapa 0 — Contratos & Fundação | [`handoffs/HANDOFF_ETAPA_0_CONTRATOS_E_FUNDACAO.md`](./handoffs/HANDOFF_ETAPA_0_CONTRATOS_E_FUNDACAO.md) |
+| Fase 2.5 — Análise e Modelagem de Dados | [`handoffs/HANDOFF_FASE_2_5_MODELAGEM_DE_DADOS.md`](./handoffs/HANDOFF_FASE_2_5_MODELAGEM_DE_DADOS.md) |
+| Fase 2.6 — UX de Formulários | [`handoffs/HANDOFF_FASE_2_6_UX_DE_FORMULARIOS.md`](./handoffs/HANDOFF_FASE_2_6_UX_DE_FORMULARIOS.md) |
+| Fase 4 — Hardening, Backups & Go-Live | [`handoffs/HANDOFF_FASE_4_HARDENING_E_GOLIVE.md`](./handoffs/HANDOFF_FASE_4_HARDENING_E_GOLIVE.md) |
+| Fase 6 — Excelência | [`handoffs/HANDOFF_FASE_6_EXCELENCIA.md`](./handoffs/HANDOFF_FASE_6_EXCELENCIA.md) |
+| Onda de Produção 17/12 | [`handoffs/HANDOFF_ONDA_PRODUCAO_17_12.md`](./handoffs/HANDOFF_ONDA_PRODUCAO_17_12.md) |
+
 ## Runbooks (operação)
 
 Procedimentos **executáveis por quem não escreveu o código**: pré-requisitos → passos com comandos literais → como saber que deu certo → rollback → quem chamar. Fase 6 / issue **#67**.
