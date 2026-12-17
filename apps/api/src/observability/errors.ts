@@ -26,7 +26,7 @@ import { HTTPException } from 'hono/http-exception';
 import type { ContentfulStatusCode } from 'hono/utils/http-status';
 import type { User } from '@estudemarxismo/shared';
 import { isTransactionActive, recordAuditLog, type CmsDatabase } from '../db/client.js';
-import { AstroCheckError, RegistryAuthError } from '../git/site-repo.js';
+import { AstroCheckError, GitPushError, RegistryAuthError } from '../git/site-repo.js';
 import { ContentValidationError } from '../git/serializer.js';
 import { MediaPublishError } from '../services/media-publish.js';
 import type { AppEnv } from '../types.js';
@@ -104,11 +104,51 @@ export function describeError(error: unknown): ErrorDescriptor {
     };
   }
 
+  if (error instanceof GitPushError) {
+    // `git push` do publish rejeitado: permissão do App (502) ou branch divergente
+    // (409). Nunca um 500 "Erro interno inesperado" para um caso acionável.
+    return describeGitPushError(error);
+  }
+
   return {
     status: 500,
     code: 'INTERNAL_ERROR',
     message: 'Erro interno inesperado no CMS. Consulte os logs do servidor pelo request id.',
     extra: {},
+  };
+}
+
+/**
+ * Traduz uma falha de push (`GitPushError`) para o contrato de erro da API.
+ *
+ * - `BRANCH_CONFLICT` → **409 `PUBLISH_BRANCH_CONFLICT`** (branch editorial divergente,
+ *   acionável: retry/limpeza — não é falha do servidor);
+ * - `PERMISSION_DENIED` → **502 `PUBLISH_GIT_PUSH_DENIED`** (App sem `Contents:
+ *   Read and write` no repo site);
+ * - `LEASE_UNAVAILABLE` → **502 `PUBLISH_GIT_PUSH_FAILED`** (não deu para ler o SHA
+ *   remoto; abortado sem sobrescrever).
+ *
+ * Exportada porque a rota de publish monta o mesmo corpo/status ao auditar e alertar
+ * (`resolveGitPushFailure`) — um único ponto de verdade do contrato HTTP.
+ *
+ * @param error Falha de push já classificada.
+ * @returns Descritor `{ status, code, message, extra }` do contrato da API.
+ */
+export function describeGitPushError(error: GitPushError): ErrorDescriptor {
+  if (error.subcode === 'BRANCH_CONFLICT') {
+    return {
+      status: 409,
+      code: 'PUBLISH_BRANCH_CONFLICT',
+      message: error.hint,
+      extra: { stage: 'push', subcode: error.subcode },
+    };
+  }
+  return {
+    status: 502,
+    code:
+      error.subcode === 'PERMISSION_DENIED' ? 'PUBLISH_GIT_PUSH_DENIED' : 'PUBLISH_GIT_PUSH_FAILED',
+    message: error.hint,
+    extra: { stage: 'push', subcode: error.subcode },
   };
 }
 

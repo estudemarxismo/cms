@@ -152,6 +152,27 @@ fora do catálogo — é o que torna uma referência "quebrada" detectável.
    basic <base64>"` (`buildGitAuthArgs`) por invocação, em vez de `https://x-access-token:***@…`.
    O token nunca é persistido em `.git/config` nem aparece em logs/argv da URL. A URL do remoto
    permanece limpa.
+6. **Push da `editorial/<slug>` com lease explícito (P0, 17/12).** A branch é **recriada a cada
+   publish** (o worktree parte de `main`), então o commit novo **não** é descendente do que já
+   está no remoto e o push exige `--force-with-lease`. O lease é **explícito**:
+   `buildPushArgs` monta `--force-with-lease=refs/heads/<branch>:<sha>`, com o `<sha>` lido por
+   `git ls-remote --heads <remote> <branch>` imediatamente antes (`readRemoteBranchSha`). Branch
+   **ausente** → push simples (criação; um push comum já recusa `non-fast-forward` se ela
+   aparecer na corrida). **Por que explícito:** `--force-with-lease` **sem** expectativa usa a ref
+   de rastreio do remoto, e o push usa uma **URL** (não um remote nomeado) — o git não resolve a
+   expectativa e rejeita o retry com `! [rejected] … (stale info)`, o que obrigava a limpeza manual
+   da branch órfã. Com o lease explícito o retry funciona **sem** limpeza manual e continua sem
+   sobrescrever trabalho alheio (se a branch mudar entre o `ls-remote` e o push, o git rejeita).
+   **Falha do `ls-remote` aborta** (`LEASE_UNAVAILABLE`) em vez de degradar para lease implícito.
+   **Contrato de erro do push** (nunca mais 500 genérico): `GitPushError` com subcódigo →
+   `BRANCH_CONFLICT` = **409 `PUBLISH_BRANCH_CONFLICT`** (`stale info`/`rejected`/`fetch first`/
+   `non-fast-forward`; nível `warn`, acionável por retry/limpeza); `PERMISSION_DENIED` = **502
+   `PUBLISH_GIT_PUSH_DENIED`** (`Write access to repository not granted`/403 — App sem *Contents:
+   Read and write*); `LEASE_UNAVAILABLE` = **502 `PUBLISH_GIT_PUSH_FAILED`**. Classificação em
+   `classifyGitPushFailure` (`apps/api/src/git/site-repo.ts`); contrato HTTP em
+   `describeGitPushError` (`apps/api/src/observability/errors.ts`). Cobertura em
+   `apps/api/tests/publish-branch-lease.test.ts` (retry contra remoto *bare* real + lease no argv +
+   classificação do stderr do incidente) e no `publish-hardening.test.ts` (409/502/500).
 
 **Configuração no GitHub App (ação do dono):** em *Settings → Developer settings → GitHub Apps →
 Webhook*, definir a **Webhook URL** `https://central.estudemarxismo.com.br/api/webhooks/github` e

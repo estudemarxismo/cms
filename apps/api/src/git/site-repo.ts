@@ -219,6 +219,165 @@ export function isRegistryAuthFailure(output: string): boolean {
 }
 
 /**
+ * Subcódigo estável de uma falha de `git push` do motor de publicação — é o que a
+ * rota de publish usa para escolher o **status HTTP** e o `code` do contrato.
+ *
+ * - `PERMISSION_DENIED` — o GitHub recusou a escrita (**403** / `Write access to
+ *   repository not granted`): o App está sem `Contents: Read and write` no repo site.
+ * - `BRANCH_CONFLICT` — o push foi rejeitado por divergência (`stale info`,
+ *   `rejected`, `fetch first`, `non-fast-forward`): nada foi sobrescrito.
+ * - `LEASE_UNAVAILABLE` — não foi possível ler o SHA atual da branch remota
+ *   (`git ls-remote`); o publish aborta em vez de cair para um lease implícito.
+ */
+export type GitPushSubcode = 'PERMISSION_DENIED' | 'BRANCH_CONFLICT' | 'LEASE_UNAVAILABLE';
+
+/**
+ * Mensagens **acionáveis** por subcódigo de falha de push (estáveis, sem detalhe
+ * volátil — o detalhe cru do git vai só para o log/auditoria).
+ */
+export const GIT_PUSH_HINT: Record<GitPushSubcode, string> = {
+  PERMISSION_DENIED:
+    'O GitHub recusou a escrita no repositório do site: o GitHub App está sem a permissão ' +
+    'Contents: Read and write. Ajuste Repository permissions → Contents do App, aceite a ' +
+    'permissão na instalação e publique novamente. Detalhes em docs/arquitetura-cms.md ' +
+    '(§ Motor de publicação endurecido).',
+  BRANCH_CONFLICT:
+    'A branch editorial remota divergiu da versão usada nesta publicação (outra publicação ' +
+    'alterou ou removeu o mesmo branch). Nada foi sobrescrito. Publique novamente para refazer ' +
+    'o push com o estado atual; se persistir, remova a branch editorial no repositório do site.',
+  LEASE_UNAVAILABLE:
+    'Não foi possível ler o estado atual da branch remota (git ls-remote) antes do push, então o ' +
+    'publish foi abortado para não sobrescrever trabalho alheio. Verifique a conectividade do CMS ' +
+    'com o GitHub e publique novamente.',
+};
+
+/**
+ * Falha **classificada** de `git push` do motor de publicação.
+ *
+ * Distinta de `AstroCheckError` (conteúdo/verificação) e de `RegistryAuthError`
+ * (credencial do registry npm): aqui a escrita no repositório do site falhou por
+ * **permissão** do App ou por **conflito de branch**. A rota de publish mapeia para
+ * **502 `PUBLISH_GIT_PUSH_DENIED`** / **502 `PUBLISH_GIT_PUSH_FAILED`** /
+ * **409 `PUBLISH_BRANCH_CONFLICT`** com o `hint` acionável — nunca um 500 genérico.
+ */
+export class GitPushError extends Error {
+  /** Subcódigo estável (ver `GitPushSubcode`). */
+  readonly subcode: GitPushSubcode;
+  /** Instrução acionável exibida ao operador (estável, sem detalhe volátil). */
+  readonly hint: string;
+  /** Detalhe técnico (saída crua do git), para o log/auditoria — nunca a resposta. */
+  readonly detail?: string;
+
+  constructor(subcode: GitPushSubcode, detail?: string) {
+    super(GIT_PUSH_HINT[subcode]);
+    this.name = 'GitPushError';
+    this.subcode = subcode;
+    this.hint = GIT_PUSH_HINT[subcode];
+    this.detail = detail;
+  }
+}
+
+/**
+ * Classifica a saída crua de um `git push` falho. Devolve `null` quando não há sinal
+ * conhecido (o chamador relança o erro original → 500), para não mascarar falhas
+ * desconhecidas como conflito.
+ *
+ * A ordem importa: um 403 de permissão pode vir acompanhado de `rejected`, então o
+ * sinal de permissão é avaliado primeiro.
+ *
+ * @param output stdout+stderr+mensagem do push.
+ * @returns `PERMISSION_DENIED`, `BRANCH_CONFLICT` ou `null`.
+ * @example
+ * ```ts
+ * classifyGitPushFailure('! [rejected] HEAD -> editorial/x (stale info)'); // 'BRANCH_CONFLICT'
+ * classifyGitPushFailure('remote: Write access to repository not granted.'); // 'PERMISSION_DENIED'
+ * ```
+ */
+export function classifyGitPushFailure(
+  output: string,
+): 'PERMISSION_DENIED' | 'BRANCH_CONFLICT' | null {
+  const text = output ?? '';
+  if (!text.trim()) return null;
+
+  const permissionDenied =
+    /write access to repository not granted/i.test(text) ||
+    /the requested url returned error:\s*403/i.test(text) ||
+    /remote:\s.*\b403\b/i.test(text);
+  if (permissionDenied) return 'PERMISSION_DENIED';
+
+  const conflict =
+    /stale info/i.test(text) ||
+    /\brejected\b/i.test(text) ||
+    /fetch first/i.test(text) ||
+    /non-fast-forward/i.test(text) ||
+    /failed to push some refs/i.test(text);
+  if (conflict) return 'BRANCH_CONFLICT';
+
+  return null;
+}
+
+/**
+ * Extrai o SHA de `git ls-remote --heads <remote> refs/heads/<branch>`.
+ *
+ * **Parse seguro:** a saída de um `ls-remote` de branch existente é `<sha>\t<ref>`;
+ * sem linha (branch ausente) → `null` (criação). Uma linha cujo primeiro campo não é
+ * um SHA de 40 (sha1) ou 64 (sha256 — o repo `site` é sha256) caracteres hex lança —
+ * nunca é tratado como "ausente", para não degradar um lease explícito em push cru.
+ *
+ * @param stdout Saída crua do `git ls-remote`.
+ * @returns O SHA atual do remoto, ou `null` se a branch não existe.
+ * @throws Error quando há uma linha com SHA inesperado.
+ */
+export function parseLsRemoteSha(stdout: string): string | null {
+  const first = stdout
+    .split('\n')
+    .map((line) => line.trim())
+    .find((line) => line.length > 0);
+  if (!first) return null;
+
+  const sha = first.split(/\s+/)[0] ?? '';
+  if (!/^[0-9a-f]{40}$/i.test(sha) && !/^[0-9a-f]{64}$/i.test(sha)) {
+    throw new Error(`git ls-remote devolveu um SHA inesperado: "${sha.slice(0, 64)}"`);
+  }
+  return sha;
+}
+
+/**
+ * Argumentos de `git push` do motor de publicação (`URL` limpa, sem token).
+ *
+ * A branch `editorial/*` é **recriada a cada publish** (o worktree parte de
+ * `baseBranch`), então o novo commit não é descendente do que já está no remoto → o
+ * push precisa de `--force-with-lease`. O lease é **explícito**
+ * (`<ref>:<sha-atual>`), com o SHA lido por `git ls-remote` imediatamente antes.
+ *
+ * Por que explícito e não implícito (bug de 17/12): `--force-with-lease` **sem**
+ * expectativa usa a ref de rastreio do remoto, e o push usa uma **URL** (não um
+ * remote nomeado) — o git não resolve a expectativa e recusa com
+ * `! [rejected] … (stale info)`. Com o lease explícito o retry funciona sem limpeza
+ * manual **e** continua sem sobrescrever trabalho alheio: se a branch mudar entre o
+ * `ls-remote` e o push, o git rejeita.
+ *
+ * Branch ausente (`currentRemoteSha === null`) → push simples: criar branch nova não
+ * sobrescreve nada, e um `push` comum já recusa `non-fast-forward` se ela aparecer na
+ * corrida.
+ *
+ * @param remoteUrl URL do remoto (limpa, sem token).
+ * @param branchName Branch de destino (`editorial/<tipo>-<slug>`).
+ * @param currentRemoteSha SHA atual de `refs/heads/<branchName>` (null = ausente).
+ * @returns argv de `git push` (sem os args globais de autenticação do `runGitRemote`).
+ */
+export function buildPushArgs(
+  remoteUrl: string,
+  branchName: string,
+  currentRemoteSha: string | null,
+): string[] {
+  const refspec = `HEAD:refs/heads/${branchName}`;
+  return currentRemoteSha
+    ? ['push', `--force-with-lease=refs/heads/${branchName}:${currentRemoteSha}`, remoteUrl, refspec]
+    : ['push', remoteUrl, refspec];
+}
+
+/**
  * Falha de um estágio da verificação do publish (`npm ci` ou `astro check`).
  *
  * `stage` distingue **install** de **check** no log (`site.deps.install_failed` vs
@@ -836,11 +995,10 @@ export class SiteRepoService {
         const commitSha = await this.runGit(['rev-parse', 'HEAD'], worktreeDir);
 
         // Push autenticado por header HTTP efêmero — o token NUNCA entra na URL
-        // nem é persistido em .git/config (Issue #45).
-        await this.runGitRemote(
-          ['push', '--force-with-lease', this.remoteUrl, `HEAD:refs/heads/${options.branchName}`],
-          worktreeDir,
-        );
+        // nem é persistido em .git/config (Issue #45). O lease é EXPLÍCITO: o SHA
+        // atual do branch remoto é lido por `ls-remote` antes do push (bug de 17/12:
+        // `--force-with-lease` implícito recusava retry com `stale info`).
+        await this.pushBranch(options.branchName, worktreeDir);
 
         return { commitSha, branchName: options.branchName };
       } finally {
@@ -852,6 +1010,55 @@ export class SiteRepoService {
         rmSync(worktreeDir, { recursive: true, force: true });
       }
     });
+  }
+
+  /**
+   * Lê o SHA atual de `refs/heads/<branch>` no remoto (`git ls-remote --heads`).
+   *
+   * `null` quando a branch ainda **não existe** (→ criação). Falha do `ls-remote` é
+   * **fatal** (`GitPushError` `LEASE_UNAVAILABLE`): sem o SHA não há lease explícito
+   * seguro, e cair para um `--force-with-lease` implícito é exatamente o bug de 17/12.
+   */
+  private async readRemoteBranchSha(branchName: string): Promise<string | null> {
+    let stdout: string;
+    try {
+      stdout = await this.runGitRemote(
+        ['ls-remote', '--heads', this.remoteUrl, `refs/heads/${branchName}`],
+        this.repoPath,
+      );
+    } catch (error) {
+      throw new GitPushError('LEASE_UNAVAILABLE', this.rawCommandText(error));
+    }
+    try {
+      return parseLsRemoteSha(stdout);
+    } catch (error) {
+      throw new GitPushError('LEASE_UNAVAILABLE', this.rawCommandText(error));
+    }
+  }
+
+  /**
+   * Push da branch do worktree para o remoto com **lease explícito** (ver
+   * `buildPushArgs`). Uma rejeição classificável vira `GitPushError`
+   * (`PERMISSION_DENIED`/`BRANCH_CONFLICT`); uma falha desconhecida relança o erro
+   * original (o boundary a trata como 500, sem mascará-la de conflito).
+   */
+  private async pushBranch(branchName: string, cwd: string): Promise<void> {
+    const currentRemoteSha = await this.readRemoteBranchSha(branchName);
+    try {
+      await this.runGitRemote(buildPushArgs(this.remoteUrl, branchName, currentRemoteSha), cwd);
+    } catch (error) {
+      const output = this.rawCommandText(error);
+      const subcode = classifyGitPushFailure(output);
+      // Log estruturado com o motivo cru do git (sem credenciais: a URL é limpa).
+      this.logger?.warn('site.publish.push_failed', {
+        branch: branchName,
+        subcode: subcode ?? 'UNCLASSIFIED',
+        remoteBranchExisted: currentRemoteSha !== null,
+        reason: output.slice(0, 500),
+      });
+      if (subcode) throw new GitPushError(subcode, output.slice(0, 1000));
+      throw error;
+    }
   }
 
   /**

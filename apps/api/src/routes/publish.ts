@@ -23,13 +23,16 @@ import { ContentValidationError, serializeContentEntry } from '../git/serializer
 import {
   AstroCheckError,
   EDITORIAL_BRANCH_PREFIX,
+  GitPushError,
   RegistryAuthError,
+  type GitPushSubcode,
   type SiteRepoService,
 } from '../git/site-repo.js';
 import { findDraftRecordById, recordRevisionEvent } from '../services/content-repository.js';
 import { canPublishViaPullRequest } from '../services/editorial-workflow.js';
 import { validateDraftRecordGraphIntegrity } from '../services/graph-integrity.js';
 import type { AlertSink } from '../observability/alert.js';
+import { describeGitPushError } from '../observability/errors.js';
 import type { Logger } from '../observability/logger.js';
 import {
   buildMediaUrlMap,
@@ -98,8 +101,79 @@ async function stageImageVariants(
 
 /** Desfecho de erro do passo de verificação do publish (status HTTP + corpo JSON). */
 interface PublishFailureOutcome {
-  status: 422 | 503;
+  status: 409 | 422 | 502 | 503;
   body: Record<string, unknown>;
+}
+
+/** Contexto compartilhado pelos tradutores de falha do publish (auditoria/alerta). */
+interface PublishFailureContext {
+  db: CmsDatabase;
+  actor: { id: string; email: string };
+  draftId: string;
+  draftSlug: string;
+  branchName: string;
+  relativePath: string;
+  alert?: AlertSink;
+}
+
+/**
+ * Traduz uma falha classificada de `git push` (`GitPushError`) do publish.
+ *
+ * - `BRANCH_CONFLICT` → **409 `PUBLISH_BRANCH_CONFLICT`** (branch editorial divergente
+ *   — retry ou limpeza; nível `warn`, não é falha do servidor);
+ * - `PERMISSION_DENIED` → **502 `PUBLISH_GIT_PUSH_DENIED`** (App sem `Contents:
+ *   Read and write` no repo site);
+ * - `LEASE_UNAVAILABLE` → **502 `PUBLISH_GIT_PUSH_FAILED`** (não deu para ler o SHA
+ *   remoto; abortado sem sobrescrever).
+ *
+ * Isolado do handler para manter a complexidade ciclomática do fluxo de publish sob o
+ * gate do lint (≤ 20 em `routes|services`).
+ */
+async function resolveGitPushFailure(
+  error: GitPushError,
+  context: PublishFailureContext,
+): Promise<PublishFailureOutcome> {
+  const { db, actor, draftId, draftSlug, branchName, relativePath, alert } = context;
+  const descriptor = describeGitPushError(error);
+  const isConflict = error.subcode === 'BRANCH_CONFLICT';
+  const auditAction: Record<GitPushSubcode, string> = {
+    BRANCH_CONFLICT: 'draft.publish_branch_conflict',
+    PERMISSION_DENIED: 'draft.publish_push_denied',
+    LEASE_UNAVAILABLE: 'draft.publish_push_failed',
+  };
+
+  await recordAuditLog(db, {
+    actorId: actor.id,
+    actorEmail: actor.email,
+    action: auditAction[error.subcode],
+    entityType: 'draft',
+    entityId: draftId,
+    metadata: {
+      branchName,
+      relativePath,
+      subcode: error.subcode,
+      detail: error.detail?.slice(0, 500) ?? null,
+    },
+  });
+  // 409 é um conflito acionável (o editor resolve republicando), não um 5xx →
+  // nível `warn` para não poluir o canal de alerta com retry normal de operação.
+  void alert?.notify({
+    event: 'publish.push_failed',
+    code: descriptor.code,
+    level: isConflict ? 'warn' : 'error',
+    entityId: draftId,
+    summary: `push do branch ${branchName} rejeitado ao publicar o rascunho ${draftSlug}`,
+  });
+
+  return {
+    status: descriptor.status === 409 ? 409 : 502,
+    body: {
+      error: descriptor.code,
+      message: error.hint,
+      ...descriptor.extra,
+      ...(isConflict ? { branchName } : {}),
+    },
+  };
 }
 
 /**
@@ -110,6 +184,8 @@ interface PublishFailureOutcome {
  *   o `hint` acionável do PAT;
  * - `AstroCheckError` → **422** `ASTRO_CHECK_FAILED` com `stage` (`install`/`check`)
  *   e o tail real da saída;
+ * - `GitPushError` → **409** `PUBLISH_BRANCH_CONFLICT` / **502** `PUBLISH_GIT_PUSH_*`
+ *   (push rejeitado por conflito de branch ou permissão do App);
  * - qualquer outra exceção → `null` (o chamador relança e o boundary trata).
  *
  * Isolado do handler para manter a complexidade ciclomática do fluxo de publish sob
@@ -117,17 +193,13 @@ interface PublishFailureOutcome {
  */
 async function resolvePublishFailure(
   error: unknown,
-  context: {
-    db: CmsDatabase;
-    actor: { id: string; email: string };
-    draftId: string;
-    draftSlug: string;
-    branchName: string;
-    relativePath: string;
-    alert?: AlertSink;
-  },
+  context: PublishFailureContext,
 ): Promise<PublishFailureOutcome | null> {
   const { db, actor, draftId, draftSlug, branchName, relativePath, alert } = context;
+
+  if (error instanceof GitPushError) {
+    return resolveGitPushFailure(error, context);
+  }
 
   if (error instanceof RegistryAuthError) {
     // Credencial do registry npm privado ausente OU recusada: é CONFIGURAÇÃO de

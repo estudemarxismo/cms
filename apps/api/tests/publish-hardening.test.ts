@@ -11,6 +11,7 @@ import type { GitHubPublisherClient } from '../src/git/github-app.js';
 import {
   AstroCheckError,
   buildGitAuthArgs,
+  GitPushError,
   resolveAstroCheckTimeoutMs,
   SiteRepoService,
   withRepoLock,
@@ -548,6 +549,84 @@ describe('P0 — publish grava commit_sha de repo sha256 (formato de objeto sha2
       const detail = await ctx.req(`/api/drafts/${id}`);
       const detailBody = (await detail.json()) as { draft: { status: string } };
       expect(detailBody.draft.status).toBe('pr_open');
+    } finally {
+      ctx.close();
+    }
+  });
+});
+
+describe('P0 — push rejeitado no publish: 409/502 acionável (nunca 500 genérico)', () => {
+  it('branch editorial divergente (stale info) → 409 PUBLISH_BRANCH_CONFLICT com hint', async () => {
+    const fake = createFakeSiteRepo({
+      commitAndPushBranch: vi.fn(async () => {
+        throw new GitPushError('BRANCH_CONFLICT', ' ! [rejected] (stale info)');
+      }),
+    });
+    const ctx = await setupApp({ siteRepo: fake.service });
+    try {
+      const id = await ctx.createInReviewGlossario('branch-conflito');
+      const res = await ctx.req(`/api/drafts/${id}/publish`, 'POST');
+      expect(res.status).toBe(409);
+      const body = (await res.json()) as {
+        error: string;
+        message: string;
+        stage?: string;
+        subcode?: string;
+        branchName?: string;
+      };
+      expect(body.error).toBe('PUBLISH_BRANCH_CONFLICT');
+      expect(body.stage).toBe('push');
+      expect(body.subcode).toBe('BRANCH_CONFLICT');
+      expect(body.branchName).toBe('editorial/glossario-branch-conflito');
+      expect(body.message).toMatch(/divergiu|publique novamente/i);
+
+      // Nada foi aberto e o status editorial é preservado (o editor republica).
+      expect(ctx.githubClient.createPullRequest).not.toHaveBeenCalled();
+      const detail = await ctx.req(`/api/drafts/${id}`);
+      expect(((await detail.json()) as { draft: { status: string } }).draft.status).toBe('in_review');
+
+      const audits = await ctx.db.select().from(auditLogs).all();
+      expect(audits.some((row) => row.action === 'draft.publish_branch_conflict')).toBe(true);
+    } finally {
+      ctx.close();
+    }
+  });
+
+  it('push 403 do App (Contents: Read apenas) → 502 PUBLISH_GIT_PUSH_DENIED com hint', async () => {
+    const fake = createFakeSiteRepo({
+      commitAndPushBranch: vi.fn(async () => {
+        throw new GitPushError('PERMISSION_DENIED', 'remote: Write access to repository not granted.');
+      }),
+    });
+    const ctx = await setupApp({ siteRepo: fake.service });
+    try {
+      const id = await ctx.createInReviewGlossario('push-negado');
+      const res = await ctx.req(`/api/drafts/${id}/publish`, 'POST');
+      expect(res.status).toBe(502);
+      const body = (await res.json()) as { error: string; message: string; subcode?: string };
+      expect(body.error).toBe('PUBLISH_GIT_PUSH_DENIED');
+      expect(body.subcode).toBe('PERMISSION_DENIED');
+      expect(body.message).toMatch(/Contents: Read and write/i);
+
+      const audits = await ctx.db.select().from(auditLogs).all();
+      expect(audits.some((row) => row.action === 'draft.publish_push_denied')).toBe(true);
+    } finally {
+      ctx.close();
+    }
+  });
+
+  it('falha de push genuinamente desconhecida permanece 500 INTERNAL_ERROR', async () => {
+    const fake = createFakeSiteRepo({
+      commitAndPushBranch: vi.fn(async () => {
+        throw new Error('falha inesperada de rede');
+      }),
+    });
+    const ctx = await setupApp({ siteRepo: fake.service });
+    try {
+      const id = await ctx.createInReviewGlossario('push-desconhecido');
+      const res = await ctx.req(`/api/drafts/${id}/publish`, 'POST');
+      expect(res.status).toBe(500);
+      expect(((await res.json()) as { error: string }).error).toBe('INTERNAL_ERROR');
     } finally {
       ctx.close();
     }

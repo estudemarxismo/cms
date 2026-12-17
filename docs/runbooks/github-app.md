@@ -49,6 +49,14 @@
    > credencial do registry é um **PAT (classic) com `read:packages`** em `NODE_AUTH_TOKEN`
    > (§2). O token do App serve só à **API do GitHub** (clone/PR).
 
+> **Sintoma de `Contents` sem *write*:** o `npm ci`/`astro check` passam, mas o **push** da
+> `editorial/<slug>` falha com `remote: Write access to repository not granted.` /
+> `The requested URL returned error: 403`. O publish responde **502 `PUBLISH_GIT_PUSH_DENIED`**
+> com o hint (nunca um 500 genérico; contrato na §“Motor de publicação endurecido” do
+> [`../arquitetura-cms.md`](../arquitetura-cms.md) e na tabela de
+> [`incidentes.md`](./incidentes.md)). Ajuste **Contents = Read and write** e **aceite** a
+> permissão na instalação — sem isso nenhum publish consegue abrir branch no `site`.
+
 4. **Subscribe to events:** marque **Pull requests** (o CMS processa o evento
    `pull_request` `closed`+`merged` — `apps/api/src/routes/webhooks.ts:113`).
 5. **Where can this GitHub App be installed?** → *Only on this account* (org).
