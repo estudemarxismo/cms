@@ -205,6 +205,54 @@ nada de `publisher_not_configured`.
 
 ---
 
+## 7. Chave RSA 2048 e o aviso "Weak key" do Coolify — risco aceito
+
+> **Decisão do dono (17/12/2026, card `t_834f16b9`): Opção A — aceitar e documentar.** Este
+> registo existe para que o aviso não seja "corrigido" por engano numa próxima manutenção.
+
+A chave `github-app-estudemarxismo-cms` que o Coolify marca como *Weak key — RSA 2048 bits*
+**não é uma deploy key SSH**: é a **private key RSA do GitHub App** (`app_id 6224911`,
+installation `193061935`) usada pelo Coolify como **fonte de clone** da aplicação do CMS e para
+assinar o **JWT RS256** trocado por *installation token* (§1). A **mesma** chave vive no runtime
+do CMS como `GITHUB_APP_PRIVATE_KEY_BASE64` (§2).
+
+**Por que o aviso não é acionável (não some rotacionando):**
+
+1. Um GitHub App exige JWT **RS256** → assinatura **RSA**; **Ed25519 não assina RS256**.
+2. O Coolify **rejeita** chave de GitHub App em formato OpenSSH/Ed25519 — exige PEM
+   `-----BEGIN RSA PRIVATE KEY-----`.
+3. O GitHub **só emite chaves de App em RSA 2048** (geradas pelo GitHub; não há opção de 4096).
+
+O `Rotate key` do Coolify move apenas **servidores SSH** (esta chave tem **0 servidores**) — a
+própria UI diz: *"Replace the key in Git apps and applications by hand."* Para *esta* chave, o
+aviso é um **falso positivo estrutural**.
+
+**Escopo do risco (por que é aceitável):**
+
+- A chave só assina **JWT de curta duração** (o *installation token* dura ~1 h); **não dá acesso
+  SSH** nem é uma credencial de longa duração.
+- Permissões mínimas, limitadas aos repositórios onde o App está instalado: **Contents** e
+  **Pull requests** (Read & write) + **Metadata** (read) (§1.3).
+- O único vetor é o vazamento da chave no **banco do Coolify / container da VPS / env do runtime** —
+  não há exposição ao cliente final nem a terceiros.
+
+**Rotina de higiene (obrigatória):**
+
+- **Revisar anualmente** (ou em cada ciclo de auditoria de segredos) a chave do App em uso e sua
+  exposição no Coolify/VPS.
+- **Rotacionar imediatamente se houver suspeita de vazamento.** O GitHub aceita **várias chaves por
+  App** → rotação **sem downtime**: App → *Credentials → Key pairs → New key*; atualizar a source
+  do App no Coolify **e** `GITHUB_APP_PRIVATE_KEY_BASE64` (§2); **redeploy**; validar
+  (`/api/health` → `checks.repo.configured: true` + um publish de teste que abre PR); por fim
+  **remover a chave antiga**. Detalhe em [`rotacao-segredos.md`](./rotacao-segredos.md).
+- ⚠️ A rotação **não elimina** o aviso "Weak key" — a nova chave também é **RSA 2048**. Só a
+  migração para **deploy key SSH Ed25519** (com remoção do GitHub App do Coolify) o faria, ao custo
+  do *GitHub Deployments sync* — **não escolhida** (Opção B descartada).
+- **Não fazer:** trocar a chave por Ed25519 esperando eliminar o aviso — quebraria o deploy (o
+  Coolify e o JWT RS256 não a aceitam).
+
+---
+
 ## Quem chamar
 
 | Situação | Acionar |
@@ -223,7 +271,7 @@ nada de `publisher_not_configured`.
 
 ---
 
-## 7. Auto-deploy no Coolify (webhook do *App de deploy*)
+## 8. Auto-deploy no Coolify (webhook do *App de deploy*)
 
 > **Escopo diferente do resto deste runbook.** As seções 1–6 tratam do App que o **CMS** usa
 > (`estude-marxismo-cms`, repo `estudemarxismo/site`, webhook no CMS). Esta seção trata do App
@@ -240,7 +288,7 @@ nada de `publisher_not_configured`.
 | Aplicação no Coolify | `estudemarxismo-cms`, uuid `gi420cyg12gm6d82vlp3fpqa`, repo `estudemarxismo/cms`, branch `main` |
 | **Secret de validação** | `github_apps.webhook_secret` no banco do Coolify — **esta é a fonte de verdade** |
 
-### 7.1 Como funciona
+### 8.1 Como funciona
 
 `POST /webhooks/source/github/events` (`app/Http/Controllers/Webhook/Github.php:394`) valida
 `X-Hub-Signature-256 = sha256=<HMAC-SHA256(corpo cru, webhook_secret)>`
@@ -255,7 +303,7 @@ nada de `publisher_not_configured`.
 Evento `push` em `main` que passa na assinatura → linha em `application_deployment_queues` e
 container recriado (log `webhook.deployment.queued` em `audit_events`).
 
-### 7.2 Sintoma: "push não dispara deploy"
+### 8.2 Sintoma: "push não dispara deploy"
 
 ```bash
 # (a) Coolify: saber o motivo exato da rejeição
@@ -278,7 +326,7 @@ curl -s -o /dev/null -w '%{http_code}\n' -X POST \
 #     body 'Invalid signature.'                                     -> secret divergente
 ```
 
-### 7.3 Correção — alinhar o webhook secret
+### 8.3 Correção — alinhar o webhook secret
 
 **Caminho A (recomendado, dono / UI do GitHub).** Leia o secret que o Coolify guarda e cole-o
 no App no GitHub:
@@ -291,7 +339,7 @@ sudo docker exec coolify php artisan tinker \
 
 2) GitHub → org `estudemarxismo` → *Settings → Developer settings → GitHub Apps →
 `estudemarxismo-cms` → Webhook → Secret* → cole o valor → **Save**.
-3) Valide conforme §7.4.
+3) Valide conforme §8.4.
 
 **Caminho B (agente / sem acesso à UI).** O próprio App pode reescrever o seu hook com o JWT
 RS256 (chave privada), sem UI — usado no incidente de 17/12:
@@ -306,7 +354,7 @@ Qualquer que seja o caminho: o secret do **Coolify** permanece a fonte de verdad
 o secret do App no GitHub sem, na mesma janela, atualizar `github_apps.webhook_secret` no Coolify
 (caso contrário o auto-deploy para de novo — foi exatamente o que aconteceu em 17/12 ~01:19Z).
 
-### 7.4 Validação
+### 8.4 Validação
 
 ```bash
 # push de prova (sem código): cria um commit vazio e empurra
@@ -325,7 +373,7 @@ Equivalentemente, para **não** poluir o `main`: reenvie a entrega real do GitHu
 assina de novo com o secret atual e o Coolify deve enfileirar o deploy — foi assim que a correção
 de 17/12 foi comprovada (deploy #72 automático, `finished` em ~55s).
 
-### 7.5 Rollback
+### 8.5 Rollback
 
 O secret do webhook só afeta a assinatura das entregas, não build/dados. Para reverter, basta
 reapontar o secret para o valor anterior nos dois lados. Se o auto-deploy voltar a falhar, o deploy

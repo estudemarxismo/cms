@@ -166,6 +166,19 @@ API **aborta o boot** com `exit(1)`, `apps/api/src/config/boot-guard.ts:56`):
 
 ---
 
+## 5. Nota — aviso "Weak key" da chave do GitHub App (risco aceito)
+
+O Coolify marca a chave de clone do CMS (`github-app-estudemarxismo-cms`) como **"Weak key — RSA
+2048 bits"**. Ela **não é uma deploy key SSH**, e sim a **private key RSA do GitHub App** usada
+como fonte de clone — o aviso é um **falso positivo estrutural** e **não some rotacionando** (o
+GitHub só emite App keys RSA 2048; Ed25519 é inviável). **Risco aceito conscientemente pelo dono
+(17/12/2026)** — a chave só assina JWT de ~1 h e não dá acesso SSH. Rotina de higiene: **revisar
+anualmente** e **rotacionar se vazar** (procedimento em
+[`github-app.md`](./github-app.md) §7 e [`rotacao-segredos.md`](./rotacao-segredos.md)). **Não**
+tentar trocar por Ed25519 — quebraria o deploy.
+
+---
+
 ## Quem chamar
 
 | Situação | Acionar |

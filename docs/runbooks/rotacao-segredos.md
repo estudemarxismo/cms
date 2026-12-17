@@ -72,6 +72,11 @@ App). Fase 6 / issue **#67**. Complementa [`github-app.md`](./github-app.md) (Ap
    geração do token — sem `503 PUBLISHER_NOT_CONFIGURED` e PR aberto = ok.
 5. **No GitHub:** *Private keys* → remova a chave antiga.
 
+> ⚠️ **O aviso "Weak key — RSA 2048 bits" do Coolify não some com esta rotação** — toda App key é
+> RSA 2048 por design do GitHub. Risco aceito e documentado em
+> [`github-app.md`](./github-app.md) §7 (revisar anualmente / rotacionar se vazar, não migrar para
+> Ed25519).
+
 ## 2. Rotacionar `GITHUB_WEBHOOK_SECRET`
 
 1. Gere uma string aleatória longa (ex.: `openssl rand -hex 32`).
