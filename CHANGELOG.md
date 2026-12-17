@@ -133,6 +133,22 @@ CMS estiver em beta — ver
   Objetivo do dono: "replicar lendo só a documentação". Apenas comentários — nenhuma
   mudança de comportamento; exports de teste (`apps/*/tests`) e `e2e/` ficaram fora.
 
+### Test
+
+<!-- Melhorias na suíte de testes (sem mudança de comportamento do produto). -->
+
+- **Mutation testing spot nas áreas críticas** (Fase 6 / #72): Stryker Mutator
+  (vitest runner, via `npx` pinado — sem devDependency) muta a máquina de estados
+  (`services/editorial-workflow.ts`), o router de publicação (`routes/publish.ts`),
+  a validação do grafo (`services/graph-integrity.ts`) e o caminho transacional de
+  `services/content-repository.ts` (linhas 423–977). Novo script `npm run
+  test:mutation` e config em `stryker.conf.json` (`coverageAnalysis: perTest`,
+  `ignoreStatic`, thresholds `{high:60, low:50, break:45}` no baseline medido —
+  mesma metodologia do gate de cobertura da #55). 5 arquivos de teste novos
+  (`apps/api/tests/mutation-*.test.ts`, +56 casos) elevam a suíte de **189 → 245**
+  casos e o mutation score de **36,08% → 52,14%** (coberto: 59,5% → 80,0%).
+  Relatório completo e triagem dos 158 sobreviventes em `docs/mutation-testing.md`.
+
 ### Fixed
 
 <!-- Correções de bugs. -->

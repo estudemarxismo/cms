@@ -12,6 +12,7 @@ Este diretório reúne as definições globais consolidadas de arquitetura, mode
 | [padroes-componentes-e-decisoes.md](./padroes-componentes-e-decisoes.md) | Inventário de `components/forms/*` e decisões consolidadas de criação, salvamento, teclado (`Esc`), autenticação (`#31`, `#34`, `#35`) e **política de TypeScript/gates de qualidade** (`#71`). |
 | [loc.md](./loc.md) | **Relatório informativo de LOC** por área e extensão, gerado por `scripts/loc-report.mjs` (`npm run loc:report`, `#71`). Sem gate. |
 | [performance-queries.md](./performance-queries.md) | **Performance de queries nas listas** (`#70`): método (`EXPLAIN QUERY PLAN` com fixtures), antes/depois por consulta, índices da migração `0008_perf_indexes`, payload enxuto (`DraftListItem`) e paginação `limit`/`offset`. |
+| [mutation-testing.md](./mutation-testing.md) | **Mutation testing spot** (Fase 6 / `#72`): configuração do Stryker (vitest runner via `npx`, sem devDependency), como rodar (`npm run test:mutation`), scores por arquivo, thresholds no baseline medido e triagem dos sobreviventes. |
 | [RECONSTRUCAO.md](./RECONSTRUCAO.md) | Guia de reconstrução do CMS **do zero ao deploy**: pré-requisitos, setup local, tabela de envs, estrutura, fluxo Git/PR, autenticação, deploy e troubleshooting. |
 
 ## Runbooks (operação)
