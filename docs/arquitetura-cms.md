@@ -99,23 +99,34 @@ fora do catálogo — é o que torna uma referência "quebrada" detectável.
    3. **`npm run check`** (o script canônico `astro check`, **binário LOCAL** — nunca `npx`
       remoto) em ambiente **não-interativo**: `CI=1`, `ASTRO_TELEMETRY_DISABLED=1`, `NO_COLOR=1`
       e `npm_config_loglevel=silent`.
-   4. **Credencial do registry privado (Fix P0b de 17/12).** O `site` depende do pacote
-      **privado** `@estudemarxismo/shared` (GitHub Packages), então o `npm ci` do clone
-      **exige** `NODE_AUTH_TOKEN` (o `.npmrc` do site expande `${NODE_AUTH_TOKEN}`). O publish
-      resolve a credencial, em ordem de precedência:
-      **(a)** `NODE_AUTH_TOKEN` do ambiente — caminho mais rápido, desbloqueia a produção
-      **sem tocar no App**; **(b)** senão, minta um **token de instalação do GitHub App**
-      restrito a `packages: read` (`createPackagesTokenProvider`, menor privilégio),
-      **cacheado em memória até ~5 min antes de `expires_at`** e reusado no aquecimento de
-      boot e nos publishes seguintes; **(c)** sem nenhum dos dois, **falha com mensagem
-      acionável** (`RegistryAuthError` → **HTTP 503 `PUBLISH_REGISTRY_AUTH_MISSING`**), nunca
-      o "timeout" genérico que mascarava o `401` do npm ci. O log separa os estágios
-      (`site.deps.install_failed` vs `site.deps.check_failed`) e o **422** carrega o `stage`
-      (`install`/`check`) e o **stderr real** do `npm ci`. **Pré-requisitos:** para (a),
-      definir `NODE_AUTH_TOKEN` (token com leitura de Packages) no ambiente da aplicação; para
-      (b), conceder **Packages: Read-only** ao GitHub App `estudemarxismo-cms` **e aceitar as
-      novas permissões na instalação** (org → *Settings → GitHub Apps → Configure → Accept new
-      permissions*).
+   4. **Credencial do registry privado (Fix P0b de 17/12 + follow-up de 17/12).** O `site`
+      depende do pacote **privado** `@estudemarxismo/shared` (GitHub Packages), então o
+      `npm ci` do clone **exige** `NODE_AUTH_TOKEN` (o `.npmrc` do site expande
+      `${NODE_AUTH_TOKEN}`). **O único caminho aceito pelo npm é um Personal Access Token
+      (classic) com escopo `read:packages` em `NODE_AUTH_TOKEN`** — o GitHub Packages npm
+      **não** autentica *installation tokens* do GitHub App (`Packages: Read-only` no App
+      **não** resolve: o mint devolve 201, mas o `npm ci` responde
+      `403 ... Permission installation not allowed to Read organization package`). O token do
+      App continua servindo à **API do GitHub** (clone/PR), nunca ao registry npm.
+      **Classificação da falha:** ausência de credencial (`RegistryAuthError` direto) **ou**
+      recusa do registry no `npm ci` (`E401`/`E403`/`401 Unauthorized`/`403 Forbidden`/
+      `Permission installation not allowed`/`unauthenticated` em `npm.pkg.github.com`) →
+      **HTTP 503 `PUBLISH_REGISTRY_AUTH_MISSING`** com mensagem **acionável** (aponta o PAT);
+      erro de conteúdo/projeto do install (`E404` pacote inexistente, `ETARGET`, etc.)
+      permanece **422 `ASTRO_CHECK_FAILED`** com `stage: 'install'`. O log separa os casos:
+      `site.deps.install_auth_failed` (credencial) vs `site.deps.install_failed` (resto) vs
+      `site.deps.check_failed`. **O `npm ci` roda com `npm_config_loglevel=error`** (o check
+      segue em `silent`): com `silent` o npm não escreve **nada** no stderr — sem o
+      `npm error code E401/E403` não há o que classificar, e era exatamente aí que o 403
+      escapava como 422 de conteúdo. **Pré-requisito:** definir `NODE_AUTH_TOKEN` (PAT classic,
+      `read:packages`) no ambiente da aplicação; sem ele, a (re)instalação do publish falha
+      com 503 acionável.
+   5. **Aquecimento no boot é honesto (Fix P0b-follow).** `warmSiteDeps` pré-instala as deps
+      em background; quando o `node_modules` já existe no clone o `npm ci` é **pulado** e a
+      credencial **não** é exercida — nesse caso o log emite
+      `site.deps.warm_skipped { installed: true, credentialExercised: false }` (e **não** um
+      `warm_ok` que sugeria sucesso do caminho de credencial). `site.deps.warm_ok` fica
+      reservado a quando o `npm ci` de fato rodou.
 
    O boot **aquece** as deps em background (`warmSiteDeps` após o `runBootSync`) para que o
    primeiro publish não pague o `npm ci` inteiro dentro da requisição HTTP (evita timeout de

@@ -12,6 +12,7 @@ import {
   AstroCheckError,
   RegistryAuthError,
   SiteRepoService,
+  isRegistryAuthFailure,
   type SiteRepoCommandRunner,
 } from '../src/git/site-repo.js';
 import { createLogger } from '../src/observability/logger.js';
@@ -164,6 +165,10 @@ describe('Fix 17/12 — publish instala deps do site e roda `astro check` local 
       );
       expect(install?.env.CI).toBe('1');
       expect(install?.env.ASTRO_TELEMETRY_DISABLED).toBe('1');
+      // O `npm ci` roda com loglevel `error` (o default `silent` engoliria justamente o
+      // `npm error code E401/E403` que classifica a falha de credencial — verificado
+      // contra o npm real: com `silent` o stderr sai VAZIO).
+      expect(install?.env.npm_config_loglevel).toBe('error');
 
       // O check rodou no WORKTREE (não no clone) e nunca via `npx`.
       expect(checkCwds).toHaveLength(1);
@@ -487,6 +492,9 @@ describe('Fix P0b (17/12) — credencial do registry privado (GitHub Packages)',
       const check = record.find((call) => call.command === 'npm' && call.args[0] === 'run');
       expect(install?.env.NODE_AUTH_TOKEN).toBe('env-token-123');
       expect(check?.env.NODE_AUTH_TOKEN).toBe('env-token-123');
+      // O check mantém `silent` (o ruído do npm não é útil lá); só o `npm ci` sobe para
+      // `error` para que a falha de credencial seja classificável.
+      expect(check?.env.npm_config_loglevel).toBe('silent');
       // Precedência: o token do ambiente vence; o App não é mintado.
       expect(provider).not.toHaveBeenCalled();
     } finally {
@@ -545,7 +553,7 @@ describe('Fix P0b (17/12) — credencial do registry privado (GitHub Packages)',
     }
   });
 
-  it('log separa os estágios: falha do `npm ci` → site.deps.install_failed', async () => {
+  it('log separa os estágios: falha do `npm ci` (não-credencial) → site.deps.install_failed', async () => {
     const fixture = createSiteFixture();
     const { logger, lines } = recordingLogger();
     const service = new SiteRepoService({
@@ -559,7 +567,7 @@ describe('Fix P0b (17/12) — credencial do registry privado (GitHub Packages)',
           throw Object.assign(new Error('npm ci failed'), {
             killed: false,
             stdout: '',
-            stderr: 'npm error code E401\n401 Unauthorized - GET https://npm.pkg.github.com/download/@estudemarxismo/shared/1.0.1 unauthenticated',
+            stderr: 'npm error code ETARGET\nnpm error notarget No matching version found for astro@99.',
           });
         },
       }),
@@ -572,8 +580,129 @@ describe('Fix P0b (17/12) — credencial do registry privado (GitHub Packages)',
 
       expect(lines.some((line) => line.msg === 'site.deps.install_failed')).toBe(true);
       expect(lines.some((line) => line.msg === 'site.deps.check_failed')).toBe(false);
+      // Erro de conteúdo/versão NÃO é credencial.
+      expect(lines.some((line) => line.msg === 'site.deps.install_auth_failed')).toBe(false);
     } finally {
       fixture.cleanup();
+    }
+  });
+
+  it('falha de CREDENCIAL no `npm ci` (403 do GitHub Packages) → RegistryAuthError e log site.deps.install_auth_failed', async () => {
+    const fixture = createSiteFixture();
+    const { logger, lines } = recordingLogger();
+    const service = new SiteRepoService({
+      repoPath: fixture.cloneDir,
+      remoteUrl: fixture.bareDir,
+      authEnv: { NODE_AUTH_TOKEN: TEST_REGISTRY_TOKEN },
+      logger,
+      commandRunner: fakeRunner({
+        record: [],
+        onInstall: () => {
+          throw Object.assign(new Error('Command failed: npm ci'), {
+            killed: false,
+            stdout: '',
+            stderr:
+              'npm error code E403\nnpm error 403 Forbidden - GET https://npm.pkg.github.com/download/@estudemarxismo/shared/1.0.1 - Permission installation not allowed to Read organization package',
+          });
+        },
+      }),
+    });
+
+    try {
+      const error = await service
+        .commitAndPushBranch(commitOptions('editorial/glossario-log-auth', 'src/content/glossario/pt-br/log-auth.mdx'))
+        .catch((err: unknown) => err);
+
+      // Credencial ≠ conteúdo: vira RegistryAuthError (→ 503), não AstroCheckError (→ 422).
+      expect(error).toBeInstanceOf(RegistryAuthError);
+      expect(error).not.toBeInstanceOf(AstroCheckError);
+      expect((error as Error).message).toContain('read:packages');
+      expect((error as RegistryAuthError).detail).toContain('Permission installation not allowed');
+      expect(lines.some((line) => line.msg === 'site.deps.install_auth_failed')).toBe(true);
+      expect(lines.some((line) => line.msg === 'site.deps.install_failed')).toBe(false);
+    } finally {
+      fixture.cleanup();
+    }
+  });
+
+  it('classifica credencial vs conteúdo pela saída do npm (teste dos dois lados)', () => {
+    // Strings VERBATIM capturadas do npm real neste host (não inventadas):
+    //   npm install de @estudemarxismo/shared com token inválido contra o GitHub Packages.
+    const realNpm401 =
+      'npm error code E401\n' +
+      'npm error 401 Unauthorized - GET https://npm.pkg.github.com/@estudemarxismo%2fshared - ' +
+      'unauthenticated: User cannot be authenticated with the token provided.';
+    //   pacote inexistente (404) — NÃO é credencial:
+    const realNpm404 =
+      'npm error code E404\n' +
+      'npm error 404 Not Found - GET https://registry.npmjs.org/this-package-does-not-exist-xyz-123 - Not found\n' +
+      "npm error 404  The requested resource 'this-package-does-not-exist-xyz-123@1.0.0' could not be found " +
+      'or you do not have permission to access it.';
+
+    // Credencial: código do npm (E401/E403), `Permission installation not allowed` e
+    // `403 Forbidden`/`unauthenticated` no host do GitHub Packages.
+    expect(isRegistryAuthFailure(realNpm401)).toBe(true);
+    expect(
+      isRegistryAuthFailure(
+        'npm error code E403\nnpm error 403 Forbidden - GET https://npm.pkg.github.com/download/@estudemarxismo/shared/1.0.1 - Permission installation not allowed to Read organization package',
+      ),
+    ).toBe(true);
+    expect(
+      isRegistryAuthFailure(
+        '401 Unauthorized - GET https://npm.pkg.github.com/download/@estudemarxismo/shared/1.0.1 unauthenticated',
+      ),
+    ).toBe(true);
+    // Conteúdo/projeto: pacote ou versão inexistente permanecem erro de install (422).
+    expect(isRegistryAuthFailure(realNpm404)).toBe(false);
+    expect(
+      isRegistryAuthFailure(
+        'npm error code ETARGET\nnpm error notarget No matching version found for astro@99.',
+      ),
+    ).toBe(false);
+    // `403 Forbidden` sem o host do registry (ex.: proxy) não é classificado como credencial.
+    expect(isRegistryAuthFailure('npm error 403 Forbidden - GET https://registry.example.com/x')).toBe(
+      false,
+    );
+    expect(isRegistryAuthFailure('')).toBe(false);
+  });
+
+  it('warm das deps: com `npm ci` pulado (cache) a credencial NÃO é exercida; com install, é', async () => {
+    // (1) Deps já presentes no clone → install pulado → credentialExercised: false.
+    const cached = createSiteFixture();
+    const cachedService = new SiteRepoService({
+      repoPath: cached.cloneDir,
+      remoteUrl: cached.bareDir,
+      authEnv: { NODE_AUTH_TOKEN: TEST_REGISTRY_TOKEN },
+      commandRunner: fakeRunner({ record: [] }),
+    });
+    try {
+      await cachedService.sync(); // clona o remoto antes de simular o cache de deps
+      installFakeNodeModules(cached.cloneDir);
+      expect(await cachedService.ensureRuntimeDeps()).toEqual({
+        installed: true,
+        credentialExercised: false,
+      });
+    } finally {
+      cached.cleanup();
+    }
+
+    // (2) Clone sem node_modules → `npm ci` roda com a credencial → credentialExercised: true.
+    const fresh = createSiteFixture();
+    const record: RecordedCall[] = [];
+    const freshService = new SiteRepoService({
+      repoPath: fresh.cloneDir,
+      remoteUrl: fresh.bareDir,
+      authEnv: { NODE_AUTH_TOKEN: TEST_REGISTRY_TOKEN },
+      commandRunner: fakeRunner({ record }),
+    });
+    try {
+      expect(await freshService.ensureRuntimeDeps()).toEqual({
+        installed: true,
+        credentialExercised: true,
+      });
+      expect(record.some((call) => call.args[0] === 'ci')).toBe(true);
+    } finally {
+      fresh.cleanup();
     }
   });
 
@@ -754,7 +883,7 @@ async function createPublishHarness(options: {
 }
 
 describe('Fix P0b — API: install vs check distinguíveis e credencial ausente → 503', () => {
-  it('falha do `npm ci` (401 do GitHub Packages) → 422 com stage=install e o TAIL real do stderr', async () => {
+  it('falha do `npm ci` por CREDENCIAL (403 do GitHub Packages) → 503 PUBLISH_REGISTRY_AUTH_MISSING acionável', async () => {
     const record: RecordedCall[] = [];
     const harness = await createPublishHarness({
       authEnv: { NODE_AUTH_TOKEN: TEST_REGISTRY_TOKEN },
@@ -765,7 +894,41 @@ describe('Fix P0b — API: install vs check distinguíveis e credencial ausente 
             killed: false,
             stdout: '',
             stderr:
-              'npm error code E401\nnpm error 401 Unauthorized - GET https://npm.pkg.github.com/download/@estudemarxismo/shared/1.0.1 unauthenticated',
+              'npm error code E403\nnpm error 403 Forbidden - GET https://npm.pkg.github.com/download/@estudemarxismo/shared/1.0.1 - Permission installation not allowed to Read organization package',
+          });
+        },
+      }),
+    });
+
+    try {
+      const res = await harness.req(`/api/drafts/${harness.draft.id}/publish`, 'POST');
+      // Credencial ≠ conteúdo: 503 acionável (não 422 ASTRO_CHECK_FAILED stage=install).
+      expect(res.status).toBe(503);
+      const body = (await res.json()) as { error: string; message: string };
+      expect(body.error).toBe('PUBLISH_REGISTRY_AUTH_MISSING');
+      expect(body.message).toContain('NODE_AUTH_TOKEN');
+      expect(body.message).toContain('read:packages');
+      expect(body.message).toContain('classic');
+      expect(body.message).not.toContain('timeout');
+      expect(harness.createPullRequest).not.toHaveBeenCalled();
+      // O `npm ci` rodou (com o token) antes de ser recusado pelo registry.
+      expect(record.some((call) => call.args[0] === 'ci')).toBe(true);
+    } finally {
+      harness.cleanup();
+    }
+  });
+
+  it('falha do `npm ci` por CONTEÚDO (404 pacote inexistente) → 422 ASTRO_CHECK_FAILED stage=install (contrato mantido)', async () => {
+    const harness = await createPublishHarness({
+      authEnv: { NODE_AUTH_TOKEN: TEST_REGISTRY_TOKEN },
+      commandRunner: fakeRunner({
+        record: [],
+        onInstall: () => {
+          throw Object.assign(new Error('Command failed: npm ci'), {
+            killed: false,
+            stdout: '',
+            stderr:
+              'npm error code E404\nnpm error 404 Not Found - GET https://npm.pkg.github.com/@estudemarxismo/inexistente',
           });
         },
       }),
@@ -777,11 +940,8 @@ describe('Fix P0b — API: install vs check distinguíveis e credencial ausente 
       const body = (await res.json()) as { error: string; stage?: string; outputSummary?: string };
       expect(body.error).toBe('ASTRO_CHECK_FAILED');
       expect(body.stage).toBe('install');
-      expect(body.outputSummary).toContain('E401');
-      expect(body.outputSummary).toContain('unauthenticated');
+      expect(body.outputSummary).toContain('E404');
       expect(harness.createPullRequest).not.toHaveBeenCalled();
-      // O `npm ci` rodou (com o token) antes de falhar.
-      expect(record.some((call) => call.args[0] === 'ci')).toBe(true);
     } finally {
       harness.cleanup();
     }

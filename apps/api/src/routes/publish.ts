@@ -106,7 +106,8 @@ interface PublishFailureOutcome {
  * Traduz a falha do passo de verificação do publish (`npm ci`/`astro check`):
  *
  * - `RegistryAuthError` → **503** `PUBLISH_REGISTRY_AUTH_MISSING` (credencial ausente
- *   é configuração de servidor, não erro de conteúdo) com o `hint` acionável;
+ *   **ou recusada** pelo registry é configuração de servidor, não erro de conteúdo) com
+ *   o `hint` acionável do PAT;
  * - `AstroCheckError` → **422** `ASTRO_CHECK_FAILED` com `stage` (`install`/`check`)
  *   e o tail real da saída;
  * - qualquer outra exceção → `null` (o chamador relança e o boundary trata).
@@ -129,9 +130,10 @@ async function resolvePublishFailure(
   const { db, actor, draftId, draftSlug, branchName, relativePath, alert } = context;
 
   if (error instanceof RegistryAuthError) {
-    // Credencial do registry npm privado ausente: é CONFIGURAÇÃO de servidor, não
-    // erro de conteúdo → 503 acionável (auditoria + alerta), nunca o "timeout"
-    // genérico que mascarava o 401 do npm ci (Fix P0b de 17/12).
+    // Credencial do registry npm privado ausente OU recusada: é CONFIGURAÇÃO de
+    // servidor, não erro de conteúdo → 503 acionável (auditoria + alerta), nunca o
+    // "timeout" genérico nem o 422 de install que mascaravam o 401/403 do npm ci
+    // (Fix P0b de 17/12 + follow-up de classificação).
     await recordAuditLog(db, {
       actorId: actor.id,
       actorEmail: actor.email,
@@ -175,6 +177,7 @@ async function resolvePublishFailure(
     });
     // `stage` distingue a falha do `npm ci` (install) da do `astro check` (check)
     // tanto no corpo quanto no log (`site.deps.install_failed`/`check_failed`).
+    // Falha de credencial no install NÃO cai aqui: vira RegistryAuthError → 503.
     return {
       status: 422,
       body: {
@@ -182,8 +185,7 @@ async function resolvePublishFailure(
         message:
           error.stage === 'install'
             ? 'A instalação das dependências do site (`npm ci`) falhou. Nenhum Pull Request ' +
-              'foi aberto. Verifique as credenciais do registry privado (NODE_AUTH_TOKEN / ' +
-              'Packages: read) e tente novamente.'
+              'foi aberto. Veja o detalhe do npm em `outputSummary` e tente novamente.'
             : 'O `astro check` falhou no conteúdo a publicar. Nenhum Pull Request foi aberto. ' +
               'Corrija os erros e publique novamente.',
         stage: error.stage,

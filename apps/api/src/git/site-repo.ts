@@ -70,11 +70,16 @@ export function resolveSiteDepsInstallTimeoutMs(
  * @param registryToken Quando presente, vira `NODE_AUTH_TOKEN` no ambiente do filho
  *   — o `.npmrc` do site expande `${NODE_AUTH_TOKEN}` para baixar o pacote privado
  *   `@estudemarxismo/shared` do GitHub Packages (Fix P0b de 17/12).
+ * @param options `npmLogLevel`: nível do npm no filho (default `silent`). **O `npm ci`
+ *   precisa de `error`** — com `silent` o npm não emite NADA no stderr, e sem o
+ *   `npm error code E401/E403` não há como classificar a falha de credencial (o
+ *   403 voltaria a passar por erro de conteúdo). Ver `installSiteDepsIfNeeded`.
  * @returns Cópia do ambiente com as flags não-interativas (e o token, se houver).
  */
 export function buildPublishCheckEnv(
   base: NodeJS.ProcessEnv = process.env,
   registryToken?: string,
+  options?: { npmLogLevel?: string },
 ): NodeJS.ProcessEnv {
   return {
     ...base,
@@ -87,7 +92,7 @@ export function buildPublishCheckEnv(
     npm_config_audit: 'false',
     npm_config_fund: 'false',
     npm_config_update_notifier: 'false',
-    npm_config_loglevel: 'silent',
+    npm_config_loglevel: options?.npmLogLevel ?? 'silent',
   };
 }
 
@@ -136,28 +141,37 @@ const defaultCommandRunner: SiteRepoCommandRunner = async (command, args, option
 export type PublishStage = 'install' | 'check';
 
 /**
- * Mensagem **acionável** para quando não há credencial do registry npm privado
- * (`@estudemarxismo/shared` no GitHub Packages). Nunca um "timeout" genérico — o
- * bug de 17/12 mascarava um `401 Unauthorized` como timeout do `astro check`.
+ * Mensagem **acionável** para quando o `npm ci` do clone não consegue autenticar no
+ * registry npm privado (`@estudemarxismo/shared` no GitHub Packages) — tanto por
+ * **ausência** de credencial quanto por **recusa** dela (403/E401).
+ *
+ * Nunca um "timeout" genérico — o bug de 17/12 mascarava um `401 Unauthorized` como
+ * timeout do `astro check`. O GitHub Packages npm **só** aceita **PAT (classic)** com
+ * `read:packages`; o *installation token* do GitHub App **não** autentica no registry
+ * npm (ele serve apenas para a API do GitHub — clone/PR). Por isso o hint aponta o PAT
+ * como o **único** caminho, em vez de prometer que "Packages: Read-only" no App resolve.
  */
 export const MISSING_REGISTRY_TOKEN_HINT =
-  'Não foi possível autenticar no registry npm privado (GitHub Packages) para instalar ' +
-  'as dependências do site. Defina NODE_AUTH_TOKEN (token com leitura de Packages) no ' +
-  'ambiente da aplicação OU conceda "Packages: Read-only" ao GitHub App e aceite as novas ' +
-  'permissões na instalação — ver docs/arquitetura-cms.md (§ Motor de publicação endurecido).';
+  'Não foi possível autenticar no registry npm privado (GitHub Packages) ao instalar as ' +
+  'dependências do site. O npm só aceita um Personal Access Token (classic) com escopo ' +
+  'read:packages em NODE_AUTH_TOKEN — o token de instalação do GitHub App NÃO serve para o ' +
+  'registry npm (ele autentica apenas a API do GitHub: clone/PR). Defina NODE_AUTH_TOKEN no ' +
+  'ambiente da aplicação e reinicie o container; detalhes em docs/arquitetura-cms.md ' +
+  '(§ Motor de publicação endurecido).';
 
 /**
- * Falha ao **obter a credencial** do registry npm privado (GitHub Packages).
+ * Falha de **credencial** do registry npm privado (GitHub Packages): não há token
+ * configurado **ou** o token foi recusado no `npm ci` (403/E401).
  *
  * Deliberadamente distinta de `AstroCheckError`: não é erro de conteúdo nem timeout,
  * e sim **configuração de servidor**. A rota de publish a mapeia em **HTTP 503
- * `PUBLISH_REGISTRY_AUTH_MISSING`** com o `hint` acionável; o `detail` (ex.: o corpo
- * do 422 devolvido pelo GitHub) é registrado apenas no log.
+ * `PUBLISH_REGISTRY_AUTH_MISSING`** com o `hint` acionável; o `detail` (ex.: o tail do
+ * stderr do npm ou o corpo devolvido pelo GitHub) é registrado apenas no log.
  */
 export class RegistryAuthError extends Error {
   /** Instrução acionável exibida ao operador (estável, sem detalhe volátil). */
   readonly hint: string;
-  /** Detalhe técnico da causa (ex.: resposta do GitHub), para o log. */
+  /** Detalhe técnico da causa (ex.: resposta do GitHub, stderr do npm), para o log. */
   readonly detail?: string;
 
   constructor(detail?: string) {
@@ -166,6 +180,42 @@ export class RegistryAuthError extends Error {
     this.hint = MISSING_REGISTRY_TOKEN_HINT;
     this.detail = detail;
   }
+}
+
+/**
+ * `true` quando a saída de um `npm ci` indica falha de **credencial/permissão** no
+ * registry npm (token ausente, inválido ou sem `read:packages`) — e **não** um erro de
+ * conteúdo do projeto (pacote/versão inexistente, erro de tipo, rede).
+ *
+ * O `403` do npm é ambíguo, então exigimos um sinal forte de autenticação:
+ *
+ * - **código do npm** `E401`/`E403` (`npm error code E401`) — sozinho já basta: o npm
+ *   reserva esses códigos para falha de autenticação/permissão no registry;
+ * - `401 Unauthorized` / `403 Forbidden` / `Permission installation not allowed` (o erro
+ *   específico do GitHub Packages quando o token não pode ler o pacote) / `unauthenticated`
+ *   — **combinados** com o host do registry (`npm.pkg.github.com`) quando o sinal é genérico.
+ *
+ * Um `404` de pacote inexistente (`npm error code E404 ... npm.pkg.github.com/...`) **não**
+ * casa: continua sendo erro de install (422), preservando o contrato anterior.
+ *
+ * @param output stdout+stderr crus do processo (`npm ci`).
+ * @returns `true` se a falha é de credencial do registry.
+ * @example
+ * ```ts
+ * isRegistryAuthFailure('npm error code E403\n403 Forbidden - GET https://npm.pkg.github.com/... - Permission installation not allowed to Read organization package'); // true
+ * isRegistryAuthFailure('npm error code E404\n404 Not Found - GET https://npm.pkg.github.com/...'); // false
+ * ```
+ */
+export function isRegistryAuthFailure(output: string): boolean {
+  if (!output?.trim()) return false;
+  // Código explícito do npm: E401 (não autenticado) / E403 (sem permissão) são sempre
+  // falha de credencial — independem do host para não perder o caso sem URL no stderr.
+  if (/\bE40[13]\b/.test(output)) return true;
+  const authPhrase =
+    /\b4(01|03)\s+(unauthorized|forbidden)\b/i.test(output) ||
+    /permission installation not allowed/i.test(output) ||
+    /unauthenticated/i.test(output);
+  return authPhrase && /npm\.pkg\.github\.com/i.test(output);
 }
 
 /**
@@ -324,7 +374,10 @@ export interface SiteRepoOptions {
   /**
    * Provider da credencial do registry npm privado (GitHub Packages) — tipicamente
    * `createPackagesTokenProvider(...)`. Só é consultado quando `NODE_AUTH_TOKEN` não
-   * está no ambiente (ver `resolveRegistryToken`).
+   * está no ambiente (ver `resolveRegistryToken`). **Atenção:** o GitHub Packages npm
+   * não aceita *installation tokens* — este caminho existe como tentativa e, quando
+   * exercido, o `npm ci` falha com 403/E401 → classificada como credencial (503 com o
+   * hint do PAT). O caminho suportado é `NODE_AUTH_TOKEN` (PAT classic, `read:packages`).
    */
   registryTokenProvider?: () => Promise<string>;
   /** Ambiente de onde ler `NODE_AUTH_TOKEN`; default `process.env` (injetável em testes). */
@@ -517,10 +570,14 @@ export class SiteRepoService {
    * Resolve a credencial do registry npm privado (GitHub Packages), na ordem de
    * precedência definida pelo PM (Fix P0b de 17/12):
    *
-   * 1. **`NODE_AUTH_TOKEN` do ambiente** — caminho mais rápido; o dono desbloqueia a
-   *    produção sem tocar no App (o `.npmrc` do site expande `${NODE_AUTH_TOKEN}`).
-   * 2. **Token de instalação do GitHub App** (`packages: read`, cacheado) via
-   *    `registryTokenProvider` — quando o App já tem *Packages: Read-only* aceito.
+   * 1. **`NODE_AUTH_TOKEN` do ambiente** — o **único** caminho suportado: o GitHub
+   *    Packages npm aceita apenas **PAT (classic)** com `read:packages` (o `.npmrc` do
+   *    site expande `${NODE_AUTH_TOKEN}`).
+   * 2. **Token de instalação do GitHub App** (`packages: read`) via `registryTokenProvider`
+   *    — mantido como tentativa, mas **o npm/GitHub Packages recusa installation tokens**
+   *    (`403 Permission installation not allowed`); quando é essa a credencial, o `npm ci`
+   *    falha e a falha é classificada como credencial (`RegistryAuthError` → 503) com o
+   *    hint apontando o PAT. O token do App segue válido para a **API do GitHub** (clone/PR).
    * 3. Nem (1) nem (2) → `RegistryAuthError` com mensagem **acionável** (nunca o
    *    "timeout" genérico que mascarava o 401 do npm ci).
    *
@@ -572,6 +629,18 @@ export class SiteRepoService {
   }
 
   /**
+   * Extrai o texto cru (stdout+stderr+mensagem) de uma falha de comando — usado para
+   * **classificar** a falha (credencial vs conteúdo) sem sofrer o truncamento do
+   * `outputSummary`.
+   */
+  private rawCommandText(error: unknown): string {
+    const err = error as { stdout?: string; stderr?: string; message?: string };
+    return [err.stdout, err.stderr, err.message]
+      .filter((part): part is string => typeof part === 'string' && part.trim().length > 0)
+      .join('\n');
+  }
+
+  /**
    * Garante as dependências do site instaladas em `depsDir` (clone persistente),
    * de forma **idempotente** (pula quando já instalado — cache entre publishes).
    *
@@ -584,7 +653,9 @@ export class SiteRepoService {
    *
    * @returns `{ installed: true, token }` se instalou agora; `{ installed: false }`
    *   se já havia deps (cache). O `token` é reusado no env do `npm run check`.
-   * @throws RegistryAuthError quando o `npm ci` precisa rodar e não há credencial.
+   * @throws RegistryAuthError quando não há credencial **ou** o registry a recusa
+   *   (`E401`/`E403`/`Permission installation not allowed` no `npm ci`) — credencial é
+   *   configuração de servidor, não erro de conteúdo (→ 503 acionável, não 422).
    */
   private async installSiteDepsIfNeeded(
     depsDir: string,
@@ -598,10 +669,28 @@ export class SiteRepoService {
       await this.commandRunner(
         'npm',
         ['ci', '--no-audit', '--no-fund', '--ignore-scripts', '--include=dev', '--prefer-offline'],
-        { cwd: depsDir, timeout, env: buildPublishCheckEnv(process.env, token) },
+        {
+          cwd: depsDir,
+          timeout,
+          // `npmLogLevel: 'error'` é OBRIGATÓRIO aqui: com `silent` (default do check) o
+          // npm não escreve NADA no stderr e não teríamos o `npm error code E401/E403`
+          // para classificar a falha de credencial — foi assim que o 403 escapou como
+          // 422 de conteúdo no QA round 2 (verificado contra o npm real).
+          env: buildPublishCheckEnv(process.env, token, { npmLogLevel: 'error' }),
+        },
       );
     } catch (error) {
       const failure = this.toAstroCheckError(error, timeout, 'install');
+      // 403/E401 do npm = credencial (ausente/inválida/sem `read:packages`), não
+      // conteúdo: classificar como RegistryAuthError → 503 acionável com o hint do PAT,
+      // em vez de cair no 422 genérico de install (bug de classificação do QA round 2).
+      if (isRegistryAuthFailure(this.rawCommandText(error))) {
+        this.logger?.warn('site.deps.install_auth_failed', {
+          reason: failure.outputSummary,
+          timeoutMs: timeout,
+        });
+        throw new RegistryAuthError(failure.outputSummary);
+      }
       this.logger?.warn('site.deps.install_failed', {
         reason: failure.outputSummary,
         timeoutMs: timeout,
@@ -677,14 +766,20 @@ export class SiteRepoService {
    * dentro da requisição HTTP (evita estourar timeouts de proxy). Serializado por
    * `withRepoLock`, como o resto do motor Git. Nunca é fatal para o boot: o
    * chamador trata a falha como `warn` e o publish reinstala sob demanda.
+   *
+   * @returns `installed: true` quando as deps do site estão prontas no clone após a
+   *   chamada (sempre `true` em sucesso) e `credentialExercised` quando o `npm ci`
+   *   rodou **agora** — ou seja, quando a credencial do registry foi de fato exercida.
+   *   Quando as deps já existem (cache), o `npm ci` é pulado e a credencial **não** é
+   *   exercida (o warm é um no-op, não uma prova de que o registry autentica).
    */
-  async ensureRuntimeDeps(): Promise<{ installed: boolean }> {
+  async ensureRuntimeDeps(): Promise<{ installed: boolean; credentialExercised: boolean }> {
     return withRepoLock(this.repoPath, async () => {
       if (!existsSync(join(this.repoPath, '.git'))) {
         await this.syncInternal();
       }
       const { installed } = await this.installSiteDepsIfNeeded(this.repoPath);
-      return { installed };
+      return { installed: true, credentialExercised: installed };
     });
   }
 

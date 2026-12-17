@@ -97,7 +97,7 @@ export function describeError(error: unknown): ErrorDescriptor {
       message:
         error.stage === 'install'
           ? 'A instalação das dependências do site (`npm ci`) falhou. Nenhum Pull Request foi ' +
-            'aberto. Verifique as credenciais do registry privado (NODE_AUTH_TOKEN / Packages: read).'
+            'aberto. Veja o detalhe do npm em `outputSummary` e tente novamente.'
           : 'O `astro check` falhou no conteúdo a publicar. Nenhum Pull Request foi aberto. ' +
             'Corrija os erros e publique novamente.',
       extra: { stage: error.stage, outputSummary: error.outputSummary },

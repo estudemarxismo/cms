@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createApp } from '../src/app.js';
-import { resolveSyncOnBoot, runBootSync } from '../src/boot/sync-on-boot.js';
+import { resolveSyncOnBoot, runBootSync, warmSiteDeps } from '../src/boot/sync-on-boot.js';
 import { createDatabase } from '../src/db/client.js';
 import { SiteRepoService } from '../src/git/site-repo.js';
 import { createLogger, type Logger } from '../src/observability/logger.js';
@@ -187,6 +187,51 @@ describe('Hardening do sync do site (incidente 16/12)', () => {
       expect(result.ok).toBe(false);
       expect(result.reason).toContain('could not read Username');
       const warnLog = lines.find((line) => line.msg === 'site.sync.boot_failed');
+      expect(warnLog).toBeDefined();
+      expect(warnLog?.level).toBe('warn');
+    });
+  });
+
+  describe('Warm das deps do site — log honesto (Fix P0b-follow)', () => {
+    it('deps em cache (npm ci pulado) → warm_skipped {installed:true, credentialExercised:false} — nunca warm_ok', async () => {
+      const { logger, lines } = capturingLogger();
+      const ensureRuntimeDeps = vi
+        .fn()
+        .mockResolvedValue({ installed: true, credentialExercised: false });
+      const result = await warmSiteDeps({ siteRepo: { ensureRuntimeDeps }, logger });
+
+      expect(result).toEqual({ ok: true, installed: true, credentialExercised: false });
+      const skipped = lines.find((line) => line.msg === 'site.deps.warm_skipped');
+      expect(skipped).toBeDefined();
+      expect(skipped?.installed).toBe(true);
+      expect(skipped?.credentialExercised).toBe(false);
+      // O log antigo fingia sucesso do caminho de credencial — não pode aparecer.
+      expect(lines.some((line) => line.msg === 'site.deps.warm_ok')).toBe(false);
+    });
+
+    it('npm ci rodou (credencial exercida) → warm_ok {installed:true, credentialExercised:true}', async () => {
+      const { logger, lines } = capturingLogger();
+      const ensureRuntimeDeps = vi
+        .fn()
+        .mockResolvedValue({ installed: true, credentialExercised: true });
+      const result = await warmSiteDeps({ siteRepo: { ensureRuntimeDeps }, logger });
+
+      expect(result).toEqual({ ok: true, installed: true, credentialExercised: true });
+      const ok = lines.find((line) => line.msg === 'site.deps.warm_ok');
+      expect(ok).toBeDefined();
+      expect(ok?.installed).toBe(true);
+      expect(ok?.credentialExercised).toBe(true);
+      expect(lines.some((line) => line.msg === 'site.deps.warm_skipped')).toBe(false);
+    });
+
+    it('falha (ex.: sem credencial no boot) → NÃO lança, loga warn com o motivo', async () => {
+      const { logger, lines } = capturingLogger();
+      const ensureRuntimeDeps = vi.fn().mockRejectedValue(new Error('sem NODE_AUTH_TOKEN'));
+      const result = await warmSiteDeps({ siteRepo: { ensureRuntimeDeps }, logger });
+
+      expect(result.ok).toBe(false);
+      expect(result.reason).toContain('NODE_AUTH_TOKEN');
+      const warnLog = lines.find((line) => line.msg === 'site.deps.warm_failed');
       expect(warnLog).toBeDefined();
       expect(warnLog?.level).toBe('warn');
     });

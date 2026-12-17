@@ -258,11 +258,13 @@ CMS estiver em beta — ver
   `NODE_AUTH_TOKEN`; o `npm ci` falhava com `E401` e o erro subia disfarçado de
   "astro check falhou (timeout: 600000ms)". Agora o publish **injeta a credencial do
   registry** em `NODE_AUTH_TOKEN` no env do `npm ci` **e** do `npm run check`, com a
-  precedência: **(a)** `NODE_AUTH_TOKEN` do ambiente (desbloqueia a produção sem tocar no
-  App); **(b)** token de instalação do GitHub App **restrito a `packages: read`**
-  (`createPackagesTokenProvider`, menor privilégio; cacheado em memória até ~5 min antes de
-  `expires_at` e reusado no aquecimento de boot e nos publishes seguintes); **(c)** sem
-  nenhum dos dois → **HTTP 503 `PUBLISH_REGISTRY_AUTH_MISSING`** com mensagem **acionável**
+  precedência: **(a)** `NODE_AUTH_TOKEN` do ambiente (PAT *classic* com `read:packages` — o
+  **único** caminho aceito pelo npm; desbloqueia a produção sem tocar no App); **(b)** token de
+  instalação do GitHub App **restrito a `packages: read`** (`createPackagesTokenProvider`, menor
+  privilégio; cacheado em memória até ~5 min antes de `expires_at`) — **atenção:** o GitHub
+  Packages npm **não** aceita *installation tokens*, então este caminho não autentica o `npm ci`
+  (mint 201, `npm ci` → `403 Permission installation not allowed`); **(c)** sem credencial válida →
+  **HTTP 503 `PUBLISH_REGISTRY_AUTH_MISSING`** com mensagem **acionável**
   (`RegistryAuthError`), nunca o "timeout" genérico. O log separa os estágios
   (`site.deps.install_failed` vs `site.deps.check_failed`) e o **422 `ASTRO_CHECK_FAILED`**
   passa a carregar `stage` (`install`/`check`) e o **stderr real** do `npm ci`. O gate
@@ -273,6 +275,28 @@ CMS estiver em beta — ver
   (16 casos: precedência env vs App, cache do mint do App, ausência de credencial ≠ timeout,
   install vs check no log e no 422/503 na API). Pré-requisitos documentados em
   `docs/arquitetura-cms.md` e `.env.example`.
+
+- **Credencial do registry: 403 do `npm ci` vira 503 acionável, docs sem promessa falsa e warm
+  honesto** (follow-up do P0b, 17/12): o `403`/`E403`/`E401` do `npm ci` (token ausente,
+  inválido ou sem `read:packages`) era classificado como falha de instalação → **422
+  `ASTRO_CHECK_FAILED` stage:install**, escondendo que o problema é **credencial**. Agora
+  `isRegistryAuthFailure` reconhece o código do npm (`E401`/`E403`) e as mensagens
+  `401 Unauthorized`/`403 Forbidden`/`Permission installation not allowed`/`unauthenticated` em
+  `npm.pkg.github.com` → **503 `PUBLISH_REGISTRY_AUTH_MISSING`** com hint apontando o **PAT
+  (classic)**, enquanto pacote/versão inexistente (`E404`/`ETARGET`) **segue 422** (contrato
+  preservado); o log ganhou o evento próprio `site.deps.install_auth_failed`. **O `npm ci` passou a
+  rodar com `npm_config_loglevel=error`** (o check segue `silent`): com `silent` o npm não escreve
+  **nada** no stderr — comprovado contra o npm real — e sem o `npm error code E401/E403` não há o
+  que classificar; era essa a metade que faltava para o 403 deixar de escapar como 422. O aquecimento de
+  boot deixou de mentir: deps em cache ⇒ `npm ci` pulado ⇒ `site.deps.warm_skipped
+  { installed: true, credentialExercised: false }` (o antigo `warm_ok {"installed":false}`
+  sugeria que o caminho de credencial havia sido validado); `warm_ok` só quando o `npm ci`
+  rodou. **Docs corrigidas:** `Packages: Read-only` no GitHub App **não** resolve o registry npm
+  (GitHub Packages só autentica PAT classic) — `docs/arquitetura-cms.md`, `.env.example`,
+  `docs/runbooks/github-app.md`, `docs/runbooks/incidentes.md` e o handoff da onda. Cobertura em
+  `apps/api/tests/astro-check-pipeline.test.ts` (classificação dos dois lados, 503 por
+  credencial × 422 por conteúdo, warm com/sem credencial exercida) e
+  `apps/api/tests/site-sync-hardening.test.ts` (`warm_skipped`/`warm_ok`/`warm_failed`).
 
 - **Rodapé flutuante com a lista de Rascunhos vazia** (`apps/web`): o shell da
   aplicação não ocupava a altura da viewport, então o `AppVersionFooter` "subia"

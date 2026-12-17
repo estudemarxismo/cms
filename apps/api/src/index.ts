@@ -91,11 +91,14 @@ const siteRepo = new SiteRepoService({
   repoPath: siteRepoPath,
   remoteUrl: siteRepoRemote,
   getAuthToken: githubClient ? () => githubClient.getInstallationToken() : undefined,
-  // Fix P0b de 17/12: o `npm ci` do clone do site instala o pacote privado
-  // `@estudemarxismo/shared` (GitHub Packages) e precisa de `NODE_AUTH_TOKEN`. O
-  // `SiteRepoService` prioriza `process.env.NODE_AUTH_TOKEN` (caminho mais rápido,
-  // sem tocar no App) e só então minta um token do App com `packages: read`
-  // (cacheado ~5 min) — sem nenhum dos dois, falha com mensagem acionável.
+  // Fix P0b de 17/12 (+ follow-up de classificação): o `npm ci` do clone do site
+  // instala o pacote privado `@estudemarxismo/shared` (GitHub Packages) e precisa de
+  // `NODE_AUTH_TOKEN`. O `SiteRepoService` prioriza `process.env.NODE_AUTH_TOKEN` (PAT
+  // classic com `read:packages` — o ÚNICO caminho aceito pelo npm). O provider abaixo
+  // minta um token do App com `packages: read` como tentativa: o GitHub Packages npm
+  // recusa installation tokens (403), e essa falha é classificada como credencial →
+  // 503 acionável com o hint do PAT. O token do App continua valendo para a API do
+  // GitHub (clone/PR).
   registryTokenProvider:
     githubAppId && githubInstallationId && githubPrivateKeyBase64
       ? createPackagesTokenProvider({

@@ -82,8 +82,19 @@ export async function runBootSync(options: {
 export interface BootDepsWarmupResult {
   /** `true` quando o aquecimento concluiu (instalou ou já estava pronto). */
   ok: boolean;
-  /** `true` quando o `npm ci` rodou agora; `false` quando as deps já existiam. */
+  /**
+   * `true` quando as deps do site estão prontas no clone após o aquecimento. É
+   * `true` tanto quando o `npm ci` rodou agora quanto quando as deps já existiam
+   * (cache) — por isso **não** significa "a credencial do registry funciona".
+   */
   installed?: boolean;
+  /**
+   * `true` quando o `npm ci` rodou **agora** — isto é, quando a credencial do
+   * registry foi de fato exercida. `false` quando o passo foi pulado (deps em cache):
+   * o warm-up é um no-op e **não** prova que o registry autentica (o publish
+   * seguinte é que vai exercer a credencial).
+   */
+  credentialExercised?: boolean;
   /** Motivo da falha (só quando `!ok`). */
   reason?: string;
 }
@@ -98,17 +109,29 @@ export interface BootDepsWarmupResult {
  * então o publish encontra as deps prontas (cache). NUNCA lança: falha vira
  * `logger.warn` e o publish reinstala sob demanda.
  *
+ * **Log honesto (Fix P0b-follow):** quando as deps já existiam, o `npm ci` (e
+ * portanto a credencial do registry) **não** roda — em vez de um `warm_ok` que
+ * sugeria sucesso do caminho de credencial, emitimos `site.deps.warm_skipped`
+ * com `{ installed: true, credentialExercised: false }`. `site.deps.warm_ok`
+ * fica reservado ao caso em que o `npm ci` realmente rodou.
+ *
  * @param options Motor Git do site (só `ensureRuntimeDeps` é usado) e logger.
- * @returns Resultado com `ok` e, conforme o caso, `installed` ou `reason`.
+ * @returns Resultado com `ok` e, conforme o caso, `installed`/`credentialExercised` ou `reason`.
  */
 export async function warmSiteDeps(options: {
   siteRepo: Pick<SiteRepoService, 'ensureRuntimeDeps'>;
   logger: Logger;
 }): Promise<BootDepsWarmupResult> {
   try {
-    const { installed } = await options.siteRepo.ensureRuntimeDeps();
-    options.logger.info('site.deps.warm_ok', { installed });
-    return { ok: true, installed };
+    const { credentialExercised } = await options.siteRepo.ensureRuntimeDeps();
+    if (!credentialExercised) {
+      // Deps já no clone (cache): o `npm ci` foi pulado e a credencial NÃO foi exercida.
+      // Não fingir `warm_ok` — o publish seguinte é quem exercita o registry.
+      options.logger.info('site.deps.warm_skipped', { installed: true, credentialExercised: false });
+      return { ok: true, installed: true, credentialExercised: false };
+    }
+    options.logger.info('site.deps.warm_ok', { installed: true, credentialExercised: true });
+    return { ok: true, installed: true, credentialExercised: true };
   } catch (error) {
     const reason = error instanceof Error ? error.message : String(error);
     options.logger.warn('site.deps.warm_failed', { reason });
