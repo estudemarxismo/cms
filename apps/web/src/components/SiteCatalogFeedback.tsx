@@ -1,3 +1,4 @@
+import { useEffect, useState } from 'react';
 import { AlertTriangle, CheckCircle2, RefreshCw, X } from 'lucide-react';
 
 /**
@@ -13,12 +14,20 @@ import { AlertTriangle, CheckCircle2, RefreshCw, X } from 'lucide-react';
 export const BANNER_BUTTON_CLASS =
   'inline-flex items-center gap-1.5 rounded-lg border border-current/30 bg-[var(--surface-pure)] px-2.5 py-1 text-xs font-semibold transition-colors hover:bg-[var(--surface-card)] disabled:opacity-60';
 
-/** Spinner inline reutilizável (respeita `prefers-reduced-motion`). */
-function Spinner({ className = 'h-4 w-4' }: { className?: string }) {
+/**
+ * Spinner inline reutilizável (respeita `prefers-reduced-motion`).
+ *
+ * `animate=false` desliga a rotação — usado quando a preferência de movimento
+ * reduzido é detectada via `matchMedia` (a classe `motion-reduce:animate-none`
+ * cobre o mesmo caso puramente por CSS, mas não é observável em teste).
+ */
+function Spinner({ className = 'h-4 w-4', animate = true }: { className?: string; animate?: boolean }) {
   return (
     <span
       aria-hidden="true"
-      className={`${className} animate-spin rounded-full border-2 border-[var(--border-hairline)] border-t-[var(--accent)] motion-reduce:animate-none`}
+      className={`${className} rounded-full border-2 border-[var(--border-hairline)] border-t-[var(--accent)] ${
+        animate ? 'animate-spin motion-reduce:animate-none' : ''
+      }`}
     />
   );
 }
@@ -343,6 +352,115 @@ export function PublishErrorBanner({
         >
           <X className="h-3.5 w-3.5" aria-hidden="true" />
         </button>
+      </div>
+    </div>
+  );
+}
+
+/**
+ * Formata segundos decorridos no padrão `m:ss` (ex.: `0` → `"0:00"`,
+ * `65` → `"1:05"`). Não exportado: é detalhe de apresentação do banner de
+ * progresso.
+ */
+function formatElapsedTime(totalSeconds: number): string {
+  const safe = Math.max(0, Math.floor(totalSeconds));
+  const minutes = Math.floor(safe / 60);
+  const seconds = safe % 60;
+  return `${minutes}:${String(seconds).padStart(2, '0')}`;
+}
+
+/**
+ * Detecta `prefers-reduced-motion: reduce` via `matchMedia`, reagindo a
+ * mudanças em tempo real e limpando o listener no unmount. Retorna `false` em
+ * ambientes sem `matchMedia` (ex.: jsdom), mantendo o comportamento padrão
+ * animado — o CSS `motion-reduce:animate-none` continua cobrindo o navegador.
+ */
+function usePrefersReducedMotion(): boolean {
+  const [reduced, setReduced] = useState(false);
+
+  useEffect(() => {
+    if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return;
+    const query = window.matchMedia('(prefers-reduced-motion: reduce)');
+    setReduced(query.matches);
+    const handleChange = (event: MediaQueryListEvent) => setReduced(event.matches);
+    query.addEventListener?.('change', handleChange);
+    return () => query.removeEventListener?.('change', handleChange);
+  }, []);
+
+  return reduced;
+}
+
+interface PublishProgressBannerProps {
+  /** Título do rascunho em publicação, para contextualizar o anúncio no leitor de tela. */
+  draftTitle?: string;
+}
+
+/**
+ * Banner **rolante** exibido enquanto a publicação via Pull Request está em
+ * andamento (`publishing`).
+ *
+ * Motivação (pedido do dono, 17/12): o `publish` é um único `POST` que roda
+ * `npm ci` + `astro check` no backend e pode levar 30–90s; só o texto do botão
+ * mudar dá a sensação de travamento. Esta é a única área onde o resultado
+ * (sucesso/erro) já aparece, então o progresso vive aqui também.
+ *
+ * - **Barra indeterminada** (a API não expõe progresso real) — nunca um `%`
+ *   falso — animada por CSS (`.cms-progress-indeterminate`;
+ *   `motion-reduce:animate-none` + `prefers-reduced-motion` deixam a barra cheia
+ *   e estática).
+ * - **Contador de tempo decorrido** (`setInterval` de 1s, limpo no unmount).
+ * - `role="status"` + `aria-live="polite"` + `aria-busy="true"` para o leitor de
+ *   tela anunciar "Publicando…" sem interromper o usuário.
+ */
+export function PublishProgressBanner({ draftTitle }: PublishProgressBannerProps) {
+  const reducedMotion = usePrefersReducedMotion();
+  const [elapsedSeconds, setElapsedSeconds] = useState(0);
+
+  useEffect(() => {
+    const timer = window.setInterval(() => {
+      setElapsedSeconds((seconds) => seconds + 1);
+    }, 1000);
+    return () => window.clearInterval(timer);
+  }, []);
+
+  return (
+    <div
+      role="status"
+      aria-live="polite"
+      aria-atomic="true"
+      aria-busy="true"
+      data-testid="publish-progress-banner"
+      data-reduced-motion={reducedMotion ? 'true' : 'false'}
+      className="flex flex-col gap-3 rounded-lg border border-sky-200 bg-sky-50 px-4 py-3 text-sm text-sky-950"
+    >
+      <div className="flex items-start gap-2">
+        <Spinner className="mt-0.5 h-4 w-4" animate={!reducedMotion} />
+        <div className="min-w-0">
+          <p className="font-medium" data-testid="publish-progress-message">
+            Publicando… enviando conteúdo e verificando o site (pode levar até 1 min)
+          </p>
+          <p className="mt-0.5 text-xs text-sky-800">
+            Tempo decorrido:{' '}
+            <span data-testid="publish-elapsed" className="font-mono tabular-nums">
+              {formatElapsedTime(elapsedSeconds)}
+            </span>
+            {draftTitle ? <span className="text-sky-700"> — {draftTitle}</span> : null}
+          </p>
+        </div>
+      </div>
+      <div
+        role="progressbar"
+        aria-label="Progresso da publicação via Pull Request"
+        aria-valuetext="Em andamento"
+        data-testid="publish-progress-track"
+        className="relative h-1.5 w-full overflow-hidden rounded-full bg-sky-200/70"
+      >
+        <span
+          data-testid="publish-progress-bar"
+          className={`absolute inset-y-0 left-0 rounded-full bg-sky-600 ${
+            reducedMotion ? 'w-full' : 'cms-progress-indeterminate w-2/5'
+          }`}
+        />
       </div>
     </div>
   );

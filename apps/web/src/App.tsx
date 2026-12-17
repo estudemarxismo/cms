@@ -53,7 +53,7 @@ import {
   buildDescribedBy,
 } from './components/forms/index.js';
 import { ToastProvider, useToast } from './components/ToastProvider.js';
-import { PublishFeedbackBanner } from './components/SiteCatalogFeedback.js';
+import { PublishFeedbackBanner, PublishProgressBanner } from './components/SiteCatalogFeedback.js';
 import { ApiError, DRAFTS_PAGE_SIZE, cmsApi, describePublishError, onAuthFailure, type DraftListItem } from './lib/api.js';
 import {
   canEditDraftContent,
@@ -1417,7 +1417,17 @@ function AppShell() {
               </p>
             )}
 
-            {publishAttempt && (
+            {/* UX 17/12 — feedback do "Publicar via PR": enquanto o POST único
+                (npm ci + astro check, 30–90s) roda, mostra spinner + barra
+                indeterminada + contador no lugar do banner de resultado (que só
+                existe depois de resolver). Mesma área do erro/sucesso. */}
+            {publishingDraftId && (
+              <PublishProgressBanner
+                draftTitle={drafts.find((d) => d.id === publishingDraftId)?.title}
+              />
+            )}
+
+            {!publishingDraftId && publishAttempt && (
               <PublishFeedbackBanner
                 feedback={
                   publishAttempt.tone === 'success'

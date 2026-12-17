@@ -57,6 +57,7 @@ import { AuthorsListField } from './AuthorsListField.js';
 import { DeferredBoundary } from './DeferredBoundary.js';
 import {
   PublishFeedbackBanner,
+  PublishProgressBanner,
   type PublishFeedback,
 } from './SiteCatalogFeedback.js';
 import {
@@ -330,6 +331,10 @@ export function TextAnalysisEditor({
   );
   const [actionError, setActionError] = useState<string | null>(null);
   const [publishFeedback, setPublishFeedback] = useState<PublishFeedback | null>(null);
+  // UX 17/12 — flag dedicada do publish via PR (o `submittingAction` é
+  // compartilhado com enviar-para-revisão/excluir/arquivar; o banner de
+  // progresso só deve aparecer na publicação, não nas outras ações).
+  const [isPublishingViaPr, setIsPublishingViaPr] = useState(false);
   const [showValidationSummary, setShowValidationSummary] = useState(initialTab === 'metadata');
   const [touchedFields, setTouchedFields] = useState<Record<string, boolean>>({});
 
@@ -1023,6 +1028,7 @@ export function TextAnalysisEditor({
     }
 
     setSubmittingAction(true);
+    setIsPublishingViaPr(true);
     try {
       let current = draft;
       if (canEditContent) {
@@ -1052,6 +1058,7 @@ export function TextAnalysisEditor({
       notify({ message: info.message, tone: 'error' });
     } finally {
       setSubmittingAction(false);
+      setIsPublishingViaPr(false);
     }
   }
 
@@ -1362,6 +1369,7 @@ export function TextAnalysisEditor({
                 type="button"
                 data-testid="editor-publish-button"
                 disabled={submittingAction}
+                aria-busy={isPublishingViaPr}
                 title={
                   draft.status === 'pr_open'
                     ? 'Atualizar o Pull Request existente no GitHub'
@@ -1370,8 +1378,11 @@ export function TextAnalysisEditor({
                 onClick={() => void handlePublishViaPr()}
                 className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-700 px-3.5 py-1.5 text-xs font-semibold text-white transition-colors hover:bg-emerald-800 disabled:opacity-60"
               >
-                <GitPullRequest className="h-3.5 w-3.5" aria-hidden="true" />
-                {submittingAction ? 'Publicando…' : publishActionLabel(draft.status)}
+                <GitPullRequest
+                  className={`h-3.5 w-3.5 ${isPublishingViaPr ? 'animate-pulse motion-reduce:animate-none' : ''}`}
+                  aria-hidden="true"
+                />
+                {isPublishingViaPr ? 'Publicando…' : publishActionLabel(draft.status)}
               </button>
             )}
 
@@ -1609,13 +1620,20 @@ export function TextAnalysisEditor({
         </div>
       )}
 
-      {publishFeedback && (
-        <PublishFeedbackBanner
-          feedback={publishFeedback}
-          retrying={submittingAction && publishFeedback.tone === 'error'}
-          onRetry={() => void handlePublishViaPr()}
-          onDismiss={() => setPublishFeedback(null)}
-        />
+      {/* UX 17/12 — durante o publish via PR (POST único, 30–90s) mostramos o
+          progresso (spinner + barra indeterminada + contador) no lugar do banner
+          de resultado, que só existe depois de resolver. */}
+      {isPublishingViaPr ? (
+        <PublishProgressBanner draftTitle={titulo || draft.title} />
+      ) : (
+        publishFeedback && (
+          <PublishFeedbackBanner
+            feedback={publishFeedback}
+            retrying={submittingAction && publishFeedback.tone === 'error'}
+            onRetry={() => void handlePublishViaPr()}
+            onDismiss={() => setPublishFeedback(null)}
+          />
+        )
       )}
 
       {(actionError || (showValidationSummary && validationSummaryItems.length > 0)) && (

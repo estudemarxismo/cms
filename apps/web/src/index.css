@@ -374,6 +374,32 @@ body {
   .cms-toast-item {
     animation: cms-toast-in 180ms ease-out;
   }
+
+  /* Barra de progresso INDETERMINADA da publicação via PR (UX 17/12).
+     O publish é um único POST que pode levar 30–90s (npm ci + astro check no
+     backend), então não há progresso real a exibir — a barra apenas comunica
+     movimento. O preenchimento desliza da esquerda para a direita em loop. */
+  @keyframes cms-progress-slide {
+    from {
+      transform: translateX(-100%);
+    }
+    to {
+      transform: translateX(250%);
+    }
+  }
+
+  .cms-progress-indeterminate {
+    animation: cms-progress-slide 1.4s ease-in-out infinite;
+  }
+
+  /* `prefers-reduced-motion`: sem deslize — a barra fica cheia e estática. */
+  @media (prefers-reduced-motion: reduce) {
+    .cms-progress-indeterminate {
+      animation: none;
+      transform: none;
+      width: 100%;
+    }
+  }
 }
 
 /* Editor Rico WYSIWYG (TipTap / ProseMirror) — tipografia editorial Source Serif 4 + Fraunces */
