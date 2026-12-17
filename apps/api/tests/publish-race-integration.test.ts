@@ -2,7 +2,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { eq } from 'drizzle-orm';
 import type { Draft } from '@estudemarxismo/shared';
 import { createApp } from '../src/app.js';
-import { createDatabase } from '../src/db/client.js';
+import { createDatabase, withTransaction } from '../src/db/client.js';
 import { contentRevisions, editorialReviews, publishRequests } from '../src/db/schema.js';
 import type { GitHubPublisherClient } from '../src/git/github-app.js';
 import type { SiteRepoService } from '../src/git/site-repo.js';
@@ -22,10 +22,16 @@ import { activePublishLockCount, resetPublishLocks } from '../src/services/publi
  * Cenários (escopo do card `t_090393d7`):
  * 1. **2 publishers, mesma revisão** → exatamente **1 sucesso (`pr_open`) + 1× 409**
  *    (`PUBLISH_IN_PROGRESS` ou `STALE_DRAFT` — a ordem é não-determinística; ver nota).
- * 2. **Edição durante o publish** — save concorrente (CAS ok) → o publish obsoleto
- *    (**cenário original do dono**) recusa com **409 `STALE_DRAFT`** + quem/quando.
- * 3. **Retry após conflito** → republicar com a versão atual conclui.
- * 4. **Sem efeitos colaterais** → 1 linha em `publish_requests`/`editorial_reviews`,
+ * 2. **Edição durante o publish (S→P)** — save concorrente (CAS ok) que comita v2 **na
+ *    janela do push** → o publish obsoleto recusa com **409 `STALE_DRAFT`** + quem/quando
+ *    **e compensa** o PR/branch já criados (Errata 2 do ADR-0010: revalidação fresca na tx).
+ * 3. **Publish durante o save (P→S)** — o publish comita `pr_open` antes da tx do save →
+ *    o save recusa com **409 `REVISION_LOCKED`** sem bump (simetria da Errata 2).
+ * 4. **Merge venceu a corrida (S→P)** — o PR do corpo velho já foi **mesclado** quando a
+ *    staleness é detectada → **409 `STALE_DRAFT`**, **sem** fechar o PR e **sem** apagar a
+ *    branch (evidência preservada) + alerta `publish.stale_after_merge` (t_b01bfbc4 §2.a).
+ * 5. **Retry após conflito** → republicar com a versão atual conclui.
+ * 6. **Sem efeitos colaterais** → 1 linha em `publish_requests`/`editorial_reviews`,
  *    1 push, 1 PR, branch único por publicação bem-sucedida.
  *
  * ### Nota de não-determinismo (cenário 1)
@@ -47,6 +53,10 @@ interface Harness {
   createInReviewDraft: (slug: string) => Promise<Draft>;
   commitAndPushBranch: ReturnType<typeof vi.fn>;
   createPullRequest: ReturnType<typeof vi.fn>;
+  getPullRequest: ReturnType<typeof vi.fn>;
+  closePullRequest: ReturnType<typeof vi.fn>;
+  deleteRemoteBranch: ReturnType<typeof vi.fn>;
+  alertNotify: ReturnType<typeof vi.fn>;
 }
 
 function glossarioPayload(slug: string) {
@@ -70,6 +80,18 @@ function deferred() {
   return { promise, resolve };
 }
 
+/** Deixa a fila de microtasks/macrotasks drenar (uma volta no event loop). */
+const flushMicrotasks = () => new Promise<void>((r) => setTimeout(r, 0));
+
+/** Aguarda (com timeout) uma condição observável — usado para sincronizar corridas. */
+async function waitFor(predicate: () => boolean, timeoutMs = 2000): Promise<void> {
+  const start = Date.now();
+  while (!predicate()) {
+    if (Date.now() - start > timeoutMs) throw new Error('waitFor: condição não satisfeita a tempo');
+    await flushMicrotasks();
+  }
+}
+
 function createHarness(): Harness {
   const { db, close } = createDatabase(':memory:', {
     initialWebmasterEmail: WEBMASTER,
@@ -80,9 +102,11 @@ function createHarness(): Harness {
     commitSha: 'a'.repeat(40),
     branchName: opts.branchName,
   }));
+  const deleteRemoteBranch = vi.fn(async () => true);
   const siteRepo = {
     baseBranch: 'main',
     commitAndPushBranch,
+    deleteRemoteBranch,
   } as unknown as SiteRepoService;
 
   const createPullRequest = vi.fn(async () => ({
@@ -90,11 +114,27 @@ function createHarness(): Harness {
     url: 'https://github.com/estudemarxismo/site/pull/909',
     state: 'open',
   }));
+  const getPullRequest = vi.fn(async () => ({
+    number: 909,
+    url: 'https://github.com/estudemarxismo/site/pull/909',
+    state: 'open',
+    merged: false,
+  }));
+  const closePullRequest = vi.fn(async () => ({
+    number: 909,
+    url: 'https://github.com/estudemarxismo/site/pull/909',
+    state: 'closed',
+  }));
   const githubClient: GitHubPublisherClient = {
     getInstallationToken: vi.fn().mockResolvedValue('mock-token'),
     createPullRequest,
-    getPullRequest: vi.fn(),
+    getPullRequest,
+    closePullRequest,
   };
+
+  // Sink de alertas espiado: prova que o caminho `merged` da compensação ALERTA (e que
+  // os demais caminhos não alertam por engano).
+  const alertNotify = vi.fn(async () => {});
 
   const app = createApp({
     db,
@@ -102,6 +142,7 @@ function createHarness(): Harness {
     verifier: async (token) => ({ email: token.toLowerCase(), sub: `sub-${token.toLowerCase()}` }),
     siteRepo,
     githubClient,
+    alertSink: { enabled: true, notify: alertNotify },
   });
 
   const req = async (path: string, init: { method?: string; body?: unknown } = {}) =>
@@ -153,6 +194,10 @@ function createHarness(): Harness {
     createInReviewDraft,
     commitAndPushBranch,
     createPullRequest,
+    getPullRequest,
+    closePullRequest,
+    deleteRemoteBranch,
+    alertNotify,
   };
 }
 
@@ -289,49 +334,210 @@ describe('ADR-0010 — corrida de integração do publish (concorrência REAL)',
   });
 
   /**
-   * ⚠️ **LACUNA CONHECIDA** (card de correção `t_9fa450f8`).
+   * **Caso 1 (S→P)** — a edição comita DURANTE o publish (janela do push).
    *
-   * O CAS do ADR-0010a é avaliado UMA vez, contra a revisão lida no início do handler
-   * (`publish.ts:393` → guard em `:425`). Um save que comita DURANTE o publish (na janela
-   * do push, segundos) não é reavaliado: o publish publica o **corpo velho** e grava
-   * `pr_open`, deixando o CMS (v2) divergente da branch (v1). O single-flight lock não
-   * cobre esse caminho (o save não consulta o lock).
-   *
-   * `it.fails` registra o **comportamento exigido** (409 `STALE_DRAFT`) como ainda NÃO
-   * atendido — assim a suíte fica verde e o dia em que a janela for fechada este teste
-   * "passa inesperadamente" (o vitest sinaliza), forçando a remoção do marcador.
-   * Hoje: publish responde **200** e empurra conteúdo obsoleto.
+   * O guard de ENTRADA (`publish.ts`, avaliado contra o snapshot do início do handler)
+   * não detecta o save que entra na janela do `commitAndPushBranch`. A revalidação
+   * **fresca dentro da transação final** (Errata 2 do ADR-0010) vê a versão avançada →
+   * `ROLLBACK` (nenhum bookkeeping) → **409 `STALE_DRAFT`** com quem/quando + compensação
+   * do push/PR já ocorridos (fecha o PR, apaga a branch) para não deixar conteúdo velho
+   * publicável. Sem isto, o publish publicava o **corpo velho** (200) e gravava `pr_open`,
+   * divergindo CMS (v2) da branch (v1).
    */
-  it.fails(
-    'edição concorrente DURANTE o publish deveria recusar com 409 STALE_DRAFT (lacuna — ver t_9fa450f8)',
-    async () => {
-      const h = createHarness();
-      try {
-        const draft = await h.createInReviewDraft('race-edicao-durante');
+  it('edição concorrente DURANTE o publish → 409 STALE_DRAFT + compensa PR/branch (S→P)', async () => {
+    const h = createHarness();
+    try {
+      const draft = await h.createInReviewDraft('race-edicao-durante');
 
-        // Segura o publish DENTRO do push (após o guard, antes da tx).
-        const entered = deferred();
-        const gate = deferred();
-        h.commitAndPushBranch.mockImplementation(async (opts: { branchName: string }) => {
-          entered.resolve();
-          await gate.promise;
-          return { commitSha: 'a'.repeat(40), branchName: opts.branchName };
-        });
+      // Segura o publish DENTRO do push (após o guard, antes da tx).
+      const entered = deferred();
+      const gate = deferred();
+      h.commitAndPushBranch.mockImplementation(async (opts: { branchName: string }) => {
+        entered.resolve();
+        await gate.promise;
+        return { commitSha: 'a'.repeat(40), branchName: opts.branchName };
+      });
 
-        const reqPublish = h.publish(draft.id, 1);
-        await entered.promise; // o guard (v1) já passou; o publish está no push.
+      const reqPublish = h.publish(draft.id, 1);
+      await entered.promise; // o guard (v1) já passou; o publish está no push.
 
-        // Save concorrente com CAS ok (a revisão está `in_review`) → versão 1 → 2.
-        const saved = await h.save(draft.id, { title: 'Correção durante o publish', expectedVersion: 1 });
-        expect(saved.status).toBe(200);
+      // Save concorrente com CAS ok (a revisão está `in_review`) → versão 1 → 2.
+      const saved = await h.save(draft.id, {
+        title: 'Correção durante o publish',
+        expectedVersion: 1,
+      });
+      expect(saved.status).toBe(200);
 
-        gate.resolve();
-        const res = await reqPublish;
-        // COMPORTAMENTO EXIGIDO (hoje falha: a resposta é 200 e o corpo publicado é o velho).
-        expect(res.status).toBe(409);
-      } finally {
-        h.close();
-      }
-    },
-  );
+      gate.resolve();
+      const res = await reqPublish;
+      expect(res.status).toBe(409);
+      const body = await h.json<{
+        error: string;
+        currentVersion: number;
+        lastEditedBy: string | null;
+        lastEditedAt: string | null;
+      }>(res);
+      expect(body.error).toBe('STALE_DRAFT');
+      expect(body.currentVersion).toBe(2);
+      expect(body.lastEditedBy).toBeTruthy();
+      expect(body.lastEditedAt).toBeTruthy();
+
+      // COMPENSAÇÃO: o PR/branch com corpo velho não ficam pendentes.
+      expect(h.closePullRequest).toHaveBeenCalledTimes(1);
+      expect(h.closePullRequest).toHaveBeenCalledWith(909);
+      expect(h.deleteRemoteBranch).toHaveBeenCalledWith('editorial/glossario-race-edicao-durante');
+
+      // NÃO-DIVERGÊNCIA: nenhum bookkeeping → sem `pr_open` espúrio; a revisão fica em
+      // `in_review` na v2 (da edição), pronta para republicar com o corpo novo.
+      expect(await h.db.select().from(publishRequests).all()).toHaveLength(0);
+      expect(await h.db.select().from(editorialReviews).all()).toHaveLength(0);
+      const revision = await h.db
+        .select()
+        .from(contentRevisions)
+        .where(eq(contentRevisions.id, draft.id))
+        .get();
+      expect(revision?.workflowStatus).toBe('in_review');
+      expect(revision?.version).toBe(2);
+      expect(activePublishLockCount()).toBe(0);
+    } finally {
+      h.close();
+    }
+  });
+
+  /**
+   * **Caso 2 (P→S)** — o publish comita `pr_open` DURANTE o save.
+   *
+   * Achado do TL (simetria obrigatória): o save avalia `canEditRevision`/CAS **fora** da
+   * transação (`drafts.ts`). Se o publish comita `pr_open` entre essa leitura e a tx do
+   * save, a versão P→S gravaria conteúdo novo numa revisão já **somente-leitura** →
+   * CMS ≠ branch. A revalidação **dentro da tx do save** devolve **409 `REVISION_LOCKED`**
+   * sem bump. Reproduzido de forma determinística segurando a fila de transações
+   * (mesma conexão) para ordenar `publish.tx → save.tx`.
+   */
+  it('publish comita pr_open DURANTE o save → 409 REVISION_LOCKED, sem bump (P→S)', async () => {
+    const h = createHarness();
+    try {
+      const draft = await h.createInReviewDraft('race-pr-antes-do-save');
+
+      // Segura a fila de transações para forçar a ordem P→S: os dois pedidos enfileiram
+      // suas transações atrás da nossa; o publish enfileira primeiro, o save depois —
+      // e o save já terá lido `in_review` (fora da tx) quando rodar, enxergando `pr_open`.
+      const hold = deferred();
+      const held = withTransaction(h.db, async () => {
+        await hold.promise;
+      });
+      await flushMicrotasks();
+
+      const publishReq = h.publish(draft.id, 1);
+      // O publish chega até a fila (createPullRequest é o último await antes da tx final).
+      await waitFor(() => h.createPullRequest.mock.calls.length === 1);
+      await flushMicrotasks();
+
+      // O save lê `in_review` fora da tx (a fila está retida) e enfileira atrás do publish.
+      const saveReq = h.save(draft.id, { title: 'Edição tardia', expectedVersion: 1 });
+      await flushMicrotasks();
+
+      // Libera a fila: o publish comita `pr_open`; o save vê `pr_open` na tx → 409.
+      hold.resolve();
+      await held;
+
+      expect((await publishReq).status).toBe(200);
+      const saveRes = await saveReq;
+      expect(saveRes.status).toBe(409);
+      const saveBody = await h.json<{ error: string }>(saveRes);
+      expect(saveBody.error).toBe('REVISION_LOCKED');
+
+      // Sem bump nem divergência: revisão em `pr_open` na v1; publish contabilizado 1×.
+      const revision = await h.db
+        .select()
+        .from(contentRevisions)
+        .where(eq(contentRevisions.id, draft.id))
+        .get();
+      expect(revision?.workflowStatus).toBe('pr_open');
+      expect(revision?.version).toBe(1);
+      expect(await h.db.select().from(publishRequests).all()).toHaveLength(1);
+      expect(await h.db.select().from(editorialReviews).all()).toHaveLength(1);
+      expect(activePublishLockCount()).toBe(0);
+    } finally {
+      h.close();
+    }
+  });
+
+  /**
+   * **Caso 3 (S→P, o merge venceu)** — a edição concorrente entra na janela do push, mas
+   * quando a staleness é detectada o PR do corpo velho **já foi mesclado**.
+   *
+   * Decisão aprovada (`t_b01bfbc4` §2.a): nesse caso a compensação **não** fecha o PR e
+   * **não** apaga a branch — ela é a evidência do conteúdo velho que pode ter entrado, e
+   * a limpeza é **manual** (alerta `publish.stale_after_merge`, alinhado ao runbook). O
+   * publish ainda responde **409 `STALE_DRAFT`** e não grava bookkeeping.
+   */
+  it('PR já MESCLADO quando a staleness é detectada → 409 STALE_DRAFT sem fechar/apagar a branch (S→P, merge venceu)', async () => {
+    const h = createHarness();
+    try {
+      const draft = await h.createInReviewDraft('race-merge-venceu');
+
+      // Segura o publish DENTRO do push (após o guard de entrada, antes da tx final).
+      const entered = deferred();
+      const gate = deferred();
+      h.commitAndPushBranch.mockImplementation(async (opts: { branchName: string }) => {
+        entered.resolve();
+        await gate.promise;
+        return { commitSha: 'a'.repeat(40), branchName: opts.branchName };
+      });
+
+      const reqPublish = h.publish(draft.id, 1);
+      await entered.promise; // o guard (v1) já passou; o publish está no push.
+
+      // Save concorrente com CAS ok (a revisão ainda está `in_review`) → versão 1 → 2.
+      const saved = await h.save(draft.id, {
+        title: 'Correção durante o publish',
+        expectedVersion: 1,
+      });
+      expect(saved.status).toBe(200);
+
+      // O PR do corpo velho foi MESCLADO antes de a staleness ser detectada.
+      h.getPullRequest.mockResolvedValue({
+        number: 909,
+        url: 'https://github.com/estudemarxismo/site/pull/909',
+        state: 'closed',
+        merged: true,
+      });
+
+      gate.resolve();
+      const res = await reqPublish;
+      expect(res.status).toBe(409);
+      const body = await h.json<{ error: string; currentVersion: number }>(res);
+      expect(body.error).toBe('STALE_DRAFT');
+      expect(body.currentVersion).toBe(2);
+
+      // MERGE VENCEU: a branch é a evidência do incidente → nada de fechar o PR nem de
+      // apagar a branch (a decisão manda revisão MANUAL)…
+      expect(h.closePullRequest).not.toHaveBeenCalled();
+      expect(h.deleteRemoteBranch).not.toHaveBeenCalled();
+      // …e o operador é avisado explicitamente (o texto do alerta promete branch preservada).
+      expect(h.alertNotify).toHaveBeenCalledWith(
+        expect.objectContaining({
+          event: 'publish.stale_after_merge',
+          code: 'PUBLISH_STALE_AFTER_MERGE',
+          level: 'error',
+        }),
+      );
+
+      // NÃO-DIVERGÊNCIA: nenhum bookkeeping → sem `pr_open` espúrio; a revisão fica em
+      // `in_review` na v2 (da edição), pronta para republicar com o corpo novo.
+      expect(await h.db.select().from(publishRequests).all()).toHaveLength(0);
+      expect(await h.db.select().from(editorialReviews).all()).toHaveLength(0);
+      const revision = await h.db
+        .select()
+        .from(contentRevisions)
+        .where(eq(contentRevisions.id, draft.id))
+        .get();
+      expect(revision?.workflowStatus).toBe('in_review');
+      expect(revision?.version).toBe(2);
+      expect(activePublishLockCount()).toBe(0);
+    } finally {
+      h.close();
+    }
+  });
 });

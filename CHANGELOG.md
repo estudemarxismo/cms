@@ -254,6 +254,24 @@ CMS estiver em beta — ver
 
 <!-- Correções de bugs. -->
 
+- **Publish publicava o corpo VELHO quando a revisão era editada DURANTE o publish**
+  (janela residual do CAS, ADR-0010 Errata 2, 17/12): o CAS por revisão do ADR-0010a era
+  avaliado **uma vez**, no carregamento do handler, então um `PATCH` concorrente (CAS ok,
+  ainda permitido em `in_review`) que comitasse v2 **na janela do `commitAndPushBranch`**
+  (segundos) não era detectado — o publish empurrava a branch com o corpo **v1**, abria o
+  PR e gravava `pr_open`, deixando o conteúdo do CMS (v2) **divergente** da branch (v1)
+  (contrariava a garantia "save-durante-publish → 409"). Correção **dos dois lados**: (i)
+  o publish reavalia a versão (SELECT fresco) como **1ª instrução** da transação final —
+  `BEGIN IMMEDIATE` serializa com o save → **409 `STALE_DRAFT`** com quem/quando frescos e
+  **compensação** do push/PR já ocorridos (novo `closePullRequest` em
+  `GitHubPublisherClient`, `deleteRemoteBranch`, best-effort, nunca gravando `pr_open` com
+  corpo velho; se o PR **já foi mesclado**, a compensação **não** fecha nem apaga — a
+  branch fica como evidência — e emite `publish.stale_after_merge`); (ii) o `PATCH
+  /api/drafts/:id` revalida **versão** e **status** **dentro**
+  da sua transação → **409 `VERSION_CONFLICT`**/**`REVISION_LOCKED`** (fecha a ordem P→S).
+  Cobertura: `apps/api/tests/publish-race-integration.test.ts` (casos S→P, P→S e S→P com
+  merge vencido). Errata 2
+  no `docs/adr/adr-0010-publicacao-concorrencia.md` e item 7 de `docs/arquitetura-cms.md`.
 - **Publicar via PR → HTTP 500 no `publish_requests` com repo `site` sha256** (P0 de
   produção, 17/12): o repositório `estudemarxismo/site` usa **formato de objeto
   `sha256`** (SHAs de 64 chars) e o `CHECK` de `publish_requests.commit_sha` na 0001

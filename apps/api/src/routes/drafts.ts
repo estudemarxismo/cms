@@ -773,6 +773,42 @@ export function createDraftsRouter(db: CmsDatabase) {
       // filhos 4FN, evento de revisão e auditoria) em UMA transação.
       /* eslint-disable-next-line complexity -- legado (complexidade 22 > 20): refatoração pendente (#71). */
       return await withTransaction(db, async () => {
+        // Errata 2 (ADR-0010) — CAS e status revalidados DENTRO da transação (simetria
+        // com a revalidação do publish). A revisão pode ter virado `pr_open`/`published`
+        // (publish concorrente) ou avançado de versão (outro save) entre a leitura do
+        // início do handler (`:648`/`:669`) e aqui. Sem esta checagem, a ordem P→S
+        // gravaria conteúdo novo numa revisão já somente-leitura → CMS ≠ branch.
+        const freshRevision = await db
+          .select({
+            version: contentRevisions.version,
+            workflowStatus: contentRevisions.workflowStatus,
+          })
+          .from(contentRevisions)
+          .where(eq(contentRevisions.id, id))
+          .get();
+        if (!freshRevision) {
+          return c.json({ error: 'DRAFT_NOT_FOUND', message: 'Rascunho não encontrado.' }, 404);
+        }
+        const freshEditCheck = canEditRevision(freshRevision.workflowStatus as EditorialStatus);
+        if (!freshEditCheck.allowed) {
+          // Sem bump nem efeito: a revisão já saiu do CMS (publish concorrente venceu).
+          return c.json({ error: 'REVISION_LOCKED', message: freshEditCheck.reason }, 409);
+        }
+        if (
+          parsed.data.expectedVersion !== undefined &&
+          parsed.data.expectedVersion !== freshRevision.version
+        ) {
+          return c.json(
+            {
+              error: 'VERSION_CONFLICT',
+              message:
+                'Este rascunho foi modificado em outra aba ou por outro colaborador. Recarregue antes de salvar.',
+              currentVersion: freshRevision.version,
+            },
+            409,
+          );
+        }
+
         if (parsed.data.slug && parsed.data.slug !== record.item.slug) {
           await db
             .update(contentItems)
@@ -835,7 +871,7 @@ export function createDraftsRouter(db: CmsDatabase) {
               ? mergedPayload.revisao_direitos_autorais === true
               : record.revision.copyrightReviewed,
             contentTemplateId: nextTemplateId,
-            version: record.revision.version + 1,
+            version: freshRevision.version + 1,
             lastEditedBy: user.id,
             lastEditedAt: now,
             updatedAt: now,
@@ -869,7 +905,7 @@ export function createDraftsRouter(db: CmsDatabase) {
           action: 'draft.updated',
           entityType: 'draft',
           entityId: id,
-          metadata: { fields: Object.keys(parsed.data), version: record.revision.version + 1 },
+          metadata: { fields: Object.keys(parsed.data), version: freshRevision.version + 1 },
         });
 
         const hydrated = await hydrateContentRevisionsAsDrafts(db, [id]);

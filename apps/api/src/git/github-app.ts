@@ -26,6 +26,15 @@ export interface GitHubPublisherClient {
   }): Promise<PullRequestResult>;
   /** Consulta o PR pelo número. */
   getPullRequest(prNumber: number): Promise<PullRequestResult>;
+  /**
+   * Fecha o PR **sem** mesclar (`state: 'closed'`).
+   *
+   * Usado pela **compensação** do publish abortado por staleness (Errata 2 do
+   * ADR-0010): o push/PR já ocorreram quando o CAS é reavaliado dentro da
+   * transação final e detecta uma edição concorrente, então o par branch/PR
+   * precisa ser desfeito para não deixar conteúdo velho publicável.
+   */
+  closePullRequest(prNumber: number): Promise<PullRequestResult>;
 }
 
 /** Configuração do GitHub App (credenciais + repositório-alvo). */
@@ -258,10 +267,43 @@ export function createGitHubAppClient(config: GitHubAppConfig): GitHubPublisherC
     };
   }
 
+  async function closePullRequest(prNumber: number): Promise<PullRequestResult> {
+    const token = await getInstallationToken();
+    const res = await fetchFn(`${apiBase}/repos/${config.owner}/${config.repo}/pulls/${prNumber}`, {
+      method: 'PATCH',
+      headers: {
+        Authorization: `Bearer ${token}`,
+        Accept: 'application/vnd.github+json',
+        'Content-Type': 'application/json',
+        'X-GitHub-Api-Version': '2022-11-28',
+      },
+      body: JSON.stringify({ state: 'closed' }),
+    });
+
+    if (!res.ok) {
+      const detail = await res.text().catch(() => '');
+      throw new Error(`Falha ao fechar PR #${prNumber} (${res.status}): ${detail}`);
+    }
+
+    const pr = (await res.json()) as {
+      number: number;
+      html_url: string;
+      state: string;
+      merged?: boolean;
+    };
+    return {
+      number: pr.number,
+      url: pr.html_url,
+      state: pr.state,
+      merged: Boolean(pr.merged),
+    };
+  }
+
   return {
     getInstallationToken,
     createPullRequest,
     getPullRequest,
+    closePullRequest,
   };
 }
 

@@ -7,6 +7,7 @@ import type { Context } from 'hono';
 import {
   ContentTypeSchema,
   resolveContentRelativePath,
+  type ContentType,
   type IdiomaConteudo,
 } from '@estudemarxismo/shared';
 import { requireRole } from '../auth/middleware.js';
@@ -19,7 +20,7 @@ import {
   publishRequests,
 } from '../db/schema.js';
 import { generateUuidV7 } from '../db/uuid.js';
-import type { GitHubPublisherClient } from '../git/github-app.js';
+import type { GitHubPublisherClient, PullRequestResult } from '../git/github-app.js';
 import { ContentValidationError, serializeContentEntry } from '../git/serializer.js';
 import {
   AstroCheckError,
@@ -143,7 +144,44 @@ function isLiveDraftRecord(
 }
 
 /**
- * Guarda de concorrência otimista do publish (ADR-0010a).
+ * Erro-sentinela do CAS **reavaliado dentro da transação final** do publish
+ * (Errata 2 do ADR-0010).
+ *
+ * A guarda de `resolvePublishVersionGuard` compara a versão com o snapshot lido no
+ * **início** do handler (`publish.ts` → `findDraftRecordById`). Entre esse
+ * carregamento e a transação de bookkeeping corre `commitAndPushBranch` (segundos de
+ * I/O Git) — uma edição concorrente (`PATCH`, CAS ok, ainda permitida em `in_review`)
+ * pode comitar v2 nesse intervalo e o publish publicaria o **corpo velho**. Lançar
+ * este erro como **1ª instrução** da `withTransaction` final força `ROLLBACK` (nada
+ * de bookkeeping) → o handler compensa o push/PR já ocorridos e responde
+ * **409 `STALE_DRAFT`**.
+ */
+class StaleDraftError extends Error {
+  /** Versão atual (fresca) da revisão, lida dentro da transação. */
+  readonly currentVersion: number;
+  /** Quem editou por último (fresco) — mesmo dado do guard de `:425`. */
+  readonly lastEditedBy: string | null;
+  /** Quando foi a última edição (fresca). */
+  readonly lastEditedAt: string | null;
+
+  constructor(info: {
+    currentVersion: number;
+    lastEditedBy: string | null;
+    lastEditedAt: string | null;
+  }) {
+    super('STALE_DRAFT');
+    this.name = 'StaleDraftError';
+    this.currentVersion = info.currentVersion;
+    this.lastEditedBy = info.lastEditedBy;
+    this.lastEditedAt = info.lastEditedAt;
+  }
+}
+
+/** Resultado do guard de versão do publish: aprovado (com a versão) ou o conflito já pronto. */
+type PublishVersionGuard = { ok: true; expectedVersion: number } | { ok: false; response: Response };
+
+/**
+ * Guarda de concorrência otimista do publish (ADR-0010a) — avaliação **no carregamento**.
  *
  * O cliente envia a versão da revisão que carregou (`expectedVersion`); se o servidor
  * já está numa versão mais nova, o corpo que a aba tem é **velho** e publicá-lo
@@ -154,45 +192,53 @@ function isLiveDraftRecord(
  * - divergente de `revision.version` → **409 `STALE_DRAFT`** com
  *   `{ currentVersion, lastEditedBy, lastEditedAt }` (o cliente recarrega e republica).
  *
- * Isolado do handler para manter a complexidade ciclomática do fluxo de publish sob o
- * gate do lint (≤ 20 em `routes|services`), como os demais tradutores de falha.
+ * **Escopo:** esta é a checagem barata de **entrada**. A edição que comita **durante**
+ * o publish (janela do push) é coberta pela revalidação fresca dentro da transação
+ * final (`StaleDraftError`). Isolada do handler para manter a complexidade ciclomática
+ * do fluxo de publish sob o gate do lint (≤ 20 em `routes|services`).
  *
- * @param c Contexto Hono da requisição (para ler o corpo JSON).
+ * @param c Contexto Hono da requisição (para montar a resposta 400/409).
+ * @param expectedVersion Versão declarada pelo cliente (`null` quando ausente/inválida).
  * @param revision Revisão carregada do banco (versão + quem/quando editou por último).
- * @returns `null` quando a versão confere; a resposta pronta (400/409) caso contrário.
+ * @returns `{ ok: true, expectedVersion }` quando a versão confere; `{ ok: false, response }` caso contrário.
  */
-async function resolvePublishVersionGuard(
+function resolvePublishVersionGuard(
   c: Context<AppEnv>,
+  expectedVersion: number | null,
   revision: { version: number; lastEditedBy: string | null; lastEditedAt: string | null },
-): Promise<Response | null> {
-  const expectedVersion = readExpectedVersion(await c.req.json().catch(() => null));
-
+): PublishVersionGuard {
   if (expectedVersion === null) {
-    return c.json(
-      {
-        error: 'VALIDATION_ERROR',
-        message:
-          'Informe a versão da revisão carregada (`expectedVersion`) para publicar. Recarregue o rascunho e tente novamente.',
-      },
-      400,
-    );
+    return {
+      ok: false,
+      response: c.json(
+        {
+          error: 'VALIDATION_ERROR',
+          message:
+            'Informe a versão da revisão carregada (`expectedVersion`) para publicar. Recarregue o rascunho e tente novamente.',
+        },
+        400,
+      ),
+    };
   }
 
   if (expectedVersion !== revision.version) {
-    return c.json(
-      {
-        error: 'STALE_DRAFT',
-        message:
-          'Este rascunho foi modificado em outra aba ou por outro colaborador depois que você o carregou. Recarregue a versão antes de publicar.',
-        currentVersion: revision.version,
-        lastEditedBy: revision.lastEditedBy ?? null,
-        lastEditedAt: revision.lastEditedAt ?? null,
-      },
-      409,
-    );
+    return {
+      ok: false,
+      response: c.json(
+        {
+          error: 'STALE_DRAFT',
+          message:
+            'Este rascunho foi modificado em outra aba ou por outro colaborador depois que você o carregou. Recarregue a versão antes de publicar.',
+          currentVersion: revision.version,
+          lastEditedBy: revision.lastEditedBy ?? null,
+          lastEditedAt: revision.lastEditedAt ?? null,
+        },
+        409,
+      ),
+    };
   }
 
-  return null;
+  return { ok: true, expectedVersion };
 }
 
 /** Desfecho de erro do passo de verificação do publish (status HTTP + corpo JSON). */
@@ -365,6 +411,425 @@ async function resolvePublishFailure(
   return null;
 }
 
+/** Contexto da compensação de um publish abortado por staleness (Errata 2 do ADR-0010). */
+interface StaleCompensationContext {
+  githubClient: GitHubPublisherClient;
+  siteRepo: SiteRepoService;
+  pr: PullRequestResult;
+  branchName: string;
+  draftId: string;
+  draftSlug: string;
+  alert?: AlertSink;
+  logger?: Logger;
+}
+
+/**
+ * Compensa o push/PR de um publish abortado por staleness (Errata 2 do ADR-0010).
+ *
+ * Quando o CAS reavaliado dentro da transação final detecta uma edição concorrente, o
+ * `commitAndPushBranch` e o `createPullRequest` **já ocorreram** com o corpo velho.
+ * Esta função desfaz esse par para não deixar conteúdo obsoleto publicável:
+ *
+ * 1. consulta o PR; se ele **não** foi mesclado, fecha-o (`closePullRequest`);
+ * 2. se **não** mesclado, apaga a branch remota empurrada por este publish
+ *    (`deleteRemoteBranch`).
+ *
+ * **PR já mesclado = o merge venceu a corrida:** a decisão aprovada (`t_b01bfbc4` §2.a)
+ * manda **não** fechar e **não** apagar nesse caso — a branch é a evidência do conteúdo
+ * velho que pode ter entrado e a limpeza é **manual** (alerta
+ * `publish.stale_after_merge`). Se `getPullRequest` falhar, o estado do PR é
+ * desconhecido e a limpeza segue (branch órfã é pior que limpar); o alerta de falha
+ * cobre o operador.
+ *
+ * **Best-effort e não-fatal:** qualquer falha vira `warn` + alerta e o fluxo segue ao
+ * 409 — o handler nunca grava `pr_open` com corpo velho, mesmo se a limpeza falhar.
+ * Roda **fora** de qualquer transação (não segura `BEGIN` durante I/O de rede).
+ *
+ * @param context Cliente GitHub, motor Git, PR/branch deste publish e sinks de observabilidade.
+ * @returns Promise resolvida após a tentativa (nunca rejeita).
+ */
+async function compensateStalePublish(context: StaleCompensationContext): Promise<void> {
+  const { githubClient, siteRepo, pr, branchName, draftId, draftSlug, alert, logger } = context;
+
+  // `true` quando o PR do corpo velho já foi **mesclado**: a branch é a EVIDÊNCIA do
+  // incidente e a decisão aprovada manda preservá-la (limpeza manual). Desconhecido
+  // (falha do `getPullRequest`) → a limpeza best-effort segue.
+  let merged = false;
+
+  try {
+    const currentPr = await githubClient.getPullRequest(pr.number);
+    if (currentPr.merged) {
+      merged = true;
+      logger?.warn('publish.stale_after_merge', { draftId, prNumber: pr.number });
+      void alert?.notify({
+        event: 'publish.stale_after_merge',
+        code: 'PUBLISH_STALE_AFTER_MERGE',
+        level: 'error',
+        entityId: draftId,
+        summary:
+          `PR #${pr.number} do rascunho ${draftSlug} foi mesclado antes de a staleness ser detectada — ` +
+          'o conteúdo velho pode ter entrado; a branch NÃO foi apagada. Revise manualmente.',
+      });
+    } else {
+      await githubClient.closePullRequest(pr.number);
+      logger?.info('publish.stale_pull_request_closed', { draftId, prNumber: pr.number });
+    }
+  } catch (error) {
+    logger?.warn('publish.stale_close_pr_failed', {
+      draftId,
+      prNumber: pr.number,
+      reason: error instanceof Error ? error.message : String(error),
+    });
+    void alert?.notify({
+      event: 'publish.stale_compensation_failed',
+      code: 'PUBLISH_STALE_COMPENSATION_FAILED',
+      level: 'error',
+      entityId: draftId,
+      summary:
+        `Falha ao fechar o PR #${pr.number} do rascunho ${draftSlug} após abortar por staleness — ` +
+        'limpeza manual necessária.',
+    });
+  }
+
+  // Merge venceu a corrida: **não** apagar a branch (é a evidência para a revisão
+  // manual que o alerta `publish.stale_after_merge` e o runbook pedem).
+  if (merged) {
+    logger?.info('publish.stale_branch_kept_after_merge', { draftId, branchName });
+    return;
+  }
+
+  try {
+    await siteRepo.deleteRemoteBranch(branchName);
+    logger?.info('publish.stale_branch_deleted', { draftId, branchName });
+  } catch (error) {
+    logger?.warn('publish.stale_delete_branch_failed', {
+      draftId,
+      branchName,
+      reason: error instanceof Error ? error.message : String(error),
+    });
+    void alert?.notify({
+      event: 'publish.stale_compensation_failed',
+      code: 'PUBLISH_STALE_COMPENSATION_FAILED',
+      level: 'error',
+      entityId: draftId,
+      summary:
+        `Falha ao apagar a branch ${branchName} do rascunho ${draftSlug} após abortar por staleness — ` +
+        'limpeza manual necessária.',
+    });
+  }
+}
+
+/**
+ * Responde **409 `STALE_DRAFT`** a um publish abortado por staleness, após compensar o
+ * push/PR já ocorridos (Errata 2 do ADR-0010). O corpo espelha o guard de entrada de
+ * `resolvePublishVersionGuard`, porém com os dados **frescos** lidos na transação.
+ *
+ * @param c Contexto Hono da requisição.
+ * @param error Erro-sentinela lançado dentro da transação (versão/quem/quando frescos).
+ * @param context Dependências para a compensação (cliente GitHub, motor Git, PR/branch).
+ * @returns A resposta 409 pronta.
+ */
+async function respondStaleAfterPublish(
+  c: Context<AppEnv>,
+  error: StaleDraftError,
+  context: StaleCompensationContext,
+): Promise<Response> {
+  await compensateStalePublish(context);
+  return c.json(
+    {
+      error: 'STALE_DRAFT',
+      message:
+        'Este rascunho foi modificado em outra aba ou por outro colaborador durante a publicação. ' +
+        'A publicação foi abortada e nada foi gravado; recarregue a versão antes de publicar.',
+      currentVersion: error.currentVersion,
+      lastEditedBy: error.lastEditedBy,
+      lastEditedAt: error.lastEditedAt,
+    },
+    409,
+  );
+}
+
+/** Resultado da preparação do conteúdo do publish: pronto ou a resposta 400 já montada. */
+type PreparedPublishContent =
+  | {
+      ok: true;
+      serialized: ReturnType<typeof serializeContentEntry>;
+      mediaToPublish: PublishableMediaAsset[];
+    }
+  | { ok: false; response: Response };
+
+/**
+ * Serializa o conteúdo e resolve/reescreve a mídia referenciada, traduzindo os dois
+ * erros de **conteúdo** (400) sem tocar no Git/GitHub: `ContentValidationError` →
+ * `CONTENT_VALIDATION_ERROR`; `MediaPublishError` → `MEDIA_VALIDATION_ERROR`. Reescreve
+ * as referências internas de mídia para a URL pública servida pela Astro. Isolado do
+ * handler para manter a complexidade do fluxo de publish sob o gate do lint.
+ *
+ * @param c Contexto Hono (para montar a resposta 400).
+ * @param db Banco do CMS.
+ * @param record Registro do rascunho (payload/corpo a serializar).
+ * @param contentType Tipo editorial validado.
+ * @param id Id da revisão (para resolver a mídia vinculada).
+ * @returns Conteúdo serializado + mídia resolvida, ou a resposta 400 pronta.
+ */
+async function preparePublishContent(
+  c: Context<AppEnv>,
+  db: CmsDatabase,
+  record: DraftRecord,
+  contentType: ContentType,
+  id: string,
+): Promise<PreparedPublishContent> {
+  let serialized: ReturnType<typeof serializeContentEntry>;
+  try {
+    serialized = serializeContentEntry(contentType, record.draft.payload, record.draft.bodyMdx);
+  } catch (error) {
+    if (error instanceof ContentValidationError) {
+      return {
+        ok: false,
+        response: c.json(
+          {
+            error: 'CONTENT_VALIDATION_ERROR',
+            message: 'Corrija os erros de validação antes de publicar.',
+            fieldErrors: error.fieldErrors,
+          },
+          400,
+        ),
+      };
+    }
+    throw error;
+  }
+
+  let mediaToPublish: PublishableMediaAsset[];
+  try {
+    mediaToPublish = await resolveRevisionMediaForPublish(db, id);
+  } catch (error) {
+    if (error instanceof MediaPublishError) {
+      return {
+        ok: false,
+        response: c.json(
+          { error: 'MEDIA_VALIDATION_ERROR', message: error.message, fieldErrors: error.fieldErrors },
+          400,
+        ),
+      };
+    }
+    throw error;
+  }
+
+  // Reescreve as referências internas `/api/media/files/<filename>` (frontmatter +
+  // corpo MDX) para a URL pública servida pela Astro (`/media/<sha256-12>.<ext>`).
+  // Sem esta reescrita, o arquivo copiado para `public/media/` ficaria órfão — o
+  // site é estático e não possui a rota autenticada `/api/media/files/...`.
+  serialized.content = rewriteMediaReferences(serialized.content, buildMediaUrlMap(mediaToPublish));
+  return { ok: true, serialized, mediaToPublish };
+}
+
+/** Contexto da transação de bookkeeping do publish (Etapa 0.3 #38 + Errata 2 do ADR-0010). */
+interface PublishBookkeepingContext {
+  c: Context<AppEnv>;
+  db: CmsDatabase;
+  githubClient: GitHubPublisherClient;
+  siteRepo: SiteRepoService;
+  alert?: AlertSink;
+  logger?: Logger;
+  id: string;
+  itemId: string;
+  fromStatus: string;
+  draftSlug: string;
+  pr: PullRequestResult;
+  relativePath: string;
+  branchName: string;
+  commitSha: string;
+  actor: { id: string; name: string; email: string };
+  expectedVersion: number;
+  mediaToPublish: PublishableMediaAsset[];
+  variantFiles: MediaVariantFile[];
+}
+
+/**
+ * Grava o bookkeeping do publish em UMA transação (`content_revisions`, `content_items`,
+ * mídia, `editorial_reviews`, `publish_requests`, evento e auditoria). A transação cobre
+ * **apenas** o banco — as chamadas de rede (`commitAndPushBranch`/`createPullRequest`)
+ * ficam FORA do `BEGIN` (nunca segurar transação durante I/O Git/GitHub).
+ *
+ * **Errata 2 (ADR-0010):** a **1ª instrução** da transação reavalia
+ * `content_revisions.version` contra `expectedVersion`. Como `withTransaction` é
+ * `BEGIN IMMEDIATE` (fila in-process), qualquer save já comitado — inclusive os que
+ * entraram na janela do push — é visto aqui. Versão divergente lança `StaleDraftError`
+ * → `ROLLBACK` (nenhum bookkeeping) e a compensação do push/PR é acionada.
+ *
+ * @param context Banco, PR/branch deste publish, ator, mídia/variantes e observabilidade.
+ * @returns `null` quando o bookkeeping foi comitado; a resposta **409 `STALE_DRAFT`** quando a revisão avançou.
+ */
+async function commitPublishBookkeeping(
+  context: PublishBookkeepingContext,
+): Promise<Response | null> {
+  const {
+    c,
+    db,
+    githubClient,
+    siteRepo,
+    alert,
+    logger,
+    id,
+    itemId,
+    fromStatus,
+    draftSlug,
+    pr,
+    relativePath,
+    branchName,
+    commitSha,
+    actor,
+    expectedVersion,
+    mediaToPublish,
+    variantFiles,
+  } = context;
+  const now = new Date().toISOString();
+
+  try {
+    await withTransaction(db, async () => {
+      const fresh = await db
+        .select({
+          version: contentRevisions.version,
+          lastEditedBy: contentRevisions.lastEditedBy,
+          lastEditedAt: contentRevisions.lastEditedAt,
+        })
+        .from(contentRevisions)
+        .where(eq(contentRevisions.id, id))
+        .get();
+      if (!fresh || fresh.version !== expectedVersion) {
+        throw new StaleDraftError({
+          currentVersion: fresh?.version ?? expectedVersion,
+          lastEditedBy: fresh?.lastEditedBy ?? null,
+          lastEditedAt: fresh?.lastEditedAt ?? null,
+        });
+      }
+
+      await db
+        .update(contentRevisions)
+        .set({ workflowStatus: 'pr_open', updatedAt: now })
+        .where(eq(contentRevisions.id, id))
+        .run();
+
+      await db
+        .update(contentItems)
+        .set({ gitRelativePath: relativePath, updatedAt: now })
+        .where(eq(contentItems.id, itemId))
+        .run();
+
+      // Etapa 0.9 (#44): grava a URL pública resolvida e marca o provedor de
+      // armazenamento como `git_public` (asset agora versionado no repo do site).
+      for (const asset of mediaToPublish) {
+        await db
+          .update(mediaAssets)
+          .set({ publicUrl: asset.publicUrl, storageProvider: 'git_public', updatedAt: now })
+          .where(eq(mediaAssets.id, asset.id))
+          .run();
+      }
+
+      await db
+        .insert(editorialReviews)
+        .values({
+          id: generateUuidV7(),
+          contentRevisionId: id,
+          pageRevisionId: null,
+          reviewerId: actor.id,
+          decision: 'approved',
+          summaryNote: `PR #${pr.number} aberto no GitHub.`,
+          createdAt: now,
+        })
+        .run();
+
+      await db
+        .insert(publishRequests)
+        .values({
+          id: generateUuidV7(),
+          scope: 'content',
+          contentRevisionId: id,
+          pageRevisionId: null,
+          requestedBy: actor.id,
+          branchName,
+          commitSha,
+          prNumber: pr.number,
+          prUrl: pr.url,
+          prStatus: 'open',
+          ciStatus: 'queued',
+          createdAt: now,
+          updatedAt: now,
+        })
+        .run();
+
+      await recordRevisionEvent(db, {
+        contentItemId: itemId,
+        contentRevisionId: id,
+        actorId: actor.id,
+        eventType: 'pr_opened',
+        fromStatus,
+        toStatus: 'pr_open',
+        note: `PR #${pr.number}`,
+        createdAt: now,
+      });
+
+      await recordAuditLog(db, {
+        actorId: actor.id,
+        actorEmail: actor.email,
+        action: 'draft.pr_opened',
+        entityType: 'draft',
+        entityId: id,
+        metadata: {
+          branchName,
+          relativePath,
+          commitSha,
+          prNumber: pr.number,
+          prUrl: pr.url,
+        },
+      });
+
+      if (mediaToPublish.length > 0) {
+        await recordAuditLog(db, {
+          actorId: actor.id,
+          actorEmail: actor.email,
+          action: 'media.published',
+          entityType: 'draft',
+          entityId: id,
+          metadata: {
+            count: mediaToPublish.length,
+            files: mediaToPublish.map((asset) => asset.publicUrl),
+            // Etapa 6 (#47A): variantes avif/webp geradas (dimensões + bytes) para rastreio.
+            variants: variantFiles.map((variant) => ({
+              publicUrl: variant.publicUrl,
+              format: variant.format,
+              mimeType: variant.mimeType,
+              widthPx: variant.widthPx,
+              heightPx: variant.heightPx,
+              bytes: variant.bytes,
+            })),
+            prNumber: pr.number,
+          },
+        });
+      }
+    });
+    return null;
+  } catch (error) {
+    // Errata 2 (ADR-0010): a revisão avançou DURANTE o publish (janela do push).
+    // Nada de bookkeeping foi comitado (ROLLBACK); o push/PR já ocorridos são
+    // compensados best-effort e o cliente recebe 409 STALE_DRAFT com o "quem/quando"
+    // FRESCO — nunca se grava `pr_open` com o corpo velho.
+    if (error instanceof StaleDraftError) {
+      return await respondStaleAfterPublish(c, error, {
+        githubClient,
+        siteRepo,
+        pr,
+        branchName,
+        draftId: id,
+        draftSlug,
+        alert,
+        logger,
+      });
+    }
+    throw error;
+  }
+}
+
 /**
  * Router de publicação montado em `/api/drafts` (autenticado; `revisor`/`webmaster`).
  *
@@ -422,8 +887,12 @@ export function createPublishRouter(options: PublishRouterOptions) {
       // qualquer trabalho de domínio (status/grafo/serialização/Git). É a mais barata
       // (compara dois inteiros) e a mais acionável — o operador precisa recarregar a
       // versão, não "corrigir" erros de domínio que a revisão mais nova já resolveu.
-      const versionGuard = await resolvePublishVersionGuard(c, record.revision);
-      if (versionGuard) return versionGuard;
+      // O corpo é lido UMA vez aqui (`expectedVersion` também alimenta a revalidação
+      // fresca dentro da transação final — Errata 2 do ADR-0010).
+      const expectedVersion = readExpectedVersion(await c.req.json().catch(() => null));
+      const versionGuard = resolvePublishVersionGuard(c, expectedVersion, record.revision);
+      if (!versionGuard.ok) return versionGuard.response;
+      const publishVersion = versionGuard.expectedVersion;
 
       const parsedType = ContentTypeSchema.safeParse(record.draft.targetType);
       if (!parsedType.success || record.kind !== 'content') {
@@ -490,54 +959,14 @@ export function createPublishRouter(options: PublishRouterOptions) {
         );
       }
 
-      let serialized: ReturnType<typeof serializeContentEntry>;
-      try {
-        serialized = serializeContentEntry(parsedType.data, record.draft.payload, record.draft.bodyMdx);
-      } catch (err) {
-        if (err instanceof ContentValidationError) {
-          return c.json(
-            {
-              error: 'CONTENT_VALIDATION_ERROR',
-              message: 'Corrija os erros de validação antes de publicar.',
-              fieldErrors: err.fieldErrors,
-            },
-            400,
-          );
-        }
-        throw err;
-      }
+      const prepared = await preparePublishContent(c, options.db, record, parsedType.data, id);
+      if (!prepared.ok) return prepared.response;
+      const { serialized, mediaToPublish } = prepared;
 
       const idioma = (serialized.validated.idioma as IdiomaConteudo | undefined) ?? 'pt-br';
       const relativePath = resolveContentRelativePath(parsedType.data, record.draft.slug, idioma);
       const branchName = `editorial/${parsedType.data}-${record.draft.slug}`;
       const actor = c.get('user');
-
-      // Etapa 0.9 (#44) — Pipeline de mídia. Resolve os assets referenciados pela
-      // revisão (`revision_media`) e valida as pré-condições ANTES de tocar o Git:
-      // imagens/GIFs sem `widthPx`/`heightPx` e arquivos ausentes no armazenamento
-      // retornam 400 `MEDIA_VALIDATION_ERROR` com `fieldErrors`, sem abrir PR.
-      let mediaToPublish: Awaited<ReturnType<typeof resolveRevisionMediaForPublish>>;
-      try {
-        mediaToPublish = await resolveRevisionMediaForPublish(options.db, id);
-      } catch (err) {
-        if (err instanceof MediaPublishError) {
-          return c.json(
-            {
-              error: 'MEDIA_VALIDATION_ERROR',
-              message: err.message,
-              fieldErrors: err.fieldErrors,
-            },
-            400,
-          );
-        }
-        throw err;
-      }
-
-      // Reescreve as referências internas `/api/media/files/<filename>` (frontmatter +
-      // corpo MDX) para a URL pública servida pela Astro (`/media/<sha256-12>.<ext>`).
-      // Sem esta reescrita, o arquivo copiado para `public/media/` ficaria órfão — o
-      // site é estático e não possui a rota autenticada `/api/media/files/...`.
-      serialized.content = rewriteMediaReferences(serialized.content, buildMediaUrlMap(mediaToPublish));
 
       // Etapa 0.10 (#45): `astro check` LIGADO por padrão, antes de abrir/atualizar o PR.
       // Só desligamos com `runAstroCheck: false` explícito (env RUN_ASTRO_CHECK=false em dev).
@@ -613,116 +1042,31 @@ export function createPublishRouter(options: PublishRouterOptions) {
         ].join('\n'),
       });
 
-      // Etapa 0.3 (#38): a transação cobre APENAS a gravação no banco (revisão, item,
-      // editorial_reviews, publish_requests, evento e auditoria). As chamadas de rede
-      // acima (`commitAndPushBranch`/`createPullRequest`) ficam FORA do BEGIN — nunca
-      // segurar transação durante I/O de rede (Git/GitHub).
-      const now = new Date().toISOString();
-      await withTransaction(options.db, async () => {
-        await options.db
-          .update(contentRevisions)
-          .set({ workflowStatus: 'pr_open', updatedAt: now })
-          .where(eq(contentRevisions.id, id))
-          .run();
-
-        await options.db
-          .update(contentItems)
-          .set({ gitRelativePath: relativePath, updatedAt: now })
-          .where(eq(contentItems.id, record.item.id))
-          .run();
-
-        // Etapa 0.9 (#44): grava a URL pública resolvida e marca o provedor de
-        // armazenamento como `git_public` (asset agora versionado no repo do site).
-        for (const asset of mediaToPublish) {
-          await options.db
-            .update(mediaAssets)
-            .set({ publicUrl: asset.publicUrl, storageProvider: 'git_public', updatedAt: now })
-            .where(eq(mediaAssets.id, asset.id))
-            .run();
-        }
-
-        await options.db
-          .insert(editorialReviews)
-          .values({
-            id: generateUuidV7(),
-            contentRevisionId: id,
-            pageRevisionId: null,
-            reviewerId: actor.id,
-            decision: 'approved',
-            summaryNote: `PR #${pr.number} aberto no GitHub.`,
-            createdAt: now,
-          })
-          .run();
-
-        await options.db
-          .insert(publishRequests)
-          .values({
-            id: generateUuidV7(),
-            scope: 'content',
-            contentRevisionId: id,
-            pageRevisionId: null,
-            requestedBy: actor.id,
-            branchName,
-            commitSha,
-            prNumber: pr.number,
-            prUrl: pr.url,
-            prStatus: 'open',
-            ciStatus: 'queued',
-            createdAt: now,
-            updatedAt: now,
-          })
-          .run();
-
-        await recordRevisionEvent(options.db, {
-          contentItemId: record.item.id,
-          contentRevisionId: id,
-          actorId: actor.id,
-          eventType: 'pr_opened',
-          fromStatus: record.draft.status,
-          toStatus: 'pr_open',
-          note: `PR #${pr.number}`,
-          createdAt: now,
-        });
-
-        await recordAuditLog(options.db, {
-          actorId: actor.id,
-          actorEmail: actor.email,
-          action: 'draft.pr_opened',
-          entityType: 'draft',
-          entityId: id,
-          metadata: {
-            branchName,
-            relativePath,
-            commitSha,
-            prNumber: pr.number,
-            prUrl: pr.url,
-          },
-        });
-
-        if (mediaToPublish.length > 0) {
-          await recordAuditLog(options.db, {
-            actorId: actor.id,
-            actorEmail: actor.email,
-            action: 'media.published',
-            entityType: 'draft',
-            entityId: id,
-            metadata: {
-              count: mediaToPublish.length,
-              files: mediaToPublish.map((asset) => asset.publicUrl),
-              // Etapa 6 (#47A): variantes avif/webp geradas (dimensões + bytes) para rastreio.
-              variants: variantFiles.map((variant) => ({
-                publicUrl: variant.publicUrl,
-                format: variant.format,
-                mimeType: variant.mimeType,
-                widthPx: variant.widthPx,
-                heightPx: variant.heightPx,
-                bytes: variant.bytes,
-              })),
-              prNumber: pr.number,
-            },
-          });
-        }
+      // Etapa 0.3 (#38) + Errata 2 (ADR-0010): o bookkeeping é gravado em UMA transação
+      // (que reavalia a versão como 1ª instrução). `commitPublishBookkeeping` devolve a
+      // resposta 409 STALE_DRAFT quando a revisão avançou durante o push (compensando o
+      // PR/branch já criados) ou `null` quando o bookkeeping foi comitado.
+      const staleResponse = await commitPublishBookkeeping({
+        c,
+        db: options.db,
+        githubClient: options.githubClient,
+        siteRepo: options.siteRepo,
+        alert: options.alert,
+        logger: options.logger,
+        id,
+        itemId: record.item.id,
+        fromStatus: record.draft.status,
+        draftSlug: record.draft.slug,
+        pr,
+        relativePath,
+        branchName,
+        commitSha,
+        actor,
+        expectedVersion: publishVersion,
+        mediaToPublish,
+        variantFiles,
       });
+      if (staleResponse) return staleResponse;
 
       return c.json({
         published: true,

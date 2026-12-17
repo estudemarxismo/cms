@@ -199,6 +199,22 @@ fora do catálogo — é o que torna uma referência "quebrada" detectável.
    no GitHub Packages e o pin exato não for bumpado nos **dois** consumidores (cms + site), a
    rota valida esse único campo inline (sem copiar schema no consumidor) — a troca pelo
    `safeParse` do pacote é o card de release.
+   **Errata 2 (17/12) — revalidação DENTRO da transação.** O CAS acima é avaliado no
+   **carregamento** do handler; sozinho, **não** cobre a edição que comita **durante** o
+   publish (janela do `commitAndPushBranch`, segundos) — o publish publicaria o **corpo
+   velho**. Fechado dos **dois** lados: **(i)** o publish reavalia a versão (SELECT fresco)
+   como **1ª instrução** da sua `withTransaction` final; `BEGIN IMMEDIATE` serializa com o
+   save → versão divergente = **409 `STALE_DRAFT`** (com `{ currentVersion, lastEditedBy,
+   lastEditedAt }` frescos) **+ compensação** do push/PR já ocorridos (fecha o PR via
+   `closePullRequest` e apaga a branch via `deleteRemoteBranch`, best-effort, **nunca**
+   gravando `pr_open` com corpo velho; se o PR **já foi mesclado**, a compensação **não**
+   fecha nem apaga — a branch fica como evidência — e emite o alerta
+   `publish.stale_after_merge`); **(ii)** simetria no `PATCH /api/drafts/:id`, que
+   passa a revalidar **versão** e **status** **dentro** da sua transação → **409
+   `VERSION_CONFLICT`** / **409 `REVISION_LOCKED`** (fecha a ordem P→S, em que o publish
+   comita `pr_open` antes do save). Com (i)+(ii) a garantia "save-durante-publish → 409"
+   vale nas **duas** ordens de serialização. Cobertura em
+   `apps/api/tests/publish-race-integration.test.ts` (casos S→P, P→S e S→P com merge vencido).
 
 8. **Single-flight lock por rascunho no publish (ADR-0010b, 17/12).** O CAS do item 7
    detecta a aba **obsoleta** (conteúdo mais velho), mas **não** o double-click nem duas

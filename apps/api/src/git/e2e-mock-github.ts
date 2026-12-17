@@ -85,5 +85,15 @@ export function createE2EMockGitHubClient(
       }
       return { number: found.number, url: found.url, state: found.state, merged: false };
     },
+
+    async closePullRequest(prNumber: number): Promise<PullRequestResult> {
+      const found = opened.find((pr) => pr.number === prNumber);
+      if (!found) {
+        throw new Error(`[e2e-mock-github] PR #${prNumber} não foi aberto por este stub.`);
+      }
+      // Espelha o efeito do cliente real (`PATCH … { state: 'closed' }`).
+      found.state = 'closed';
+      return { number: found.number, url: found.url, state: 'closed', merged: false };
+    },
   };
 }
