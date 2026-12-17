@@ -1,3 +1,6 @@
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { desc, eq } from 'drizzle-orm';
 import { Hono } from 'hono';
 import {
@@ -22,11 +25,15 @@ import { findDraftRecordById, recordRevisionEvent } from '../services/content-re
 import { canPublishViaPullRequest } from '../services/editorial-workflow.js';
 import { validateDraftRecordGraphIntegrity } from '../services/graph-integrity.js';
 import type { AlertSink } from '../observability/alert.js';
+import type { Logger } from '../observability/logger.js';
 import {
   buildMediaUrlMap,
+  generateImageVariants,
   MediaPublishError,
   resolveRevisionMediaForPublish,
   rewriteMediaReferences,
+  type MediaVariantFile,
+  type PublishableMediaAsset,
 } from '../services/media-publish.js';
 import type { AppEnv } from '../types.js';
 
@@ -39,6 +46,49 @@ export interface PublishRouterOptions {
   runAstroCheck?: boolean;
   /** Sink de alertas (Fase 4.9 / #59). Ausente → nenhum alerta é emitido. */
   alert?: AlertSink;
+  /** Logger estruturado; ausente → o pipeline de mídia fica silencioso. */
+  logger?: Logger;
+}
+
+/**
+ * Prepara as variantes de imagem (`avif`/`webp`) num **staging temporário** do CMS.
+ *
+ * Isolado do handler por dois motivos: manter a complexidade do fluxo de publish sob o
+ * gate (`complexity` ≤ 20 em `routes|services`) e concentrar o ciclo de vida do staging
+ * num único lugar. Nunca lança: falha na preparação vira `warn` e o publish segue só
+ * com os originais.
+ *
+ * @param assets Assets de mídia resolvidos para o publish.
+ * @param logger Logger raiz da aplicação (o `child` de `media-variants` é derivado aqui).
+ * @returns `stagingDir` (a limpar pelo chamador) e as variantes efetivamente geradas.
+ */
+async function stageImageVariants(
+  assets: PublishableMediaAsset[],
+  logger?: Logger,
+): Promise<{ stagingDir?: string; variants: MediaVariantFile[] }> {
+  if (assets.length === 0) return { variants: [] };
+
+  const mediaLogger = logger?.child({ component: 'media-variants' });
+  const stagingDir = mkdtempSync(join(tmpdir(), 'estudemarxismo-media-variants-'));
+  try {
+    const variants = await generateImageVariants(assets, { outputDir: stagingDir, logger: mediaLogger });
+    if (variants.length > 0) {
+      mediaLogger?.info('media.variants_generated', {
+        images: assets.length,
+        count: variants.length,
+        bytes: variants.reduce((total, variant) => total + variant.bytes, 0),
+      });
+    }
+    return { stagingDir, variants };
+  } catch (error) {
+    // Falha inesperada do gerador (o não-fatal por asset já é tratado lá dentro):
+    // descarta o staging e segue com os originais.
+    mediaLogger?.warn('media.variants_staging_failed', {
+      reason: error instanceof Error ? error.message : String(error),
+    });
+    rmSync(stagingDir, { recursive: true, force: true });
+    return { variants: [] };
+  }
 }
 
 /**
@@ -183,6 +233,20 @@ export function createPublishRouter(options: PublishRouterOptions) {
     // Só desligamos com `runAstroCheck: false` explícito (env RUN_ASTRO_CHECK=false em dev).
     const runAstroCheck = options.runAstroCheck ?? true;
 
+    // Etapa 6 (#47 parte A) — variantes `avif`/`webp` via `sharp`.
+    //
+    // Para cada imagem (JPEG/PNG) publicada, geramos as duas variantes **ao lado do
+    // original** (`public/media/<sha256-12>.<fmt>`) num staging temporário do CMS, que
+    // é copiado ao worktree junto dos originais e descartado no `finally` abaixo. O site
+    // passa a renderizar `<picture>` avif → webp → original; o original permanece
+    // intocado como fallback. **Não-fatal**: falha do `sharp` num asset (ou `sharp`
+    // indisponível) vira `warn` e o publish continua com o original — publish nunca
+    // quebra por imagem.
+    const { stagingDir: variantStagingDir, variants: variantFiles } = await stageImageVariants(
+      mediaToPublish,
+      options.logger,
+    );
+
     let commitSha: string;
     try {
       ({ commitSha } = await options.siteRepo.commitAndPushBranch({
@@ -193,10 +257,17 @@ export function createPublishRouter(options: PublishRouterOptions) {
         authorName: actor.name,
         authorEmail: actor.email,
         runAstroCheck,
-        assets: mediaToPublish.map((asset) => ({
-          relativePath: asset.publicRelativePath,
-          sourcePath: asset.sourcePath,
-        })),
+        assets: [
+          ...mediaToPublish.map((asset) => ({
+            relativePath: asset.publicRelativePath,
+            sourcePath: asset.sourcePath,
+          })),
+          // Variantes geradas: mesmo diretório, mesmo basename, outra extensão.
+          ...variantFiles.map((variant) => ({
+            relativePath: variant.relativePath,
+            sourcePath: variant.sourcePath,
+          })),
+        ],
       }));
     } catch (err) {
       if (err instanceof AstroCheckError) {
@@ -231,6 +302,11 @@ export function createPublishRouter(options: PublishRouterOptions) {
         );
       }
       throw err;
+    } finally {
+      // Staging das variantes é descartável: o que importa já está no commit do worktree.
+      if (variantStagingDir) {
+        rmSync(variantStagingDir, { recursive: true, force: true });
+      }
     }
 
     const pr = await options.githubClient.createPullRequest({
@@ -344,6 +420,15 @@ export function createPublishRouter(options: PublishRouterOptions) {
           metadata: {
             count: mediaToPublish.length,
             files: mediaToPublish.map((asset) => asset.publicUrl),
+            // Etapa 6 (#47A): variantes avif/webp geradas (dimensões + bytes) para rastreio.
+            variants: variantFiles.map((variant) => ({
+              publicUrl: variant.publicUrl,
+              format: variant.format,
+              mimeType: variant.mimeType,
+              widthPx: variant.widthPx,
+              heightPx: variant.heightPx,
+              bytes: variant.bytes,
+            })),
             prNumber: pr.number,
           },
         });
@@ -359,6 +444,16 @@ export function createPublishRouter(options: PublishRouterOptions) {
       media: mediaToPublish.map((asset) => ({
         id: asset.id,
         publicUrl: asset.publicUrl,
+      })),
+      // Etapa 6 (#47A): variantes geradas ao lado de cada imagem (o original segue como fallback).
+      variants: variantFiles.map((variant) => ({
+        format: variant.format,
+        mimeType: variant.mimeType,
+        publicUrl: variant.publicUrl,
+        relativePath: variant.relativePath,
+        widthPx: variant.widthPx,
+        heightPx: variant.heightPx,
+        bytes: variant.bytes,
       })),
     });
   });

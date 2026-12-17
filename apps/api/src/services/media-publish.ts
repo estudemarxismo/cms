@@ -1,4 +1,5 @@
-import { existsSync } from 'node:fs';
+import { existsSync, mkdirSync } from 'node:fs';
+import { join } from 'node:path';
 import { eq } from 'drizzle-orm';
 import type { CmsDatabase } from '../db/client.js';
 import { mediaAssets, mediaMimeTypes, revisionMedia } from '../db/schema.js';
@@ -54,6 +55,8 @@ export function mediaPublicRelativePath(sha256: string, extension: string): stri
 /** Asset pronto para ser copiado para o worktree do site no publish. */
 export interface PublishableMediaAsset {
   id: string;
+  /** sha256 (hex, 64) do conteúdo — base do nome endereçado por conteúdo. */
+  sha256: string;
   filename: string;
   kind: string;
   extension: string;
@@ -144,6 +147,7 @@ export async function resolveRevisionMediaForPublish(
 
     assets.push({
       id: asset.id,
+      sha256: asset.sha256,
       filename: asset.filename,
       kind: mime.kind,
       extension,
@@ -199,4 +203,219 @@ export function buildMediaUrlMap(assets: PublishableMediaAsset[]): Map<string, s
     map.set(encodeURIComponent(asset.filename), asset.publicUrl);
   }
   return map;
+}
+
+// ---------------------------------------------------------------------------
+// Etapa 6 (#47 parte A) — variantes de imagem (`webp`/`avif`) geradas com `sharp`
+// ---------------------------------------------------------------------------
+
+/**
+ * Formatos de variante gerados **ao lado do original** (mesmo basename, outra
+ * extensão), na ordem de preferência do `<picture>` do site: `avif` → `webp` →
+ * original. O original permanece como fallback incondicional.
+ */
+export const IMAGE_VARIANT_FORMATS = ['avif', 'webp'] as const;
+
+/** Formato de variante suportado. */
+export type ImageVariantFormat = (typeof IMAGE_VARIANT_FORMATS)[number];
+
+/**
+ * Qualidade de codificação por formato (escala `sharp` 0–100, sem perdas
+ * perceptível nas duas):
+ *
+ * - `avif` 60 — melhor razão compressão/qualidade, encode mais caro;
+ * - `webp` 80 — encode rápido, ótimo suporte.
+ *
+ * Valores conservadores (evitam artefato em fotografia de página) alinhados à
+ * nota de otimização do ADR-0005 §6.
+ */
+export const IMAGE_VARIANT_QUALITY: Record<ImageVariantFormat, number> = {
+  avif: 60,
+  webp: 80,
+};
+
+/**
+ * Largura máxima (px) de uma variante. Imagens mais largas que isso são
+ * **reduzidas** mantendo a proporção (`withoutEnlargement` evita ampliar as
+ * menores — nunca há upscale).
+ */
+export const IMAGE_VARIANT_MAX_WIDTH_PX = 1600;
+
+/** MIME canônico de cada variante (usado na resposta/auditoria e em testes). */
+export const IMAGE_VARIANT_MIME: Record<ImageVariantFormat, string> = {
+  avif: 'image/avif',
+  webp: 'image/webp',
+};
+
+/** `kinds` de MIME elegíveis a variantes (GIF fica de fora: animação). */
+const VARIANT_ELIGIBLE_KINDS = new Set(['image']);
+
+/** Extensões de origem suportadas pelo gerador (`sharp` lê JPEG/PNG com segurança). */
+const VARIANT_SOURCE_EXTENSIONS = new Set(['jpg', 'jpeg', 'png']);
+
+/** Contrato mínimo de log usado pelo gerador (compatível com `Logger`). */
+export interface MediaVariantLogger {
+  warn(message: string, context?: Record<string, unknown>): void;
+}
+
+/** Variante de imagem gerada no staging do CMS, pronta para o commit. */
+export interface MediaVariantFile {
+  /** Asset de origem (o nome do arquivo é derivado do sha256 dele). */
+  assetId: string;
+  format: ImageVariantFormat;
+  mimeType: string;
+  /** Caminho absoluto no staging do CMS (origem da cópia para o worktree). */
+  sourcePath: string;
+  /** Caminho relativo no repositório do site (`public/media/<sha-12>.<fmt>`). */
+  relativePath: string;
+  /** URL pública servida pela Astro (`/media/<sha-12>.<fmt>`). */
+  publicUrl: string;
+  /** Largura da variante — igual à do original quando não houve downscale. */
+  widthPx: number;
+  /** Altura da variante — preserva a proporção do original. */
+  heightPx: number;
+  /** Tamanho do arquivo gerado, em bytes. */
+  bytes: number;
+}
+
+/** Opções de {@link generateImageVariants}. */
+export interface GenerateImageVariantsOptions {
+  /** Diretório (staging, criado se ausente) onde as variantes são escritas. */
+  outputDir: string;
+  /** Logger para o caminho não-fatal (`warn`). Ausente → silencioso. */
+  logger?: MediaVariantLogger;
+}
+
+/** Fábrica exportada por `sharp` (`import('sharp').default`) — ver {@link loadSharp}. */
+type SharpFactory = typeof import('sharp').default;
+
+/** Cache do import dinâmico: carrega `sharp` uma única vez por processo. */
+let sharpModulePromise: Promise<SharpFactory | null> | undefined;
+
+/**
+ * Carrega o módulo nativo `sharp` sob demanda, **sem derrubar** o processo quando
+ * o binário/libvips não estiver disponível na plataforma (ex.: imagem Docker sem
+ * o prebuild correto): a falha vira `warn` e a geração de variantes é desligada.
+ *
+ * O resultado (módulo ou `null`) é memoizado — uma vez ausente, não há nova
+ * tentativa de import a cada publish.
+ *
+ * @param logger Logger opcional para o `warn` do caminho de erro.
+ * @returns Módulo `sharp` ou `null` quando indisponível.
+ */
+export async function loadSharp(logger?: MediaVariantLogger): Promise<SharpFactory | null> {
+  sharpModulePromise ??= import('sharp')
+    .then((mod) => mod.default)
+    .catch((error: unknown) => {
+      logger?.warn('media.sharp_unavailable', {
+        reason: error instanceof Error ? error.message : String(error),
+        hint: 'Variantes avif/webp desativadas; os originais seguem sendo publicados.',
+      });
+      return null;
+    });
+  return sharpModulePromise;
+}
+
+/** Reset do cache de `sharp` — **apenas para testes**. */
+export function resetSharpCacheForTests(): void {
+  sharpModulePromise = undefined;
+}
+
+/** `true` quando o asset é um JPEG/PNG elegível a variantes. */
+function isVariantEligible(asset: PublishableMediaAsset): boolean {
+  return (
+    VARIANT_ELIGIBLE_KINDS.has(asset.kind) &&
+    VARIANT_SOURCE_EXTENSIONS.has(asset.extension.toLowerCase())
+  );
+}
+
+/**
+ * Gera as variantes `avif`/`webp` de cada asset de imagem **ao lado do original**
+ * (`public/media/<sha256-12>.<fmt>`) para o site renderizar `<picture>`.
+ *
+ * Regras:
+ *
+ * 1. **Originais preservados** — a variante é um arquivo adicional; o original
+ *    continua publicado como fallback.
+ * 2. **Sem upscale** — imagens com largura ≤ {@link IMAGE_VARIANT_MAX_WIDTH_PX}
+ *    mantêm as dimensões; as maiores são reduzidas a 1600px de largura com a
+ *    proporção preservada (`withoutEnlargement`).
+ * 3. **Não-fatal** — qualquer falha (arquivo corrompido, formato não suportado,
+ *    `sharp` indisponível) vira `warn` e aquele asset/variante é **pulado**; o
+ *    publish segue com o original (nunca quebra por imagem).
+ *
+ * @param assets Assets resolvidos para o publish (`resolveRevisionMediaForPublish`).
+ * @param options Diretório de staging e logger opcional.
+ * @returns Variantes efetivamente geradas (pode ser vazio; nunca lança).
+ * @example
+ * ```ts
+ * const variants = await generateImageVariants(assets, { outputDir: staging, logger });
+ * // → [{ format: 'avif', publicUrl: '/media/ab12cd34ef56.avif', widthPx: 1200, … }]
+ * ```
+ */
+export async function generateImageVariants(
+  assets: PublishableMediaAsset[],
+  options: GenerateImageVariantsOptions,
+): Promise<MediaVariantFile[]> {
+  const eligible = assets.filter(isVariantEligible);
+  if (eligible.length === 0) return [];
+
+  const sharp = await loadSharp(options.logger);
+  if (!sharp) return [];
+
+  mkdirSync(options.outputDir, { recursive: true });
+  const variants: MediaVariantFile[] = [];
+
+  for (const asset of eligible) {
+    try {
+      const pipeline = sharp(asset.sourcePath);
+      const metadata = await pipeline.metadata();
+      const width = metadata.width ?? 0;
+
+      // Sem upscale: só reduz (largura > 1600) e sempre preservando a proporção.
+      const resized =
+        width > IMAGE_VARIANT_MAX_WIDTH_PX
+          ? pipeline.resize({ width: IMAGE_VARIANT_MAX_WIDTH_PX, withoutEnlargement: true })
+          : pipeline;
+
+      for (const format of IMAGE_VARIANT_FORMATS) {
+        try {
+          const fileName = mediaPublicFileName(asset.sha256, format);
+          const sourcePath = join(options.outputDir, fileName);
+          const encoder =
+            format === 'avif'
+              ? resized.clone().avif({ quality: IMAGE_VARIANT_QUALITY.avif })
+              : resized.clone().webp({ quality: IMAGE_VARIANT_QUALITY.webp });
+
+          const info = await encoder.toFile(sourcePath);
+          variants.push({
+            assetId: asset.id,
+            format,
+            mimeType: IMAGE_VARIANT_MIME[format],
+            sourcePath,
+            relativePath: mediaPublicRelativePath(asset.sha256, format),
+            publicUrl: mediaPublicUrl(asset.sha256, format),
+            widthPx: info.width,
+            heightPx: info.height,
+            bytes: info.size,
+          });
+        } catch (error) {
+          // Não-fatal por variante: o site só perde aquele `<source>`.
+          options.logger?.warn('media.variant_failed', {
+            assetId: asset.id,
+            format,
+            reason: error instanceof Error ? error.message : String(error),
+          });
+        }
+      }
+    } catch (error) {
+      // Não-fatal por asset: segue com o original.
+      options.logger?.warn('media.variant_skipped', {
+        assetId: asset.id,
+        reason: error instanceof Error ? error.message : String(error),
+      });
+    }
+  }
+
+  return variants;
 }

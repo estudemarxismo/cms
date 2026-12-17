@@ -1,7 +1,8 @@
 import { execFileSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { Draft } from '@estudemarxismo/shared';
 import { createApp } from '../src/app.js';
@@ -45,6 +46,13 @@ function createBareSiteRepoFixture() {
 }
 
 const PNG_BYTES = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 1, 2, 3, 4, 5, 6, 7, 8]);
+
+/**
+ * Fixture de imagem **real** (PNG 40×30) — necessária para o `sharp` decodificar e
+ * gerar as variantes `avif`/`webp` (Etapa 6 / #47A). Bytes falsos só exercitam o
+ * caminho de falha não-fatal do gerador.
+ */
+const TINY_PNG_BYTES = new Uint8Array(readFileSync(fileURLToPath(new URL('./fixtures/tiny.png', import.meta.url))));
 
 function setup() {
   const fixture = createBareSiteRepoFixture();
@@ -96,10 +104,18 @@ function setup() {
 
 async function uploadImage(
   req: (path: string, email: string, method?: string, body?: unknown) => Promise<Response>,
-  opts: { name: string; dims?: { width: number; height: number } },
+  opts: {
+    name: string;
+    dims?: { width: number; height: number };
+    bytes?: Uint8Array<ArrayBuffer>;
+    mime?: string;
+  },
 ): Promise<{ id: string; filename: string; sha256: string; publicUrl: string | null }> {
   const form = new FormData();
-  form.append('file', new File([PNG_BYTES], opts.name, { type: 'image/png' }));
+  form.append(
+    'file',
+    new File([opts.bytes ?? PNG_BYTES], opts.name, { type: opts.mime ?? 'image/png' }),
+  );
   form.append('altText', opts.name);
   if (opts.dims) {
     form.append('widthPx', String(opts.dims.width));
@@ -196,6 +212,90 @@ describe('Etapa 0.9 (#44) — Pipeline de mídia no publish', () => {
       expect(byId.get(first.id)).toBe(`/media/${publicName}`);
       expect(byId.get(second.id)).toBe(`/media/${publicName}`);
       expect(pubJson.media).toHaveLength(2);
+    } finally {
+      close();
+    }
+  });
+
+  it('Etapa 6 (#47A) — gera variantes avif/webp ao lado do original e as publica no commit', async () => {
+    const { fixture, req, close } = setup();
+    try {
+      // Imagem REAL (PNG 40×30) para que o `sharp` decode e gere as variantes.
+      const asset = await uploadImage(req, {
+        name: 'capa-variantes.png',
+        dims: { width: 40, height: 30 },
+        bytes: TINY_PNG_BYTES,
+      });
+      const originalName = mediaPublicFileName(asset.sha256, 'png');
+      const avifName = mediaPublicFileName(asset.sha256, 'avif');
+      const webpName = mediaPublicFileName(asset.sha256, 'webp');
+
+      const createRes = await req('/api/drafts', 'webmaster@estudemarxismo.test', 'POST', {
+        targetType: 'glossario',
+        slug: 'midia-variantes',
+        title: 'Mídia Variantes',
+        payload: GLOSSARIO_PAYLOAD,
+        bodyMdx: `![capa](/api/media/files/${asset.filename})`,
+      });
+      expect(createRes.status).toBe(201);
+      const { draft } = (await createRes.json()) as { draft: Draft };
+      await req(`/api/drafts/${draft.id}/status`, 'webmaster@estudemarxismo.test', 'POST', {
+        status: 'in_review',
+      });
+
+      const pubRes = await req(`/api/drafts/${draft.id}/publish`, 'webmaster@estudemarxismo.test', 'POST');
+      expect(pubRes.status).toBe(200);
+      const pubJson = (await pubRes.json()) as {
+        branchName: string;
+        variants: Array<{
+          format: string;
+          mimeType: string;
+          publicUrl: string;
+          relativePath: string;
+          widthPx: number;
+          heightPx: number;
+          bytes: number;
+        }>;
+      };
+
+      // 1. Resposta: avif primeiro (ordem do `<picture>`), com mime/dimensões corretos.
+      expect(pubJson.variants.map((variant) => variant.format)).toEqual(['avif', 'webp']);
+      expect(pubJson.variants.map((variant) => variant.mimeType)).toEqual(['image/avif', 'image/webp']);
+      for (const variant of pubJson.variants) {
+        expect(variant.publicUrl).toBe(`/media/${asset.sha256.slice(0, 12)}.${variant.format}`);
+        expect(variant.relativePath).toBe(`public/media/${asset.sha256.slice(0, 12)}.${variant.format}`);
+        // Sem upscale: dimensões idênticas às do original (40×30).
+        expect(variant.widthPx).toBe(40);
+        expect(variant.heightPx).toBe(30);
+        expect(variant.bytes).toBeGreaterThan(0);
+      }
+
+      // 2. O commit do worktree tem os TRÊS arquivos: original + as duas variantes.
+      const mediaTree = execFileSync(
+        'git',
+        ['--git-dir', fixture.bareDir, 'ls-tree', '--name-only', `refs/heads/${pubJson.branchName}:public/media`],
+        { encoding: 'utf-8' },
+      )
+        .trim()
+        .split('\n')
+        .filter(Boolean)
+        .sort();
+      expect(mediaTree).toEqual([avifName, originalName, webpName].sort());
+
+      // 3. Cada variante é um container válido (magic bytes) e o original segue intacto.
+      const avifBytes = execFileSync(
+        'git',
+        ['--git-dir', fixture.bareDir, 'show', `refs/heads/${pubJson.branchName}:public/media/${avifName}`],
+        { maxBuffer: 10 * 1024 * 1024 },
+      );
+      const webpBytes = execFileSync(
+        'git',
+        ['--git-dir', fixture.bareDir, 'show', `refs/heads/${pubJson.branchName}:public/media/${webpName}`],
+        { maxBuffer: 10 * 1024 * 1024 },
+      );
+      expect(avifBytes.subarray(4, 12).toString('ascii')).toBe('ftypavif');
+      expect(webpBytes.subarray(0, 4).toString('ascii')).toBe('RIFF');
+      expect(webpBytes.subarray(8, 12).toString('ascii')).toBe('WEBP');
     } finally {
       close();
     }

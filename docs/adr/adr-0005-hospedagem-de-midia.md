@@ -114,3 +114,14 @@ Restrições que condicionam a decisão:
 - **Decisão tomada (Pedro, 16/12/2026, registro no `clarify` do card `t_afd4981c`):** assets commitados no repositório do site agora; R2/CDN como evolução futura documentada.
 - **Status deste ADR ajustado para `Aprovado (16/12/2026 — decisão do dono)`** com base nessa decisão.
 - **Commit/push:** feito no card do `@pm` (guardrail: nada é commitado sem aval/etapa do dono).
+
+---
+
+## 9. Nota de status (pós-implementação — 16/12/2026)
+
+> Nota de rodapé, **sem alterar a decisão acima** (ADR aprovado é imutável). O item que o §6 deixou como *"avaliar, não implementar nesta etapa"* foi **implementado** no card `t_5677c105` (issue CMS `#47` parte A), em conjunto com a parte B do `site` (que já renderiza `<picture>` avif→webp→original).
+
+- As variantes `.avif`/`.webp` passam a ser geradas **no publish** com `sharp` (pin exato `0.35.6`), ao lado do original, num staging temporário copiado ao worktree no mesmo commit.
+- Qualidade `avif` 60 / `webp` 80, teto de **1600px** de largura **sem upscale**, apenas imagens `jpg/jpeg/png` (GIF fora), e **não-fatal**: falha do `sharp` loga `warn` e o publish segue com o original.
+- A decisão em si (mídia commitada no repo do site; R2/CDN como evolução) **permanece** — este ADR não é superseded. A decisão de **qualidade/limites/não-fatalidade** está registrada no [ADR-0008](./adr-0008-variantes-de-imagem-sharp.md).
+- Código: `apps/api/src/services/media-publish.ts` (`generateImageVariants`, `loadSharp`), `apps/api/src/routes/publish.ts`.

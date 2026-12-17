@@ -63,6 +63,20 @@ CMS estiver em beta — ver
   rodam `lint` + `typecheck` + `test` a cada commit (mesmas verificações do CI);
   `git commit --no-verify` pula pontualmente. Documentado no `README.md`.
 
+- **Variantes de imagem `avif`/`webp` no publish** (Fase 6 / #47 parte A): cada
+  imagem (JPEG/PNG) publicada passa a gerar **duas variantes ao lado do original**
+  (`public/media/<sha256-12>.avif` e `.webp`), num staging temporário copiado ao
+  worktree no mesmo commit — o site renderiza `<picture>` avif → webp → original e o
+  **original continua publicado** como fallback. Geração em
+  `apps/api/src/services/media-publish.ts` (`generateImageVariants`, `loadSharp`) com
+  `sharp` **pinado** (`0.35.6`): qualidade `avif` 60 / `webp` 80, teto de **1600px** de
+  largura **sem upscale** (`withoutEnlargement`), apenas `jpg/jpeg/png` (GIF fica de
+  fora). **Não-fatal**: `sharp` indisponível ou falha por asset/variante vira `warn`
+  (`media.sharp_unavailable` / `media.variant_skipped` / `media.variant_failed`) e o
+  publish segue com o original. Dimensões/bytes das variantes são logados
+  (`media.variants_generated`), auditados (`media.published.variants`) e devolvidos na
+  resposta do publish (`variants[]`). Ver [ADR-0008](docs/adr/adr-0008-variantes-de-imagem-sharp.md).
+
 ### Changed
 
 <!-- Mudanças em funcionalidades existentes. -->
@@ -113,10 +127,29 @@ CMS estiver em beta — ver
   (`/api/drafts`, `/api/pages`, `/api/audit-logs`, `/api/catalog/*`) passam a usar a
   **paginação padronizada `limit`/`offset`** (helper `apps/api/src/http/pagination.ts`;
   `limit` default 100 em `1..500`, `offset` default 0).
+- chore(deps): nova dependência **de produção** `sharp@0.35.6` (pin exato) em
+  `apps/api` para gerar as variantes de imagem (#47 parte A). O `package-lock.json`
+  traz os **prebuilds musl** (`@img/sharp-linuxmusl-x64` +
+  `@img/sharp-libvips-linuxmusl-x64`), então o `Dockerfile` (Alpine) **não muda** e
+  não há libvips do sistema a instalar. O carregamento é por **import dinâmico
+  memoizado**: sem o binding nativo, a geração de variantes é desativada com `warn`
+  (`media.sharp_unavailable`) em vez de derrubar o processo. A resposta do publish
+  ganhou o campo aditivo `variants[]` e `createPublishRouter` passou a receber
+  `logger`.
 
 ### Docs
 
 <!-- Documentação (código, docs/ e afins). -->
+
+- **Otimização de imagem deixou de ser "avaliar" e virou estado atual** (Fase 6 /
+  #47 parte A): novo [ADR-0008](docs/adr/adr-0008-variantes-de-imagem-sharp.md)
+  registra a decisão de qualidade/limites/não-fatalidade das variantes `avif`/`webp`
+  (qualidade 60/80, teto de 1600px sem upscale, GIF fora, staging descartável,
+  `sharp` pinado). O `docs/arquitetura-cms.md` (§Stack e *Pipeline de mídia*) passou a
+  descrever o comportamento implementado e o `docs/adr/adr-0005-hospedagem-de-midia.md`
+  ganhou uma **nota de status no rodapé** (§9, 16/12/2026) — o ADR-0005 permanece
+  imutável e **não** foi superseded. Índice atualizado em `docs/README.md` e
+  `docs/adr/README.md`.
 
 - **Política de TypeScript e gates de qualidade** (Fase 6 / #71): nova seção **§4** em
   `docs/padroes-componentes-e-decisoes.md` documenta a política de `strict` (aplicada e em
@@ -136,6 +169,17 @@ CMS estiver em beta — ver
 ### Test
 
 <!-- Melhorias na suíte de testes (sem mudança de comportamento do produto). -->
+
+- **Variantes de imagem (`avif`/`webp`) cobertas com fixtures reais** (Fase 6 /
+  #47 parte A): fixtures de imagem **reais** em `apps/api/tests/fixtures/`
+  (`tiny.png` 40×30, `tiny.jpg` 48×36 — geradas com o próprio `sharp`), suíte
+  `media-variants.test.ts` (nomes/URLs/mime corretos, dimensões preservadas, `avif` 60
+  /`webp` 80, **sem upscale**: 2000×1000 → 1600×800, GIF/documento pulados, fallback
+  em arquivo corrompido e falha por variante isolada) e
+  `media-variants-sharp-unavailable.test.ts` (import de `sharp` rejeitado →
+  `media.sharp_unavailable` + publish segue). O caso end-to-end em
+  `media-publish.test.ts` confere os **3 arquivos no commit do PR** (`<sha>.png`,
+  `.webp`, `.avif`) com magic bytes válidos e as variantes na resposta do publish.
 
 - **Mutation testing spot nas áreas críticas** (Fase 6 / #72): Stryker Mutator
   (vitest runner, via `npx` pinado — sem devDependency) muta a máquina de estados

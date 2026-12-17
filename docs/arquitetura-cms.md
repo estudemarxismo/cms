@@ -35,7 +35,7 @@ flowchart LR
 - **Motor Git & Preview:** clone local sincronizado de `estudemarxismo/site` na VPS para:
   - Validar frontmatter e integridade com `Zod` + `astro check` antes de abrir Pull Request;
   - Renderizar **Live Preview** de MDX (incluindo blocos customizados como `<TextoParalelo>`);
-  - Otimizar imagens enviadas (`sharp` → `.webp`/`.avif`) antes do commit.
+  - Otimizar imagens enviadas (`sharp` → `.webp`/`.avif`) antes do commit — **implementado** (issue #47 parte A; ver *Pipeline de mídia*, abaixo).
 
 ---
 
@@ -161,12 +161,18 @@ futura documentada.
 5. **Upload.** `POST /api/media` aceita `widthPx`/`heightPx` opcionais (validados quando informados); o
    **publish** é o gate autoritativo que os exige para imagens/GIFs.
 
-**Otimização de imagens (`sharp` → `.webp`/`.avif`) — avaliada, NÃO implementada nesta etapa:** hoje a
-mídia é publicada no formato original. Adotar transformação significa dependência nativa (`sharp`) no
-container do CMS, custo de CPU/tempo por publish e nome de arquivo derivado do **conteúdo gerado** (não do
-original). Vale quando o peso/entrega de imagem virar gargalo mensurável (LCP/Lighthouse ou orçamento de
-bytes) — alternativa mais barata a avaliar: transformar no edge/build do site em vez do CMS. Detalhes em
-`docs/adr/adr-0005-hospedagem-de-midia.md` §6.
+**Otimização de imagens (`sharp` → `.webp`/`.avif`) — IMPLEMENTADA na issue #47 (parte A):** cada imagem
+(JPEG/PNG) publicada gera **duas variantes ao lado do original** — `public/media/<sha256-12>.avif` e
+`.webp` — num staging temporário copiado ao worktree no mesmo commit
+(`generateImageVariants` em `apps/api/src/services/media-publish.ts`, chamado por `routes/publish.ts`).
+O original **segue publicado** como fallback do `<picture>` do site (avif → webp → original). Qualidade
+`avif` 60 / `webp` 80, teto de **1600px** de largura **sem upscale** (`withoutEnlargement`), apenas
+`jpg/jpeg/png` (GIF fica de fora) e **não-fatal**: falha do encoder ou `sharp` indisponível vira `warn`
+(`media.variant_skipped` / `media.variant_failed` / `media.sharp_unavailable`) e o publish segue com o
+original. Dimensões/bytes das variantes são logados (`media.variants_generated`), auditados
+(`media.published.variants`) e devolvidos na resposta do publish. Decisão em
+`docs/adr/adr-0008-variantes-de-imagem-sharp.md`. Detalhes do ADR-0005 §6 permanecem como alternativa
+avaliada (transformação no edge/build do site).
 
 ### Observabilidade, health profundo e auditoria imutável (Fase 4.6 / issue #56)
 

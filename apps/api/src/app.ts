@@ -287,6 +287,7 @@ export function createApp(options: CreateAppOptions = {}) {
       githubClient: options.githubClient,
       runAstroCheck: options.runAstroCheck,
       alert: options.alertSink,
+      logger,
     }),
   );
   app.route('/api/drafts', createDraftsRouter(db));
