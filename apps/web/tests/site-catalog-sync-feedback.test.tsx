@@ -186,13 +186,21 @@ describe('SiteCatalogView — feedback visual do Sincronizar', () => {
 
     expect(await screen.findByTestId('sync-success-banner')).toBeInTheDocument();
 
+    // Endurecimento anti-flake (CI 50108392867). O `findBy*` do RTL resolve com o
+    // `IS_REACT_ACT_ENVIRONMENT` desligado, então o efeito que ARMA o `setTimeout`
+    // de auto-dismiss pode ainda não ter rodado quando chegamos aqui — sob carga,
+    // o `advanceTimersByTime` podia disparar ANTES de o timer existir, e o banner
+    // "sobrevivia". Um `act` vazio drena esses efeitos pendentes e garante o timer
+    // armado…
+    await act(async () => {});
+
+    // …só então avançamos o relógio, dentro de `act`, para o `setSyncFeedback(null)`
+    // ser aplicado de forma síncrona e determinística.
     await act(async () => {
       vi.advanceTimersByTime(5000);
     });
 
-    await waitFor(() =>
-      expect(screen.queryByTestId('sync-success-banner')).not.toBeInTheDocument(),
-    );
+    expect(screen.queryByTestId('sync-success-banner')).not.toBeInTheDocument();
   });
 
   it('o banner de erro permanece na tela (persistente) após o mesmo intervalo', async () => {
