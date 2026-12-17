@@ -12,6 +12,13 @@
 #   COOLIFY_API_TOKEN      — token da API do Coolify (abilities: deploy, write, read)
 #   COOLIFY_APP_UUID       — uuid da aplicação no Coolify
 # Nenhum desses valores vive no repositório.
+#
+# Variable de repositório (Settings → Secrets and variables → Actions → Variables):
+#   COOLIFY_ORIGIN_IP      — IP do origin do Coolify (ex.: 163.176.60.211), usado para
+#     pinar a resolução DNS com `curl --resolve` e **bypassar o desafio da Cloudflare**
+#     ("Just a moment..." → HTTP 403 HTML) que bloqueia os IPs dos runners do GitHub.
+#     Se a variable estiver vazia/ausente, a flag NÃO é adicionada (comportamento antigo,
+#     nada quebra). Diagnóstico completo: docs/runbooks/github-app.md §9.5.1.
 
 name: Deploy — Estude Marxismo CMS (pós-CI)
 
@@ -55,10 +62,19 @@ jobs:
         env:
           COOLIFY_API_TOKEN: ${{ secrets.COOLIFY_API_TOKEN }}
           COOLIFY_APP_UUID: ${{ secrets.COOLIFY_APP_UUID }}
+          COOLIFY_ORIGIN_IP: ${{ vars.COOLIFY_ORIGIN_IP }}
           API_BASE: https://projetos.pedropontes.com.br/api/v1
           COMMIT_SHA: ${{ github.event.workflow_run.head_sha }}
         run: |
           set -uo pipefail
+          # Bypass do desafio Cloudflare nos runners do GitHub (runbook §9.5.1): pina o IP
+          # do origin com `curl --resolve`. Só quando vars.COOLIFY_ORIGIN_IP estiver definida.
+          RESOLVE_ARGS=()
+          if [ -n "${COOLIFY_ORIGIN_IP:-}" ]; then
+            API_HOST="$(printf '%s' "$API_BASE" | sed -E 's#^https?://([^/]+).*#\1#')"
+            RESOLVE_ARGS=(--resolve "${API_HOST}:443:${COOLIFY_ORIGIN_IP}")
+            echo "Origin pin: ${API_HOST} -> ${COOLIFY_ORIGIN_IP}:443 (curl --resolve)."
+          fi
           if [ -z "${COOLIFY_API_TOKEN:-}" ] || [ -z "${COOLIFY_APP_UUID:-}" ]; then
             echo "::warning::COOLIFY_API_TOKEN/COOLIFY_APP_UUID ausentes — injeção de metadados pulada; o deploy segue no passo seguinte."
             exit 0
@@ -75,7 +91,7 @@ jobs:
           # NÃO usar `curl -f`: um 4xx não deve abortar (404/401/403 são esperados em
           # best-effort). Capturamos o código e o corpo e só avisamos.
           RESP_FILE="$(mktemp)"
-          HTTP_CODE="$(curl -sS -o "$RESP_FILE" -w '%{http_code}' -X PATCH \
+          HTTP_CODE="$(curl -sS "${RESOLVE_ARGS[@]}" -o "$RESP_FILE" -w '%{http_code}' -X PATCH \
             "$API_BASE/applications/$COOLIFY_APP_UUID/envs/bulk" \
             -H "Authorization: Bearer $COOLIFY_API_TOKEN" \
             -H "Content-Type: application/json" \
@@ -92,11 +108,20 @@ jobs:
         env:
           COOLIFY_DEPLOY_WEBHOOK: ${{ secrets.COOLIFY_DEPLOY_WEBHOOK }}
           COOLIFY_API_TOKEN: ${{ secrets.COOLIFY_API_TOKEN }}
+          COOLIFY_ORIGIN_IP: ${{ vars.COOLIFY_ORIGIN_IP }}
         run: |
           set -euo pipefail
           TS="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
           SHA="${{ github.event.workflow_run.head_sha }}"
           echo "CI verde para $SHA — disparando deploy em $TS"
-          curl -fsS -X POST "$COOLIFY_DEPLOY_WEBHOOK" \
+          # Bypass do desafio Cloudflare nos runners do GitHub (runbook §9.5.1): pina o IP
+          # do origin com `curl --resolve`. Só quando vars.COOLIFY_ORIGIN_IP estiver definida.
+          RESOLVE_ARGS=()
+          if [ -n "${COOLIFY_ORIGIN_IP:-}" ]; then
+            HOOK_HOST="$(printf '%s' "$COOLIFY_DEPLOY_WEBHOOK" | sed -E 's#^https?://([^/]+).*#\1#')"
+            RESOLVE_ARGS=(--resolve "${HOOK_HOST}:443:${COOLIFY_ORIGIN_IP}")
+            echo "Origin pin: ${HOOK_HOST} -> ${COOLIFY_ORIGIN_IP}:443 (curl --resolve)."
+          fi
+          curl -fsS "${RESOLVE_ARGS[@]}" -X POST "$COOLIFY_DEPLOY_WEBHOOK" \
             -H "Authorization: Bearer $COOLIFY_API_TOKEN"
           echo "Deploy enfileirado em $TS."

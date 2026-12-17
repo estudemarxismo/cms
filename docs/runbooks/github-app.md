@@ -476,6 +476,10 @@ de branch/watch (caso c).
   3. **Gate `workflow_run`**: em vez de confiar no webhook de push, disparar o deploy do Coolify
      **explicitamente** ao fim do CI verde. **Implementado no card `t_0c6a590d`** — ver §9.
 
+> **Nota (card `t_a1c70c6d`):** se qualquer um desses caminhos **manuais** (redeliver/deploy via API)
+> devolver **403**, distinga a causa pelo corpo: **HTML "Just a moment..."** = desafio da **Cloudflare**
+> (use origin pin `--resolve`, §9.5.2); **JSON de ability** = token sem a permission (§9.5.1).
+
 > **Nota (card `t_ff0133e8`):** qualquer *escopo extra* acoplado a esse deploy (como a injeção de
 > metadados de versão) é **best-effort** e **nunca** pode condicionar o deploy — ver §9.5.1.
 
@@ -514,9 +518,12 @@ continua disponível **manualmente** pelo painel Coolify (botão *Deploy* da apl
 | Token | Secret `COOLIFY_API_TOKEN` (repo) | Token da API do Coolify, abilities `deploy`+`write`+`read`. |
 | Webhook | Secret `COOLIFY_DEPLOY_WEBHOOK` (repo) | `https://projetos.pedropontes.com.br/api/v1/deploy?uuid=<uuid>&force=false`. |
 | App uuid | Secret `COOLIFY_APP_UUID` (repo) | `gi420cyg12gm6d82vlp3fpqa`. |
+| Origin pin | Variable `COOLIFY_ORIGIN_IP` (repo) | IP do origin do Coolify (`163.176.60.211`). Os dois `curl` do workflow usam `--resolve <host>:443:<IP>` para **bypassar o desafio da Cloudflare** que bloqueia os IPs dos runners do GitHub (ver §9.5.2). Vazia/ausente ⇒ sem a flag (comportamento antigo). |
 
 **Secrets (nunca no repositório):** `COOLIFY_DEPLOY_WEBHOOK`, `COOLIFY_API_TOKEN`,
 `COOLIFY_APP_UUID` — em *Settings → Secrets and variables → Actions*.
+**Variable (não é segredo):** `COOLIFY_ORIGIN_IP` — em *Settings → Secrets and variables → Actions →
+**Variables*** (ver §9.5.2; sem ela, os runners do GitHub batem na Cloudflare e levam **403 HTML**).
 
 ### 9.2 Prova de que deploya só depois do CI (push de teste)
 
@@ -588,21 +595,50 @@ e o SHA do `workflow_run`. Alternativa nativa do Coolify para o SHA (sem API): d
 - O step "Disparar deploy" **não depende** do resultado do metadata — é o que garante que o deploy
   nunca fica `skipped` por causa do rodapé.
 
-**Diagnóstico do 403 (não é formato — é *abilidade* do token).** O corpo `{data:[{key,value,is_buildtime,is_runtime,is_preview}]}`
-já é o formato **correto** do bulk update no Coolify v4 (o OpenAPI v4 confirmado usa
-`{ "data": [ … ] }` e devolve **201** no sucesso). Um token **inválido** devolveria **401**
-(`"Invalid token."`), como foi reproduzido empiricamente contra `projetos.pedropontes.com.br`
-(token bogus → `HTTP 401`). Logo o **403** é o middleware `ApiAbility` do Coolify recusando a
-**permissão**: para *criar/atualizar* envs o endpoint exige a ability **`write`**; sem ela o Coolify
-devolve `403` com `"Missing required permissions: write"` (v4.7) / `"Unauthenticated."` (versões mais
-antigas). O `COOLIFY_API_TOKEN` do repositório **não tem `write`** (tem no máximo `read`/`deploy`).
+**Diagnóstico do 403 — há DUAS causas distintas; distinga pelo corpo/`Content-Type` da resposta.**
 
-**Para o metadado voltar a funcionar** (opcional — o deploy não depende disso): em
-*Coolify → Keys & Tokens → API Tokens*, editar **o mesmo token** e marcar a permissão
-**`write`** (não é preciso recriar o secret; editar permissões **não muda o valor** do token).
-Feito isso, o próximo deploy injeta os envs e o rodapé volta a mostrar `version`/`commit`/`builtAt`.
-Enquanto o token não tiver `write`, o behavior esperado é: **aviso logado + deploy normal** (rodapé
-com `null`) — que é o aceite deste card.
+| Sinal | Causa real | Correção |
+| :--- | :--- | :--- |
+| `<!DOCTYPE html>…<title>Just a moment...</title>` (`Content-Type: text/html`) | **Desafio da Cloudflare** na borda. `projetos.pedropontes.com.br` é *proxied* (IPs 104.21.41.79 / 172.67.162.126) e a Cloudflare desafia os **IPs dos runners do GitHub** (ranges Azure). A requisição **nunca chega** à API: o `last_used_at` do token **não avança**. O **User-Agent não importa** (`curl`, Chrome ou `GitHubActions` — todos são desafiados). | **Origin pin com `curl --resolve`** — ver §9.5.2 (implementado no workflow via `vars.COOLIFY_ORIGIN_IP`). TLS permanece válido. |
+| JSON `{"message":"Missing required permissions: write"}` (ou `"Unauthenticated."` em versões mais antigas) com **HTTP 403** | Middleware `ApiAbility` do Coolify recusando uma **ability** ausente no token. | *Coolify → Keys & Tokens → API Tokens*: editar o **mesmo** token e marcar a ability **`write`** (não é preciso recriar o secret; editar permissões **não muda** o valor do token). |
+| JSON `{"message":"Unauthenticated."}` / `"Invalid token."` com **HTTP 401** | Token **inválido/ausente**. | Corrigir o secret `COOLIFY_API_TOKEN`. |
 
-**Origem no Coolify:** `app/Http/Middleware/ApiAbility.php` → `403` com
-`"Missing required permissions: <abilities>"`; documentação: <https://coolify.io/docs/api/permissions>.
+> **Como distinguir de fora (reprodução):** um token *bogus* devolve **401 JSON `{"message":"Unauthenticated."}`** quando a requisição **passa** pela borda (ex.: IP residencial, ou o próprio `vps-oracle`) — isso prova que a API está viva. Se o **mesmo** request vindo de um runner do GitHub devolve **403 com HTML**, o bloqueio é a Cloudflare, **não** o token.
+
+**Incidente que provou o diagnóstico (card `t_a1c70c6d`, 17/12/2026 17:17Z, run `50111795835`).** No run de deploy pós-CI do SHA `ea38149`, o step "Injetar metadados … best-effort" passou (success + `::warning::` — a correção do `t_ff0133e8` funcionou), mas o step **"Disparar deploy no Coolify"** — que nunca antes havia executado — falhou com `curl: (22) … error: 403`, e o corpo era o **HTML "Just a moment..."** da Cloudflare. Provas de que **não** era ability do token: o token `estudemarxismo-cms-ci-deploy` (id 7) já tinha `["deploy","write","read"]` e seu `last_used_at` **não avançou** (as chamadas de 17:17Z nunca chegaram à API).
+
+**Origem no Coolify (caso *ability*):** `app/Http/Middleware/ApiAbility.php` → `403` com `"Missing required permissions: <abilities>"`; documentação: <https://coolify.io/docs/api/permissions>.
+
+#### 9.5.2 Bypass da Cloudflare no caminho runner→API — origin pin com `--resolve` (card `t_a1c70c6d`)
+
+Os IPs dos runners do GitHub são desafiados pela Cloudflare, então **não** há como o workflow alcançar a API pelo hostname público. A solução adotada (decisão do dono) é **não mexer no WAF** e sim **pinar o IP do origin** mantendo TLS:
+
+- Repository **variable** `COOLIFY_ORIGIN_IP` = `163.176.60.211` (Settings → Secrets and variables → Actions → **Variables**; **não** é secret — é só um IP).
+- Nos dois `curl` do `.github/workflows/deploy-cms.yml` o host é derivado da URL e a flag é adicionada **só** quando a variable existe:
+
+  ```bash
+  RESOLVE_ARGS=()
+  if [ -n "${COOLIFY_ORIGIN_IP:-}" ]; then
+    HOST="$(printf '%s' "$URL" | sed -E 's#^https?://([^/]+).*#\1#')"
+    RESOLVE_ARGS=(--resolve "${HOST}:443:${COOLIFY_ORIGIN_IP}")
+  fi
+  curl -fsS "${RESOLVE_ARGS[@]}" ... "$URL"
+  ```
+
+  Variable **vazia/ausente** ⇒ nenhuma flag é adicionada ⇒ comportamento antigo (nada quebra).
+
+- O TLS **continua verificado**: o `curl --resolve` só troca o IP de destino; o SNI/Host header seguem sendo `projetos.pedropontes.com.br`, e o Traefik do Coolify serve o painel com cert **Let's Encrypt** `CN=projetos.pedropontes.com.br`.
+- Verificação manual (de qualquer host, inclusive com a Cloudflare bloqueando o UA/IP):
+
+  ```bash
+  curl -sS -o /dev/null -w 'code=%{http_code} ssl_verify=%{ssl_verify_result}\n' \
+    --resolve projetos.pedropontes.com.br:443:163.176.60.211 \
+    https://projetos.pedropontes.com.br/api/v1/applications \
+    -H 'Authorization: Bearer <TOKEN>'
+  # esperado: code=401 com token bogus (a API responde), ssl_verify=0 (TLS ok)
+  ```
+
+- **Alternativa** (não adotada): criar no WAF da Cloudflare uma regra *Skip* (managed challenge/bot) para `projetos.pedropontes.com.br/api/v1/*`. É ação manual do dono, no painel da Cloudflare — evitada por ser cara e frágil.
+
+- Se o IP do origin mudar (ex.: recriação da VPS), **atualize a variable** `COOLIFY_ORIGIN_IP` (não há necessidade de commit).
+
