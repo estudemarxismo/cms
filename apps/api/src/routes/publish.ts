@@ -20,7 +20,12 @@ import {
 import { generateUuidV7 } from '../db/uuid.js';
 import type { GitHubPublisherClient } from '../git/github-app.js';
 import { ContentValidationError, serializeContentEntry } from '../git/serializer.js';
-import { AstroCheckError, EDITORIAL_BRANCH_PREFIX, type SiteRepoService } from '../git/site-repo.js';
+import {
+  AstroCheckError,
+  EDITORIAL_BRANCH_PREFIX,
+  RegistryAuthError,
+  type SiteRepoService,
+} from '../git/site-repo.js';
 import { findDraftRecordById, recordRevisionEvent } from '../services/content-repository.js';
 import { canPublishViaPullRequest } from '../services/editorial-workflow.js';
 import { validateDraftRecordGraphIntegrity } from '../services/graph-integrity.js';
@@ -89,6 +94,105 @@ async function stageImageVariants(
     rmSync(stagingDir, { recursive: true, force: true });
     return { variants: [] };
   }
+}
+
+/** Desfecho de erro do passo de verificação do publish (status HTTP + corpo JSON). */
+interface PublishFailureOutcome {
+  status: 422 | 503;
+  body: Record<string, unknown>;
+}
+
+/**
+ * Traduz a falha do passo de verificação do publish (`npm ci`/`astro check`):
+ *
+ * - `RegistryAuthError` → **503** `PUBLISH_REGISTRY_AUTH_MISSING` (credencial ausente
+ *   é configuração de servidor, não erro de conteúdo) com o `hint` acionável;
+ * - `AstroCheckError` → **422** `ASTRO_CHECK_FAILED` com `stage` (`install`/`check`)
+ *   e o tail real da saída;
+ * - qualquer outra exceção → `null` (o chamador relança e o boundary trata).
+ *
+ * Isolado do handler para manter a complexidade ciclomática do fluxo de publish sob
+ * o gate do lint (≤ 20 em `routes|services`).
+ */
+async function resolvePublishFailure(
+  error: unknown,
+  context: {
+    db: CmsDatabase;
+    actor: { id: string; email: string };
+    draftId: string;
+    draftSlug: string;
+    branchName: string;
+    relativePath: string;
+    alert?: AlertSink;
+  },
+): Promise<PublishFailureOutcome | null> {
+  const { db, actor, draftId, draftSlug, branchName, relativePath, alert } = context;
+
+  if (error instanceof RegistryAuthError) {
+    // Credencial do registry npm privado ausente: é CONFIGURAÇÃO de servidor, não
+    // erro de conteúdo → 503 acionável (auditoria + alerta), nunca o "timeout"
+    // genérico que mascarava o 401 do npm ci (Fix P0b de 17/12).
+    await recordAuditLog(db, {
+      actorId: actor.id,
+      actorEmail: actor.email,
+      action: 'draft.registry_auth_missing',
+      entityType: 'draft',
+      entityId: draftId,
+      metadata: { branchName, relativePath, detail: error.detail ?? null },
+    });
+    void alert?.notify({
+      event: 'publish.registry_auth_missing',
+      code: 'PUBLISH_REGISTRY_AUTH_MISSING',
+      level: 'error',
+      entityId: draftId,
+      summary: `Registry privado sem credencial ao publicar o rascunho ${draftSlug}`,
+    });
+    return {
+      status: 503,
+      body: { error: 'PUBLISH_REGISTRY_AUTH_MISSING', message: error.hint },
+    };
+  }
+
+  if (error instanceof AstroCheckError) {
+    // Falha da verificação NÃO altera o status editorial (a transação ainda não
+    // rodou): o rascunho permanece em `in_review`/`pr_open` e pode ser reenviado.
+    await recordAuditLog(db, {
+      actorId: actor.id,
+      actorEmail: actor.email,
+      action: 'draft.astro_check_failed',
+      entityType: 'draft',
+      entityId: draftId,
+      metadata: { branchName, relativePath, stage: error.stage, timeoutMs: error.timeoutMs },
+    });
+    // Fase 4.9 (#59): falha do `astro check` hoje é silenciosa para quem opera o
+    // CMS → alerta (deduplicado por rascunho). Fora de qualquer transação.
+    void alert?.notify({
+      event: 'publish.astro_check_failed',
+      code: 'ASTRO_CHECK_FAILED',
+      level: 'error',
+      entityId: draftId,
+      summary: `astro check falhou no rascunho ${draftSlug}`,
+    });
+    // `stage` distingue a falha do `npm ci` (install) da do `astro check` (check)
+    // tanto no corpo quanto no log (`site.deps.install_failed`/`check_failed`).
+    return {
+      status: 422,
+      body: {
+        error: 'ASTRO_CHECK_FAILED',
+        message:
+          error.stage === 'install'
+            ? 'A instalação das dependências do site (`npm ci`) falhou. Nenhum Pull Request ' +
+              'foi aberto. Verifique as credenciais do registry privado (NODE_AUTH_TOKEN / ' +
+              'Packages: read) e tente novamente.'
+            : 'O `astro check` falhou no conteúdo a publicar. Nenhum Pull Request foi aberto. ' +
+              'Corrija os erros e publique novamente.',
+        stage: error.stage,
+        outputSummary: error.outputSummary,
+      },
+    };
+  }
+
+  return null;
 }
 
 /**
@@ -270,38 +374,17 @@ export function createPublishRouter(options: PublishRouterOptions) {
         ],
       }));
     } catch (err) {
-      if (err instanceof AstroCheckError) {
-        // Falha do check NÃO altera o status editorial (a transação ainda não rodou):
-        // o rascunho permanece em `in_review`/`pr_open` e pode ser corrigido e reenviado.
-        await recordAuditLog(options.db, {
-          actorId: actor.id,
-          actorEmail: actor.email,
-          action: 'draft.astro_check_failed',
-          entityType: 'draft',
-          entityId: id,
-          metadata: { branchName, relativePath, timeoutMs: err.timeoutMs },
-        });
-        // Fase 4.9 (#59): falha do `astro check` hoje é silenciosa para quem opera
-        // o CMS → alerta (deduplicado por rascunho). Fora de qualquer transação.
-        void options.alert?.notify({
-          event: 'publish.astro_check_failed',
-          code: 'ASTRO_CHECK_FAILED',
-          level: 'error',
-          entityId: id,
-          summary: `astro check falhou no rascunho ${record.draft.slug}`,
-        });
-        return c.json(
-          {
-            error: 'ASTRO_CHECK_FAILED',
-            message:
-              'O `astro check` falhou no conteúdo a publicar. Nenhum Pull Request foi aberto. ' +
-              'Corrija os erros e publique novamente.',
-            outputSummary: err.outputSummary,
-          },
-          422,
-        );
-      }
-      throw err;
+      const failure = await resolvePublishFailure(err, {
+        db: options.db,
+        actor,
+        draftId: id,
+        draftSlug: record.draft.slug,
+        branchName,
+        relativePath,
+        alert: options.alert,
+      });
+      if (!failure) throw err;
+      return c.json(failure.body, failure.status);
     } finally {
       // Staging das variantes é descartável: o que importa já está no commit do worktree.
       if (variantStagingDir) {

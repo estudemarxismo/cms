@@ -58,38 +58,67 @@ function decodePrivateKeyPem(base64OrPem: string): string {
 }
 
 /**
- * Cria o cliente do GitHub App (JWT RS256 → installation token → API de PRs).
- *
- * @param config Credenciais do App, repositório-alvo e injeções (`apiBaseUrl`/`fetchImpl`).
- * @returns `GitHubPublisherClient` com cache de installation token (renova a ~2min de expirar).
- * @throws Error ao gerar token ou operar PR quando a API responde com erro.
+ * Assina o JWT RS256 do App (validade ~9 min, com 60s de folga no `iat`) — base
+ * para trocar por um *installation token* em `/app/installations/:id/access_tokens`.
  */
-export function createGitHubAppClient(config: GitHubAppConfig): GitHubPublisherClient {
-  const apiBase = (config.apiBaseUrl ?? 'https://api.github.com').replace(/\/+$/, '');
-  const fetchFn = config.fetchImpl ?? fetch;
+async function signAppJwt(config: {
+  appId: string;
+  privateKeyBase64: string;
+  now: () => number;
+}): Promise<string> {
+  const pkcs8Pem = decodePrivateKeyPem(config.privateKeyBase64);
+  const privateKey = await importPKCS8(pkcs8Pem, 'RS256');
+  const nowSec = Math.floor(config.now() / 1000);
+
+  return new SignJWT({})
+    .setProtectedHeader({ alg: 'RS256' })
+    .setIssuer(config.appId.trim())
+    .setIssuedAt(nowSec - 60)
+    .setExpirationTime(nowSec + 9 * 60)
+    .sign(privateKey);
+}
+
+/** Opções da fonte de installation token (compartilhada entre publicador e registry). */
+interface InstallationTokenSourceOptions {
+  appId: string;
+  installationId: string;
+  privateKeyBase64: string;
+  apiBaseUrl: string;
+  fetchImpl: typeof fetch;
+  /** Relógio injetável (default `Date.now`) — testes determinísticos. */
+  now: () => number;
+  /** Permissões a restringir no token; ausente → todas as concedidas ao App. */
+  permissions?: Record<string, string>;
+  /** Antecedência mínima para renovar antes de `expires_at` (ms). */
+  refreshMarginMs: number;
+}
+
+/**
+ * Cria a fonte de *installation token* do GitHub App, com **cache em memória**:
+ * reusa o token enquanto faltar mais que `refreshMarginMs` para `expires_at`,
+ * renovando (novo JWT → novo token) só quando ele está perto de expirar.
+ *
+ * @throws Error quando a API do GitHub recusa o token (ex.: 422 por falta da
+ *   permissão pedida) — a mensagem preserva o status e o detalhe devolvido.
+ */
+function createInstallationTokenSource(
+  options: InstallationTokenSourceOptions,
+): () => Promise<string> {
   let cachedToken: { token: string; expiresAtMs: number } | null = null;
 
-  async function signAppJwt(): Promise<string> {
-    const pkcs8Pem = decodePrivateKeyPem(config.privateKeyBase64);
-    const privateKey = await importPKCS8(pkcs8Pem, 'RS256');
-    const nowSec = Math.floor(Date.now() / 1000);
-
-    return new SignJWT({})
-      .setProtectedHeader({ alg: 'RS256' })
-      .setIssuer(config.appId.trim())
-      .setIssuedAt(nowSec - 60)
-      .setExpirationTime(nowSec + 9 * 60)
-      .sign(privateKey);
-  }
-
-  async function getInstallationToken(): Promise<string> {
-    if (cachedToken && cachedToken.expiresAtMs - Date.now() > 120_000) {
+  return async function getInstallationToken(): Promise<string> {
+    const nowMs = options.now();
+    if (cachedToken && cachedToken.expiresAtMs - nowMs > options.refreshMarginMs) {
       return cachedToken.token;
     }
 
-    const appJwt = await signAppJwt();
-    const res = await fetchFn(
-      `${apiBase}/app/installations/${config.installationId.trim()}/access_tokens`,
+    const appJwt = await signAppJwt({
+      appId: options.appId,
+      privateKeyBase64: options.privateKeyBase64,
+      now: options.now,
+    });
+    const res = await options.fetchImpl(
+      `${options.apiBaseUrl}/app/installations/${options.installationId.trim()}/access_tokens`,
       {
         method: 'POST',
         headers: {
@@ -97,6 +126,11 @@ export function createGitHubAppClient(config: GitHubAppConfig): GitHubPublisherC
           Accept: 'application/vnd.github+json',
           'X-GitHub-Api-Version': '2022-11-28',
         },
+        // `permissions` ausente → o token herda TODAS as permissões do App; quando
+        // pedimos um subconjunto (`packages: read`), o GitHub valida a concessão.
+        ...(options.permissions
+          ? { body: JSON.stringify({ permissions: options.permissions }) }
+          : {}),
       },
     );
 
@@ -111,7 +145,31 @@ export function createGitHubAppClient(config: GitHubAppConfig): GitHubPublisherC
       expiresAtMs: Date.parse(data.expires_at),
     };
     return data.token;
-  }
+  };
+}
+
+/** Antecedência de renovação do token do publicador (2 min antes de expirar). */
+const PUBLISHER_TOKEN_REFRESH_MARGIN_MS = 120_000;
+
+/**
+ * Cria o cliente do GitHub App (JWT RS256 → installation token → API de PRs).
+ *
+ * @param config Credenciais do App, repositório-alvo e injeções (`apiBaseUrl`/`fetchImpl`).
+ * @returns `GitHubPublisherClient` com cache de installation token (renova a ~2min de expirar).
+ * @throws Error ao gerar token ou operar PR quando a API responde com erro.
+ */
+export function createGitHubAppClient(config: GitHubAppConfig): GitHubPublisherClient {
+  const apiBase = (config.apiBaseUrl ?? 'https://api.github.com').replace(/\/+$/, '');
+  const fetchFn = config.fetchImpl ?? fetch;
+  const getInstallationToken = createInstallationTokenSource({
+    appId: config.appId,
+    installationId: config.installationId,
+    privateKeyBase64: config.privateKeyBase64,
+    apiBaseUrl: apiBase,
+    fetchImpl: fetchFn,
+    now: () => Date.now(),
+    refreshMarginMs: PUBLISHER_TOKEN_REFRESH_MARGIN_MS,
+  });
 
   async function createPullRequest(input: {
     title: string;
@@ -205,4 +263,61 @@ export function createGitHubAppClient(config: GitHubAppConfig): GitHubPublisherC
     createPullRequest,
     getPullRequest,
   };
+}
+
+/** Opções do provider de token para o registry npm privado (GitHub Packages). */
+export interface PackagesTokenProviderOptions {
+  /** `GITHUB_APP_ID`. */
+  appId: string;
+  /** `GITHUB_APP_INSTALLATION_ID`. */
+  installationId: string;
+  /** Chave privada do App (PEM ou base64 de PEM). */
+  privateKeyBase64: string;
+  /** Base da API do GitHub (default: `https://api.github.com`). */
+  apiBaseUrl?: string;
+  /** `fetch` injetável para testes. */
+  fetchImpl?: typeof fetch;
+  /** Antecedência de renovação antes de `expires_at` (default 5 min). */
+  refreshMarginMs?: number;
+  /** Relógio injetável (default `Date.now`) — testes determinísticos. */
+  now?: () => number;
+}
+
+/** Antecedência padrão antes de `expires_at` para renovar o token do registry. */
+export const DEFAULT_PACKAGES_TOKEN_REFRESH_MARGIN_MS = 5 * 60 * 1000;
+
+/**
+ * Cria um *provider* de credencial para o **registry npm privado** (GitHub Packages).
+ *
+ * Minta um *installation token* do App **restrito a `packages: read`** (menor
+ * privilégio — não usa as demais permissões do App) e o mantém em **cache em
+ * memória** até ~5 min antes de `expires_at`, para ser reusado tanto no
+ * aquecimento de boot (`warmSiteDeps`) quanto nos publishes seguintes.
+ *
+ * Exige que o App tenha a permissão **Packages: Read-only** concedida **e aceita na
+ * instalação**; sem ela a API do GitHub responde **422** e o erro sobe com a
+ * mensagem acionável (ver `docs/arquitetura-cms.md`).
+ *
+ * @param options Credenciais do App, base da API e injetáveis (`fetchImpl`/`now`).
+ * @returns Função assíncrona que devolve o token (do cache quando ainda válido).
+ * @throws Error quando a API recusa o token (ex.: 422 por falta de `packages: read`).
+ * @example
+ * ```ts
+ * const getToken = createPackagesTokenProvider({ appId, installationId, privateKeyBase64 });
+ * const token = await getToken(); // `//npm.pkg.github.com/:_authToken=${token}` no .npmrc
+ * ```
+ */
+export function createPackagesTokenProvider(
+  options: PackagesTokenProviderOptions,
+): () => Promise<string> {
+  return createInstallationTokenSource({
+    appId: options.appId,
+    installationId: options.installationId,
+    privateKeyBase64: options.privateKeyBase64,
+    apiBaseUrl: (options.apiBaseUrl ?? 'https://api.github.com').replace(/\/+$/, ''),
+    fetchImpl: options.fetchImpl ?? fetch,
+    now: options.now ?? (() => Date.now()),
+    permissions: { packages: 'read' },
+    refreshMarginMs: options.refreshMarginMs ?? DEFAULT_PACKAGES_TOKEN_REFRESH_MARGIN_MS,
+  });
 }

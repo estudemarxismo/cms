@@ -1,4 +1,5 @@
 import { execFileSync } from 'node:child_process';
+import { generateKeyPairSync } from 'node:crypto';
 import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -6,13 +7,18 @@ import { describe, expect, it, vi } from 'vitest';
 import type { Draft } from '@estudemarxismo/shared';
 import { createApp } from '../src/app.js';
 import { createDatabase } from '../src/db/client.js';
-import type { GitHubPublisherClient } from '../src/git/github-app.js';
+import { createPackagesTokenProvider, type GitHubPublisherClient } from '../src/git/github-app.js';
 import {
   AstroCheckError,
+  RegistryAuthError,
   SiteRepoService,
   type SiteRepoCommandRunner,
 } from '../src/git/site-repo.js';
+import { createLogger } from '../src/observability/logger.js';
 import { TEST_EMAILS, resetFactories } from './factories/index.js';
+
+/** Token sintético do registry privado injetado nos testes (nunca é credencial real). */
+const TEST_REGISTRY_TOKEN = 'ghp_test_registry_token';
 
 /**
  * Fix P0 (17/12) — "Publicar via PR" falhava porque o `astro check` rodava no
@@ -131,6 +137,7 @@ describe('Fix 17/12 — publish instala deps do site e roda `astro check` local 
     const service = new SiteRepoService({
       repoPath: fixture.cloneDir,
       remoteUrl: fixture.bareDir,
+      authEnv: { NODE_AUTH_TOKEN: TEST_REGISTRY_TOKEN },
       commandRunner: fakeRunner({
         record,
         onCheck: (cwd) => {
@@ -189,6 +196,7 @@ describe('Fix 17/12 — publish instala deps do site e roda `astro check` local 
     const service = new SiteRepoService({
       repoPath: fixture.cloneDir,
       remoteUrl: fixture.bareDir,
+      authEnv: { NODE_AUTH_TOKEN: TEST_REGISTRY_TOKEN },
       commandRunner: fakeRunner({ record }),
     });
 
@@ -224,6 +232,7 @@ describe('Fix 17/12 — publish instala deps do site e roda `astro check` local 
     const service = new SiteRepoService({
       repoPath: fixture.cloneDir,
       remoteUrl: fixture.bareDir,
+      authEnv: { NODE_AUTH_TOKEN: TEST_REGISTRY_TOKEN },
       commandRunner: fakeRunner({
         record: [],
         onCheck: () => {
@@ -258,6 +267,7 @@ describe('Fix 17/12 — publish instala deps do site e roda `astro check` local 
     const service = new SiteRepoService({
       repoPath: fixture.cloneDir,
       remoteUrl: fixture.bareDir,
+      authEnv: { NODE_AUTH_TOKEN: TEST_REGISTRY_TOKEN },
       commandRunner: fakeRunner({
         record,
         onInstall: () => {
@@ -290,6 +300,7 @@ describe('Fix 17/12 — publish instala deps do site e roda `astro check` local 
     const service = new SiteRepoService({
       repoPath: fixture.cloneDir,
       remoteUrl: fixture.bareDir,
+      authEnv: { NODE_AUTH_TOKEN: TEST_REGISTRY_TOKEN },
       commandRunner: fakeRunner({
         record: [],
         onCheck: () => {
@@ -332,6 +343,7 @@ describe('Fix 17/12 — API: falha do check mapeada em 422 com outputSummary do 
     const siteRepo = new SiteRepoService({
       repoPath: fixture.cloneDir,
       remoteUrl: fixture.bareDir,
+      authEnv: { NODE_AUTH_TOKEN: TEST_REGISTRY_TOKEN },
       commandRunner: fakeRunner({
         record,
         onCheck: () => {
@@ -396,6 +408,7 @@ describe('Fix 17/12 — API: falha do check mapeada em 422 com outputSummary do 
       expect(pubRes.status).toBe(422);
       const body = (await pubRes.json()) as { error: string; message: string; outputSummary?: string };
       expect(body.error).toBe('ASTRO_CHECK_FAILED');
+      expect((body as { stage?: string }).stage).toBe('check');
       expect(body.outputSummary).toContain('Tipo incompatível');
       expect(createPullRequest).not.toHaveBeenCalled();
 
@@ -404,6 +417,395 @@ describe('Fix 17/12 — API: falha do check mapeada em 422 com outputSummary do 
     } finally {
       close();
       fixture.cleanup();
+    }
+  });
+});
+
+/** Logger com sink capturado, para inspecionar as linhas emitidas em JSON. */
+function recordingLogger(): { logger: ReturnType<typeof createLogger>; lines: Array<Record<string, unknown>> } {
+  const lines: Array<Record<string, unknown>> = [];
+  const logger = createLogger({
+    level: 'debug',
+    sink: (line) => lines.push(JSON.parse(line) as Record<string, unknown>),
+  });
+  return { logger, lines };
+}
+
+/** Chave RSA descartável (2048 bits) em PEM PKCS#1 — só para exercitar o JWT do App. */
+function ephemeralRsaPem(): string {
+  const { privateKey } = generateKeyPairSync('rsa', { modulusLength: 2048 });
+  return privateKey.export({ type: 'pkcs1', format: 'pem' }).toString();
+}
+
+describe('Fix P0b (17/12) — credencial do registry privado (GitHub Packages)', () => {
+  it('sem deps e sem NODE_AUTH_TOKEN → RegistryAuthError acionável (nunca timeout) e sem rodar npm ci', async () => {
+    const fixture = createSiteFixture();
+    const record: RecordedCall[] = [];
+    const service = new SiteRepoService({
+      repoPath: fixture.cloneDir,
+      remoteUrl: fixture.bareDir,
+      authEnv: {}, // sem NODE_AUTH_TOKEN e sem provider
+      commandRunner: fakeRunner({ record }),
+    });
+
+    try {
+      const error = await service
+        .commitAndPushBranch(commitOptions('editorial/glossario-sem-token', 'src/content/glossario/pt-br/sem-token.mdx'))
+        .catch((err: unknown) => err);
+
+      expect(error).toBeInstanceOf(RegistryAuthError);
+      expect(error).not.toBeInstanceOf(AstroCheckError);
+      const message = (error as Error).message;
+      expect(message).toContain('NODE_AUTH_TOKEN');
+      expect(message).toContain('Packages');
+      expect(message).not.toContain('timeout');
+      // A falha é ANTES do `npm ci`: nada de disparar o install sem credencial.
+      expect(record.some((call) => call.args[0] === 'ci')).toBe(false);
+    } finally {
+      fixture.cleanup();
+    }
+  });
+
+  it('injeta NODE_AUTH_TOKEN (do ambiente) no env do `npm ci` e do `npm run check` — e não consulta o provider', async () => {
+    const fixture = createSiteFixture();
+    const record: RecordedCall[] = [];
+    const provider = vi.fn().mockResolvedValue('should-not-be-used');
+    const service = new SiteRepoService({
+      repoPath: fixture.cloneDir,
+      remoteUrl: fixture.bareDir,
+      authEnv: { NODE_AUTH_TOKEN: 'env-token-123' },
+      registryTokenProvider: provider,
+      commandRunner: fakeRunner({ record }),
+    });
+
+    try {
+      await service.commitAndPushBranch(
+        commitOptions('editorial/glossario-env-token', 'src/content/glossario/pt-br/env-token.mdx'),
+      );
+
+      const install = record.find((call) => call.command === 'npm' && call.args[0] === 'ci');
+      const check = record.find((call) => call.command === 'npm' && call.args[0] === 'run');
+      expect(install?.env.NODE_AUTH_TOKEN).toBe('env-token-123');
+      expect(check?.env.NODE_AUTH_TOKEN).toBe('env-token-123');
+      // Precedência: o token do ambiente vence; o App não é mintado.
+      expect(provider).not.toHaveBeenCalled();
+    } finally {
+      fixture.cleanup();
+    }
+  });
+
+  it('usa o token mintado do App (provider) quando não há NODE_AUTH_TOKEN, e injeta no env do npm ci', async () => {
+    const fixture = createSiteFixture();
+    const record: RecordedCall[] = [];
+    const provider = vi.fn().mockResolvedValue('ghs_app_minted_token');
+    const service = new SiteRepoService({
+      repoPath: fixture.cloneDir,
+      remoteUrl: fixture.bareDir,
+      authEnv: {},
+      registryTokenProvider: provider,
+      commandRunner: fakeRunner({ record }),
+    });
+
+    try {
+      await service.commitAndPushBranch(
+        commitOptions('editorial/glossario-app-token', 'src/content/glossario/pt-br/app-token.mdx'),
+      );
+
+      const install = record.find((call) => call.command === 'npm' && call.args[0] === 'ci');
+      expect(install?.env.NODE_AUTH_TOKEN).toBe('ghs_app_minted_token');
+      expect(provider).toHaveBeenCalledTimes(1);
+    } finally {
+      fixture.cleanup();
+    }
+  });
+
+  it('provider falha (App sem Packages: read → 422) → RegistryAuthError com o detalhe, não timeout', async () => {
+    const fixture = createSiteFixture();
+    const provider = vi.fn().mockRejectedValue(
+      new Error('Falha ao gerar token do GitHub App (422): The permissions requested are not granted to this installation'),
+    );
+    const service = new SiteRepoService({
+      repoPath: fixture.cloneDir,
+      remoteUrl: fixture.bareDir,
+      authEnv: {},
+      registryTokenProvider: provider,
+      commandRunner: fakeRunner({ record: [] }),
+    });
+
+    try {
+      const error = await service
+        .commitAndPushBranch(commitOptions('editorial/glossario-422', 'src/content/glossario/pt-br/app-422.mdx'))
+        .catch((err: unknown) => err);
+
+      expect(error).toBeInstanceOf(RegistryAuthError);
+      expect((error as RegistryAuthError).detail).toContain('422');
+      expect((error as Error).message).not.toContain('timeout');
+    } finally {
+      fixture.cleanup();
+    }
+  });
+
+  it('log separa os estágios: falha do `npm ci` → site.deps.install_failed', async () => {
+    const fixture = createSiteFixture();
+    const { logger, lines } = recordingLogger();
+    const service = new SiteRepoService({
+      repoPath: fixture.cloneDir,
+      remoteUrl: fixture.bareDir,
+      authEnv: { NODE_AUTH_TOKEN: TEST_REGISTRY_TOKEN },
+      logger,
+      commandRunner: fakeRunner({
+        record: [],
+        onInstall: () => {
+          throw Object.assign(new Error('npm ci failed'), {
+            killed: false,
+            stdout: '',
+            stderr: 'npm error code E401\n401 Unauthorized - GET https://npm.pkg.github.com/download/@estudemarxismo/shared/1.0.1 unauthenticated',
+          });
+        },
+      }),
+    });
+
+    try {
+      await service
+        .commitAndPushBranch(commitOptions('editorial/glossario-log-install', 'src/content/glossario/pt-br/log-install.mdx'))
+        .catch(() => undefined);
+
+      expect(lines.some((line) => line.msg === 'site.deps.install_failed')).toBe(true);
+      expect(lines.some((line) => line.msg === 'site.deps.check_failed')).toBe(false);
+    } finally {
+      fixture.cleanup();
+    }
+  });
+
+  it('log separa os estágios: falha do check → site.deps.check_failed', async () => {
+    const fixture = createSiteFixture();
+    const { logger, lines } = recordingLogger();
+    const service = new SiteRepoService({
+      repoPath: fixture.cloneDir,
+      remoteUrl: fixture.bareDir,
+      authEnv: { NODE_AUTH_TOKEN: TEST_REGISTRY_TOKEN },
+      logger,
+      commandRunner: fakeRunner({
+        record: [],
+        onCheck: () => {
+          throw Object.assign(new Error('Command failed'), {
+            killed: false,
+            stdout: '',
+            stderr: 'src/content/glossario/pt-br/x.mdx:1:1 - error ts(2322): Tipo incompatível',
+          });
+        },
+      }),
+    });
+
+    try {
+      await service
+        .commitAndPushBranch(commitOptions('editorial/glossario-log-check', 'src/content/glossario/pt-br/log-check.mdx'))
+        .catch(() => undefined);
+
+      expect(lines.some((line) => line.msg === 'site.deps.check_failed')).toBe(true);
+      expect(lines.some((line) => line.msg === 'site.deps.install_failed')).toBe(false);
+    } finally {
+      fixture.cleanup();
+    }
+  });
+});
+
+describe('Fix P0b — provider de token do registry (createPackagesTokenProvider)', () => {
+  it('minta restrito a packages:read e cacheia até ~5 min antes de expires_at', async () => {
+    const pem = ephemeralRsaPem();
+    let nowMs = Date.parse('2026-12-17T12:00:00Z');
+    const bodies: unknown[] = [];
+    const fetchImpl = vi.fn(async (_url: unknown, init?: { body?: string }) => {
+      bodies.push(init?.body ? JSON.parse(init.body) : undefined);
+      return new Response(
+        JSON.stringify({
+          token: `ghs_token_${bodies.length}`,
+          expires_at: new Date(nowMs + 3_600_000).toISOString(),
+        }),
+        { status: 201 },
+      );
+    }) as unknown as typeof fetch;
+
+    const getToken = createPackagesTokenProvider({
+      appId: '12345',
+      installationId: '67890',
+      privateKeyBase64: pem,
+      fetchImpl,
+      now: () => nowMs,
+    });
+
+    const first = await getToken();
+    const second = await getToken();
+    // 2º uso (ex.: publish seguinte) reusa o cache — NÃO reminta.
+    expect(second).toBe(first);
+    expect(fetchImpl).toHaveBeenCalledTimes(1);
+    // Menor privilégio: pede só `packages: read`.
+    expect(bodies[0]).toEqual({ permissions: { packages: 'read' } });
+
+    // Avança para dentro da margem de 5 min antes de expirar → reminta.
+    nowMs += 3_600_000 - 60_000;
+    const third = await getToken();
+    expect(fetchImpl).toHaveBeenCalledTimes(2);
+    expect(third).not.toBe(first);
+  });
+
+  it('App sem Packages: read (422 do GitHub) → erro com o status (base da mensagem acionável)', async () => {
+    const pem = ephemeralRsaPem();
+    const fetchImpl = vi.fn(async () =>
+      new Response('The permissions requested are not granted to this installation', { status: 422 }),
+    ) as unknown as typeof fetch;
+
+    const getToken = createPackagesTokenProvider({
+      appId: '12345',
+      installationId: '67890',
+      privateKeyBase64: pem,
+      fetchImpl,
+    });
+
+    await expect(getToken()).rejects.toThrow(/422/);
+  });
+});
+
+/**
+ * Harness de publish: app real (`createApp`) com um rascunho `glossario` já em
+ * `in_review` (pronto para publicar) e um `githubClient` stub. Devolve o helper de
+ * request, o rascunho e o spy de `createPullRequest` para as asserções do 422/503.
+ */
+async function createPublishHarness(options: {
+  commandRunner: SiteRepoCommandRunner;
+  authEnv?: NodeJS.ProcessEnv;
+}) {
+  const fixture = createSiteFixture();
+  resetFactories();
+  const { db, close } = createDatabase(':memory:', {
+    initialWebmasterEmail: TEST_EMAILS.webmaster,
+    initialWebmasterName: 'Pedro Webmaster',
+  });
+
+  const siteRepo = new SiteRepoService({
+    repoPath: fixture.cloneDir,
+    remoteUrl: fixture.bareDir,
+    commandRunner: options.commandRunner,
+    ...(options.authEnv ? { authEnv: options.authEnv } : {}),
+  });
+
+  const createPullRequest = vi.fn(async () => ({
+    number: 99,
+    url: 'https://github.com/estudemarxismo/site/pull/99',
+    state: 'open',
+  }));
+  const githubClient = {
+    getInstallationToken: vi.fn().mockResolvedValue('mock-token'),
+    createPullRequest,
+    getPullRequest: vi.fn(),
+  } as unknown as GitHubPublisherClient;
+
+  const app = createApp({
+    db,
+    nodeEnv: 'production',
+    verifier: async (token) => ({ email: token, sub: token }),
+    siteRepo,
+    githubClient,
+  });
+
+  const req = (path: string, method = 'GET', body?: unknown) =>
+    app.request(path, {
+      method,
+      headers: {
+        'Cf-Access-Jwt-Assertion': TEST_EMAILS.webmaster,
+        ...(body !== undefined ? { 'Content-Type': 'application/json' } : {}),
+      },
+      body: body !== undefined ? JSON.stringify(body) : undefined,
+    });
+
+  const created = await req('/api/drafts', 'POST', {
+    targetType: 'glossario',
+    slug: 'mais-valia-p0b',
+    title: 'Mais-valia',
+    payload: {
+      termo: 'Mais-valia',
+      definicao_curta: 'Valor excedente produzido pela força de trabalho e apropriado pelo capital.',
+      categoria_principal: 'economia-politica',
+      status: 'publicado',
+      licenca: 'CC BY-SA 4.0',
+      fonte_nome: 'Redação Estude Marxismo',
+      revisao_direitos_autorais: true,
+    },
+    bodyMdx: 'A mais-valia expressa a diferença entre o valor produzido e o valor da força de trabalho.',
+  });
+  if (created.status !== 201) {
+    throw new Error(`falha ao criar o rascunho do harness: ${created.status}`);
+  }
+  const { draft } = (await created.json()) as { draft: Draft };
+  const submitted = await req(`/api/drafts/${draft.id}/status`, 'POST', { status: 'in_review' });
+  if (submitted.status !== 200) {
+    throw new Error(`falha ao enviar para revisão: ${submitted.status}`);
+  }
+
+  return {
+    req,
+    draft,
+    createPullRequest,
+    cleanup: () => {
+      close();
+      fixture.cleanup();
+    },
+  };
+}
+
+describe('Fix P0b — API: install vs check distinguíveis e credencial ausente → 503', () => {
+  it('falha do `npm ci` (401 do GitHub Packages) → 422 com stage=install e o TAIL real do stderr', async () => {
+    const record: RecordedCall[] = [];
+    const harness = await createPublishHarness({
+      authEnv: { NODE_AUTH_TOKEN: TEST_REGISTRY_TOKEN },
+      commandRunner: fakeRunner({
+        record,
+        onInstall: () => {
+          throw Object.assign(new Error('Command failed: npm ci'), {
+            killed: false,
+            stdout: '',
+            stderr:
+              'npm error code E401\nnpm error 401 Unauthorized - GET https://npm.pkg.github.com/download/@estudemarxismo/shared/1.0.1 unauthenticated',
+          });
+        },
+      }),
+    });
+
+    try {
+      const res = await harness.req(`/api/drafts/${harness.draft.id}/publish`, 'POST');
+      expect(res.status).toBe(422);
+      const body = (await res.json()) as { error: string; stage?: string; outputSummary?: string };
+      expect(body.error).toBe('ASTRO_CHECK_FAILED');
+      expect(body.stage).toBe('install');
+      expect(body.outputSummary).toContain('E401');
+      expect(body.outputSummary).toContain('unauthenticated');
+      expect(harness.createPullRequest).not.toHaveBeenCalled();
+      // O `npm ci` rodou (com o token) antes de falhar.
+      expect(record.some((call) => call.args[0] === 'ci')).toBe(true);
+    } finally {
+      harness.cleanup();
+    }
+  });
+
+  it('credencial ausente (sem env e sem App) → 503 PUBLISH_REGISTRY_AUTH_MISSING acionável, sem abrir PR', async () => {
+    const record: RecordedCall[] = [];
+    const harness = await createPublishHarness({
+      authEnv: {}, // nem NODE_AUTH_TOKEN nem provider
+      commandRunner: fakeRunner({ record }),
+    });
+
+    try {
+      const res = await harness.req(`/api/drafts/${harness.draft.id}/publish`, 'POST');
+      expect(res.status).toBe(503);
+      const body = (await res.json()) as { error: string; message: string };
+      expect(body.error).toBe('PUBLISH_REGISTRY_AUTH_MISSING');
+      expect(body.message).toContain('NODE_AUTH_TOKEN');
+      expect(body.message).not.toContain('timeout');
+      expect(harness.createPullRequest).not.toHaveBeenCalled();
+      // Falhou ANTES do install: nada de `npm ci` sem credencial.
+      expect(record.some((call) => call.args[0] === 'ci')).toBe(false);
+    } finally {
+      harness.cleanup();
     }
   });
 });

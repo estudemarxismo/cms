@@ -8,7 +8,7 @@ import { resolveSyncOnBoot, runBootSync, warmSiteDeps } from './boot/sync-on-boo
 import { enforceProductionBoot, isE2EMockGithubActive } from './config/boot-guard.js';
 import { createDatabase } from './db/client.js';
 import { createE2EMockGitHubClient } from './git/e2e-mock-github.js';
-import { createGitHubAppClient } from './git/github-app.js';
+import { createGitHubAppClient, createPackagesTokenProvider } from './git/github-app.js';
 import { SiteRepoService, resolveAstroCheckTimeoutMs } from './git/site-repo.js';
 import { createAlertSink, resolveAlertMinIntervalMs } from './observability/alert.js';
 import { createLogger } from './observability/logger.js';
@@ -91,6 +91,20 @@ const siteRepo = new SiteRepoService({
   repoPath: siteRepoPath,
   remoteUrl: siteRepoRemote,
   getAuthToken: githubClient ? () => githubClient.getInstallationToken() : undefined,
+  // Fix P0b de 17/12: o `npm ci` do clone do site instala o pacote privado
+  // `@estudemarxismo/shared` (GitHub Packages) e precisa de `NODE_AUTH_TOKEN`. O
+  // `SiteRepoService` prioriza `process.env.NODE_AUTH_TOKEN` (caminho mais rápido,
+  // sem tocar no App) e só então minta um token do App com `packages: read`
+  // (cacheado ~5 min) — sem nenhum dos dois, falha com mensagem acionável.
+  registryTokenProvider:
+    githubAppId && githubInstallationId && githubPrivateKeyBase64
+      ? createPackagesTokenProvider({
+          appId: githubAppId,
+          installationId: githubInstallationId,
+          privateKeyBase64: githubPrivateKeyBase64,
+        })
+      : undefined,
+  logger: logger.child({ component: 'site-repo' }),
   astroCheckTimeoutMs: resolveAstroCheckTimeoutMs(),
 });
 

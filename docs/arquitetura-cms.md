@@ -99,6 +99,23 @@ fora do catálogo — é o que torna uma referência "quebrada" detectável.
    3. **`npm run check`** (o script canônico `astro check`, **binário LOCAL** — nunca `npx`
       remoto) em ambiente **não-interativo**: `CI=1`, `ASTRO_TELEMETRY_DISABLED=1`, `NO_COLOR=1`
       e `npm_config_loglevel=silent`.
+   4. **Credencial do registry privado (Fix P0b de 17/12).** O `site` depende do pacote
+      **privado** `@estudemarxismo/shared` (GitHub Packages), então o `npm ci` do clone
+      **exige** `NODE_AUTH_TOKEN` (o `.npmrc` do site expande `${NODE_AUTH_TOKEN}`). O publish
+      resolve a credencial, em ordem de precedência:
+      **(a)** `NODE_AUTH_TOKEN` do ambiente — caminho mais rápido, desbloqueia a produção
+      **sem tocar no App**; **(b)** senão, minta um **token de instalação do GitHub App**
+      restrito a `packages: read` (`createPackagesTokenProvider`, menor privilégio),
+      **cacheado em memória até ~5 min antes de `expires_at`** e reusado no aquecimento de
+      boot e nos publishes seguintes; **(c)** sem nenhum dos dois, **falha com mensagem
+      acionável** (`RegistryAuthError` → **HTTP 503 `PUBLISH_REGISTRY_AUTH_MISSING`**), nunca
+      o "timeout" genérico que mascarava o `401` do npm ci. O log separa os estágios
+      (`site.deps.install_failed` vs `site.deps.check_failed`) e o **422** carrega o `stage`
+      (`install`/`check`) e o **stderr real** do `npm ci`. **Pré-requisitos:** para (a),
+      definir `NODE_AUTH_TOKEN` (token com leitura de Packages) no ambiente da aplicação; para
+      (b), conceder **Packages: Read-only** ao GitHub App `estudemarxismo-cms` **e aceitar as
+      novas permissões na instalação** (org → *Settings → GitHub Apps → Configure → Accept new
+      permissions*).
 
    O boot **aquece** as deps em background (`warmSiteDeps` após o `runBootSync`) para que o
    primeiro publish não pague o `npm ci` inteiro dentro da requisição HTTP (evita timeout de

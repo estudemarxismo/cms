@@ -26,7 +26,7 @@ import { HTTPException } from 'hono/http-exception';
 import type { ContentfulStatusCode } from 'hono/utils/http-status';
 import type { User } from '@estudemarxismo/shared';
 import { isTransactionActive, recordAuditLog, type CmsDatabase } from '../db/client.js';
-import { AstroCheckError } from '../git/site-repo.js';
+import { AstroCheckError, RegistryAuthError } from '../git/site-repo.js';
 import { ContentValidationError } from '../git/serializer.js';
 import { MediaPublishError } from '../services/media-publish.js';
 import type { AppEnv } from '../types.js';
@@ -79,14 +79,28 @@ export function describeError(error: unknown): ErrorDescriptor {
     };
   }
 
+  if (error instanceof RegistryAuthError) {
+    // Credencial do registry privado ausente: configuração de servidor → 503 com
+    // mensagem acionável (nunca um 500 mudo nem o "timeout" genérico do bug 17/12).
+    return {
+      status: 503,
+      code: 'PUBLISH_REGISTRY_AUTH_MISSING',
+      message: error.hint,
+      extra: {},
+    };
+  }
+
   if (error instanceof AstroCheckError) {
     return {
       status: 422,
       code: 'ASTRO_CHECK_FAILED',
       message:
-        'O `astro check` falhou no conteúdo a publicar. Nenhum Pull Request foi aberto. ' +
-        'Corrija os erros e publique novamente.',
-      extra: { outputSummary: error.outputSummary },
+        error.stage === 'install'
+          ? 'A instalação das dependências do site (`npm ci`) falhou. Nenhum Pull Request foi ' +
+            'aberto. Verifique as credenciais do registry privado (NODE_AUTH_TOKEN / Packages: read).'
+          : 'O `astro check` falhou no conteúdo a publicar. Nenhum Pull Request foi aberto. ' +
+            'Corrija os erros e publique novamente.',
+      extra: { stage: error.stage, outputSummary: error.outputSummary },
     };
   }
 

@@ -19,6 +19,7 @@ import {
   type SiteContentType,
 } from '@estudemarxismo/shared';
 import { parseMdxDocument } from './serializer.js';
+import type { Logger } from '../observability/logger.js';
 
 const execFileAsync = promisify(execFile);
 
@@ -64,10 +65,20 @@ export function resolveSiteDepsInstallTimeoutMs(
  * produção (bug de 17/12). Os `npm_config_*` silenciam o banner de telemetria e o
  * bloco de erro verboso do npm para que o `outputSummary` do 422 carregue apenas a
  * saída relevante do `astro check`.
+ *
+ * @param base Ambiente base do processo (default `process.env`).
+ * @param registryToken Quando presente, vira `NODE_AUTH_TOKEN` no ambiente do filho
+ *   — o `.npmrc` do site expande `${NODE_AUTH_TOKEN}` para baixar o pacote privado
+ *   `@estudemarxismo/shared` do GitHub Packages (Fix P0b de 17/12).
+ * @returns Cópia do ambiente com as flags não-interativas (e o token, se houver).
  */
-export function buildPublishCheckEnv(base: NodeJS.ProcessEnv = process.env): NodeJS.ProcessEnv {
+export function buildPublishCheckEnv(
+  base: NodeJS.ProcessEnv = process.env,
+  registryToken?: string,
+): NodeJS.ProcessEnv {
   return {
     ...base,
+    ...(registryToken ? { NODE_AUTH_TOKEN: registryToken } : {}),
     CI: '1',
     ASTRO_TELEMETRY_DISABLED: '1',
     NO_COLOR: '1',
@@ -121,20 +132,74 @@ const defaultCommandRunner: SiteRepoCommandRunner = async (command, args, option
   return { stdout: String(stdout), stderr: String(stderr) };
 };
 
+/** Estágio da verificação do publish que falhou (`npm ci` ≠ `astro check`). */
+export type PublishStage = 'install' | 'check';
+
 /**
- * Falha do `astro check` no motor de publish. `outputSummary` carrega um resumo
- * (tail) da saída do check para aparecer na mensagem de erro da API sem inundar
- * o cliente com centenas de linhas.
+ * Mensagem **acionável** para quando não há credencial do registry npm privado
+ * (`@estudemarxismo/shared` no GitHub Packages). Nunca um "timeout" genérico — o
+ * bug de 17/12 mascarava um `401 Unauthorized` como timeout do `astro check`.
+ */
+export const MISSING_REGISTRY_TOKEN_HINT =
+  'Não foi possível autenticar no registry npm privado (GitHub Packages) para instalar ' +
+  'as dependências do site. Defina NODE_AUTH_TOKEN (token com leitura de Packages) no ' +
+  'ambiente da aplicação OU conceda "Packages: Read-only" ao GitHub App e aceite as novas ' +
+  'permissões na instalação — ver docs/arquitetura-cms.md (§ Motor de publicação endurecido).';
+
+/**
+ * Falha ao **obter a credencial** do registry npm privado (GitHub Packages).
+ *
+ * Deliberadamente distinta de `AstroCheckError`: não é erro de conteúdo nem timeout,
+ * e sim **configuração de servidor**. A rota de publish a mapeia em **HTTP 503
+ * `PUBLISH_REGISTRY_AUTH_MISSING`** com o `hint` acionável; o `detail` (ex.: o corpo
+ * do 422 devolvido pelo GitHub) é registrado apenas no log.
+ */
+export class RegistryAuthError extends Error {
+  /** Instrução acionável exibida ao operador (estável, sem detalhe volátil). */
+  readonly hint: string;
+  /** Detalhe técnico da causa (ex.: resposta do GitHub), para o log. */
+  readonly detail?: string;
+
+  constructor(detail?: string) {
+    super(MISSING_REGISTRY_TOKEN_HINT);
+    this.name = 'RegistryAuthError';
+    this.hint = MISSING_REGISTRY_TOKEN_HINT;
+    this.detail = detail;
+  }
+}
+
+/**
+ * Falha de um estágio da verificação do publish (`npm ci` ou `astro check`).
+ *
+ * `stage` distingue **install** de **check** no log (`site.deps.install_failed` vs
+ * `site.deps.check_failed`) e no corpo do **422**. `outputSummary` carrega um resumo
+ * (tail) da saída real do processo para aparecer na mensagem de erro da API sem
+ * inundar o cliente com centenas de linhas.
  */
 export class AstroCheckError extends Error {
   readonly outputSummary: string;
   readonly timeoutMs: number;
+  readonly stage: PublishStage;
+  readonly timedOut: boolean;
 
-  constructor(outputSummary: string, timeoutMs: number) {
-    super(`astro check falhou (timeout: ${timeoutMs}ms).\n${outputSummary}`);
+  constructor(
+    outputSummary: string,
+    timeoutMs: number,
+    stage: PublishStage = 'check',
+    timedOut = false,
+  ) {
+    const label =
+      stage === 'install' ? 'instalação de dependências do site (npm ci)' : 'astro check';
+    super(
+      timedOut
+        ? `${label} excedeu o timeout de ${timeoutMs}ms.\n${outputSummary}`
+        : `${label} falhou.\n${outputSummary}`,
+    );
     this.name = 'AstroCheckError';
     this.outputSummary = outputSummary;
     this.timeoutMs = timeoutMs;
+    this.stage = stage;
+    this.timedOut = timedOut;
   }
 }
 
@@ -256,6 +321,16 @@ export interface SiteRepoOptions {
   astroCheckTimeoutMs?: number;
   /** Timeout do `npm ci` no clone antes do check; default `resolveSiteDepsInstallTimeoutMs()`. */
   siteDepsTimeoutMs?: number;
+  /**
+   * Provider da credencial do registry npm privado (GitHub Packages) — tipicamente
+   * `createPackagesTokenProvider(...)`. Só é consultado quando `NODE_AUTH_TOKEN` não
+   * está no ambiente (ver `resolveRegistryToken`).
+   */
+  registryTokenProvider?: () => Promise<string>;
+  /** Ambiente de onde ler `NODE_AUTH_TOKEN`; default `process.env` (injetável em testes). */
+  authEnv?: NodeJS.ProcessEnv;
+  /** Logger estruturado (opcional): distingue install vs check nas falhas. */
+  logger?: Logger;
   /** Injeção para testes: substitui a execução real do pipeline de `astro check`. */
   astroCheckRunner?: (cwd: string, timeoutMs: number) => Promise<void>;
   /** Injeção para testes: executor dos comandos `npm`/`astro` do publish. */
@@ -325,6 +400,9 @@ export class SiteRepoService {
   readonly astroCheckTimeoutMs: number;
   readonly siteDepsTimeoutMs: number;
   private readonly getAuthToken?: () => Promise<string>;
+  private readonly registryTokenProvider?: () => Promise<string>;
+  private readonly authEnv: NodeJS.ProcessEnv;
+  private readonly logger?: Logger;
   private readonly astroCheckRunner?: (cwd: string, timeoutMs: number) => Promise<void>;
   private readonly commandRunner: SiteRepoCommandRunner;
 
@@ -335,6 +413,9 @@ export class SiteRepoService {
     this.getAuthToken = options.getAuthToken;
     this.astroCheckTimeoutMs = options.astroCheckTimeoutMs ?? resolveAstroCheckTimeoutMs();
     this.siteDepsTimeoutMs = options.siteDepsTimeoutMs ?? resolveSiteDepsInstallTimeoutMs();
+    this.registryTokenProvider = options.registryTokenProvider;
+    this.authEnv = options.authEnv ?? process.env;
+    this.logger = options.logger;
     this.astroCheckRunner = options.astroCheckRunner;
     this.commandRunner = options.commandRunner ?? defaultCommandRunner;
   }
@@ -433,20 +514,61 @@ export class SiteRepoService {
   }
 
   /**
-   * Converte a falha de um comando do toolchain em `AstroCheckError`, preservando
-   * o **tail** da saída real (stdout/stderr) para o `outputSummary` do 422.
+   * Resolve a credencial do registry npm privado (GitHub Packages), na ordem de
+   * precedência definida pelo PM (Fix P0b de 17/12):
+   *
+   * 1. **`NODE_AUTH_TOKEN` do ambiente** — caminho mais rápido; o dono desbloqueia a
+   *    produção sem tocar no App (o `.npmrc` do site expande `${NODE_AUTH_TOKEN}`).
+   * 2. **Token de instalação do GitHub App** (`packages: read`, cacheado) via
+   *    `registryTokenProvider` — quando o App já tem *Packages: Read-only* aceito.
+   * 3. Nem (1) nem (2) → `RegistryAuthError` com mensagem **acionável** (nunca o
+   *    "timeout" genérico que mascarava o 401 do npm ci).
+   *
+   * @returns O token a injetar como `NODE_AUTH_TOKEN` no child.
+   * @throws RegistryAuthError quando não há credencial disponível.
    */
-  private toAstroCheckError(error: unknown, timeoutMs: number, stage: string): AstroCheckError {
+  private async resolveRegistryToken(): Promise<string> {
+    const fromEnv = this.authEnv.NODE_AUTH_TOKEN?.trim();
+    if (fromEnv) return fromEnv;
+
+    if (this.registryTokenProvider) {
+      try {
+        const token = await this.registryTokenProvider();
+        if (token?.trim()) return token;
+      } catch (error) {
+        throw new RegistryAuthError(error instanceof Error ? error.message : String(error));
+      }
+    }
+
+    throw new RegistryAuthError();
+  }
+
+  /**
+   * Converte a falha de um comando do toolchain em `AstroCheckError`, preservando
+   * o **tail** da saída real (stdout/stderr) para o `outputSummary` do 422 e
+   * marcando o **estágio** (`install`/`check`) e o timeout efetivo.
+   */
+  private toAstroCheckError(
+    error: unknown,
+    timeoutMs: number,
+    stage: PublishStage,
+  ): AstroCheckError {
     const err = error as {
       stdout?: string;
       stderr?: string;
       message?: string;
       killed?: boolean;
     };
-    const fallback = err.killed
+    const timedOut = Boolean(err.killed);
+    const fallback = timedOut
       ? `Processo (\`${stage}\`) excedeu o timeout de ${timeoutMs}ms e foi encerrado.`
       : (err.message ?? `Erro desconhecido ao executar \`${stage}\`.`);
-    return new AstroCheckError(formatAstroCheckOutput(err.stdout, err.stderr, fallback), timeoutMs);
+    return new AstroCheckError(
+      formatAstroCheckOutput(err.stdout, err.stderr, fallback),
+      timeoutMs,
+      stage,
+      timedOut,
+    );
   }
 
   /**
@@ -460,21 +582,33 @@ export class SiteRepoService {
    * `NODE_ENV=production` e, sem forçar dev deps, o `npm ci` pularia
    * `@astrojs/check`/`typescript` (que são **devDependencies** no site).
    *
-   * @returns `true` se instalou agora; `false` se já havia deps (cache).
+   * @returns `{ installed: true, token }` se instalou agora; `{ installed: false }`
+   *   se já havia deps (cache). O `token` é reusado no env do `npm run check`.
+   * @throws RegistryAuthError quando o `npm ci` precisa rodar e não há credencial.
    */
-  private async installSiteDepsIfNeeded(depsDir: string): Promise<boolean> {
-    if (isSiteDepsInstalled(depsDir)) return false;
+  private async installSiteDepsIfNeeded(
+    depsDir: string,
+  ): Promise<{ installed: boolean; token?: string }> {
+    if (isSiteDepsInstalled(depsDir)) return { installed: false };
     const timeout = this.siteDepsTimeoutMs;
+    // A credencial só é obrigatória quando o `npm ci` PRECISA rodar (deps ausentes):
+    // o pacote privado `@estudemarxismo/shared` exige `NODE_AUTH_TOKEN` no registry.
+    const token = await this.resolveRegistryToken();
     try {
       await this.commandRunner(
         'npm',
         ['ci', '--no-audit', '--no-fund', '--ignore-scripts', '--include=dev', '--prefer-offline'],
-        { cwd: depsDir, timeout, env: buildPublishCheckEnv() },
+        { cwd: depsDir, timeout, env: buildPublishCheckEnv(process.env, token) },
       );
     } catch (error) {
-      throw this.toAstroCheckError(error, timeout, 'npm ci');
+      const failure = this.toAstroCheckError(error, timeout, 'install');
+      this.logger?.warn('site.deps.install_failed', {
+        reason: failure.outputSummary,
+        timeoutMs: timeout,
+      });
+      throw failure;
     }
-    return true;
+    return { installed: true, token };
   }
 
   /**
@@ -516,16 +650,21 @@ export class SiteRepoService {
       return this.astroCheckRunner(worktreeDir, timeout);
     }
 
-    await this.installSiteDepsIfNeeded(this.repoPath);
+    const { token } = await this.installSiteDepsIfNeeded(this.repoPath);
     const linkPath = this.linkNodeModulesInto(this.repoPath, worktreeDir);
     try {
       await this.commandRunner('npm', ['run', 'check'], {
         cwd: worktreeDir,
         timeout,
-        env: buildPublishCheckEnv(),
+        env: buildPublishCheckEnv(process.env, token),
       });
     } catch (error) {
-      throw this.toAstroCheckError(error, timeout, 'astro check');
+      const failure = this.toAstroCheckError(error, timeout, 'check');
+      this.logger?.warn('site.deps.check_failed', {
+        reason: failure.outputSummary,
+        timeoutMs: timeout,
+      });
+      throw failure;
     } finally {
       this.unlinkNodeModules(linkPath);
     }
@@ -544,7 +683,7 @@ export class SiteRepoService {
       if (!existsSync(join(this.repoPath, '.git'))) {
         await this.syncInternal();
       }
-      const installed = await this.installSiteDepsIfNeeded(this.repoPath);
+      const { installed } = await this.installSiteDepsIfNeeded(this.repoPath);
       return { installed };
     });
   }

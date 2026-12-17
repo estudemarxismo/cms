@@ -252,6 +252,28 @@ CMS estiver em beta — ver
   2 MB sem travar e API → 422 com clone sem deps). Pré-requisitos documentados em
   `docs/arquitetura-cms.md` e `.env.example`.
 
+- **`npm ci` do site dava `401` no GitHub Packages e o publish mascarava a falha**
+  (P0b de produção, 17/12 — follow-up do P0 acima): o clone do site depende do pacote
+  **privado** `@estudemarxismo/shared` (GitHub Packages) e o container do CMS não tinha
+  `NODE_AUTH_TOKEN`; o `npm ci` falhava com `E401` e o erro subia disfarçado de
+  "astro check falhou (timeout: 600000ms)". Agora o publish **injeta a credencial do
+  registry** em `NODE_AUTH_TOKEN` no env do `npm ci` **e** do `npm run check`, com a
+  precedência: **(a)** `NODE_AUTH_TOKEN` do ambiente (desbloqueia a produção sem tocar no
+  App); **(b)** token de instalação do GitHub App **restrito a `packages: read`**
+  (`createPackagesTokenProvider`, menor privilégio; cacheado em memória até ~5 min antes de
+  `expires_at` e reusado no aquecimento de boot e nos publishes seguintes); **(c)** sem
+  nenhum dos dois → **HTTP 503 `PUBLISH_REGISTRY_AUTH_MISSING`** com mensagem **acionável**
+  (`RegistryAuthError`), nunca o "timeout" genérico. O log separa os estágios
+  (`site.deps.install_failed` vs `site.deps.check_failed`) e o **422 `ASTRO_CHECK_FAILED`**
+  passa a carregar `stage` (`install`/`check`) e o **stderr real** do `npm ci`. O gate
+  continua: erro de tipo do conteúdo segue 422 com o tail real do `astro check`.
+  (`apps/api/src/git/github-app.ts`, `apps/api/src/git/site-repo.ts`,
+  `apps/api/src/routes/publish.ts`, `apps/api/src/observability/errors.ts`,
+  `apps/api/src/index.ts`.) Cobertura em `apps/api/tests/astro-check-pipeline.test.ts`
+  (16 casos: precedência env vs App, cache do mint do App, ausência de credencial ≠ timeout,
+  install vs check no log e no 422/503 na API). Pré-requisitos documentados em
+  `docs/arquitetura-cms.md` e `.env.example`.
+
 - **Rodapé flutuante com a lista de Rascunhos vazia** (`apps/web`): o shell da
   aplicação não ocupava a altura da viewport, então o `AppVersionFooter` "subia"
   e ficava no meio da página quando o conteúdo era curto (ex.: "Nenhum rascunho
