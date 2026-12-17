@@ -291,21 +291,20 @@ export const DEFAULT_PACKAGES_TOKEN_REFRESH_MARGIN_MS = 5 * 60 * 1000;
  *
  * Minta um *installation token* do App **restrito a `packages: read`** (menor
  * privilégio — não usa as demais permissões do App) e o mantém em **cache em
- * memória** até ~5 min antes de `expires_at`, para ser reusado tanto no
- * aquecimento de boot (`warmSiteDeps`) quanto nos publishes seguintes.
+ * memória** até ~5 min antes de `expires_at`.
  *
- * Exige que o App tenha a permissão **Packages: Read-only** concedida **e aceita na
- * instalação**; sem ela a API do GitHub responde **422** e o erro sobe com a
- * mensagem acionável (ver `docs/arquitetura-cms.md`).
+ * ⚠️ **O npm/GitHub Packages NÃO autentica *installation tokens*.** O mint responde
+ * `201`, mas o `npm ci` recusa com `403 ... Permission installation not allowed to Read
+ * organization package` — o GitHub Packages só aceita **PAT (classic)** com
+ * `read:packages`. Ou seja: conceder *Packages: Read-only* ao App **não** desbloqueia o
+ * registry npm. Esta função existe para uso na **API do GitHub** (menor privilégio) e
+ * como tentativa no `npm ci`; quando o registry a recusa, a falha é classificada como
+ * credencial (`RegistryAuthError` → **503 `PUBLISH_REGISTRY_AUTH_MISSING`**) com o hint
+ * apontando o PAT (ver `docs/arquitetura-cms.md`).
  *
  * @param options Credenciais do App, base da API e injetáveis (`fetchImpl`/`now`).
  * @returns Função assíncrona que devolve o token (do cache quando ainda válido).
- * @throws Error quando a API recusa o token (ex.: 422 por falta de `packages: read`).
- * @example
- * ```ts
- * const getToken = createPackagesTokenProvider({ appId, installationId, privateKeyBase64 });
- * const token = await getToken(); // `//npm.pkg.github.com/:_authToken=${token}` no .npmrc
- * ```
+ * @throws Error quando a API recusa o token (ex.: 422 por falta da permissão `packages: read`).
  */
 export function createPackagesTokenProvider(
   options: PackagesTokenProviderOptions,

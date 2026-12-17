@@ -117,6 +117,26 @@
   carrega `stage` + o `stderr` real. Cobertura: 16 casos em `apps/api/tests/astro-check-pipeline.test.ts`.
 - **Pendência de ativação:** em produção ainda falta a credencial (ver §6).
 
+#### Follow-up (17/12) — classificação do 403 + docs honestas + warm honesto
+
+- **Docs mentiam:** `docs/arquitetura-cms.md`, `.env.example` e o runbook prometiam que
+  `Packages: Read-only` no App resolveria o registry npm. **Não resolve** — o GitHub Packages
+  npm só autentica **PAT (classic)** com `read:packages`. Textos corrigidos (§2 de
+  [`../runbooks/github-app.md`](../runbooks/github-app.md), [`../runbooks/incidentes.md`](../runbooks/incidentes.md)).
+- **Erro mal-classificado:** o `403`/`E403`/`E401` do `npm ci` caía em
+  `site.deps.install_failed` → **422 `ASTRO_CHECK_FAILED` stage:install**. Agora é classificado
+  por `isRegistryAuthFailure` (código `E401`/`E403`, `401 Unauthorized`/`403 Forbidden`/
+  `Permission installation not allowed`/`unauthenticated` em `npm.pkg.github.com`) → **503
+  `PUBLISH_REGISTRY_AUTH_MISSING`** com o hint do PAT; **pacote/versão inexistente (`E404`/
+  `ETARGET`) segue 422**, contrato preservado. Log próprio: `site.deps.install_auth_failed`.
+  **Detalhe que decidia o fix:** o `npm ci` roda com `npm_config_loglevel=error` (o check segue
+  `silent`) — com `silent` o npm não emite NADA no stderr (comprovado contra o npm real neste
+  host), e sem o `npm error code E401/E403` não havia o que classificar.
+- **Warm honesto:** deps em cache ⇒ `npm ci` pulado ⇒ log `site.deps.warm_skipped
+  { installed: true, credentialExercised: false }` (o antigo `warm_ok {"installed":false}` dava
+  a entender que o caminho de credencial havia sido validado). `warm_ok` agora só quando o
+  `npm ci` roda de fato.
+
 ---
 
 ## 3. Operações de produção
@@ -231,9 +251,12 @@ Decisões operacionais tomadas nesta onda:
    Coolify; gerar e guardar a `BACKUP_ENCRYPTION_KEY` em cofre (sem ela o restore de `.db.enc` é
    impossível); criar o check no **Healthchecks.io** (`BACKUP_HEALTHCHECKS_URL`). A issue só fecha
    quando o backup diário rodar com offsite + monitor ativos.
-2. **P0b do publish em produção:** definir `NODE_AUTH_TOKEN` (leitura de Packages) no env do app no
-   Coolify **ou** conceder `Packages: Read-only` ao GitHub App — sem isso o publish em produção segue
-   respondendo `503 PUBLISH_REGISTRY_AUTH_MISSING` (comportamento intencional, mas o fluxo não completa).
+2. **P0b do publish em produção:** definir `NODE_AUTH_TOKEN` = **PAT (classic) com `read:packages`**
+   no env do app no Coolify. É o **único** caminho: o GitHub Packages npm **não** autentica
+   *installation tokens* do App, então `Packages: Read-only` no App **não** resolve (mint 201, mas
+   `npm ci` → `403 Permission installation not allowed to Read organization package`). Sem o PAT, o
+   publish em produção segue respondendo `503 PUBLISH_REGISTRY_AUTH_MISSING` (comportamento
+   intencional, mas o fluxo não completa).
 3. **PR [`#74`](https://github.com/estudemarxismo/cms/pull/74) — runbook de auto-deploy:** o fix do
    webhook foi aplicado e comprovado; falta **mergear o PR** (card `t_0d7c6a0d`). Opcional para fechar o
    critério ao pé da letra: um commit vazio na `main` para exercitar o gatilho.

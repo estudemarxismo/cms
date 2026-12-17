@@ -42,6 +42,13 @@
    | **Pull requests** | Read & write | abrir/atualizar e consultar o PR (`apps/api/src/git/github-app.ts:92`, `:147`). |
    | **Metadata** | Read (auto) | obrigatório implícito. |
 
+   > **Não** é preciso conceder **Packages** ao App. O registry npm do GitHub Packages
+   > (`npm.pkg.github.com`) **não autentica** *installation tokens* — o `Packages: Read-only`
+   > no App **não** desbloqueia o `npm ci` do clone do site (o mint devolve 201, mas o npm
+   > responde `403 Permission installation not allowed to Read organization package`). A
+   > credencial do registry é um **PAT (classic) com `read:packages`** em `NODE_AUTH_TOKEN`
+   > (§2). O token do App serve só à **API do GitHub** (clone/PR).
+
 4. **Subscribe to events:** marque **Pull requests** (o CMS processa o evento
    `pull_request` `closed`+`merged` — `apps/api/src/routes/webhooks.ts:113`).
 5. **Where can this GitHub App be installed?** → *Only on this account* (org).
@@ -64,8 +71,18 @@ Grave no runtime do CMS (painel do Coolify → **Environment Variables**, ou `.e
 | `GITHUB_APP_INSTALLATION_ID` | o **Installation ID** | passo 1.8 |
 | `GITHUB_APP_PRIVATE_KEY_BASE64` | a chave `.pem` em **base64** | gerar com o comando abaixo |
 | `GITHUB_WEBHOOK_SECRET` | o **webhook secret** | passo 1.2 |
+| `NODE_AUTH_TOKEN` | **PAT (classic)** com escopo `read:packages` | registry npm privado — **único** caminho aceito pelo npm (ver nota abaixo) |
 | `SITE_REPO_PATH` | ex.: `/workspace/site` | clone local do site (`apps/api/src/index.ts:41`) |
 | `SITE_REPO_REMOTE` | `https://github.com/estudemarxismo/site.git` | default (`apps/api/src/index.ts:45`) |
+
+> **Registry npm privado (`@estudemarxismo/shared` no GitHub Packages).** O `npm ci` do
+> clone do site expande `${NODE_AUTH_TOKEN}` (`.npmrc` do site) e o GitHub Packages npm
+> **só** aceita **PAT (classic)** com `read:packages` — *installation tokens* do App são
+> recusados (`403 Permission installation not allowed`). Logo, `Packages: Read-only` no App
+> **não** substitui o PAT. Sem `NODE_AUTH_TOKEN`, o publish falha com **`503
+> PUBLISH_REGISTRY_AUTH_MISSING`** (acionável). Gere o token em *Settings → Developer
+> settings → Personal access tokens (classic)* e rotacione conforme
+> [`rotacao-segredos.md`](./rotacao-segredos.md) §5.
 
 Gerar o base64 da chave (sem quebras de linha) — **a chave inteira numa linha só**:
 
@@ -114,6 +131,13 @@ catálogo do painel abre já populado. Sinais no log do container:
 - `site.sync.boot_failed` com `reason` → falhou (credenciais/remoto); o servidor **sobe mesmo
   assim** e o painel mostra "Catálogo ainda não sincronizado".
 - `site.sync.boot_skipped` → `SYNC_ON_BOOT=false` ou `SITE_REPO_PATH`/`SITE_REPO_REMOTE` ausentes.
+- `site.deps.warm_ok { installed: true, credentialExercised: true }` → o `npm ci` rodou no boot
+  (credencial do registry exercida).
+- `site.deps.warm_skipped { installed: true, credentialExercised: false }` → deps já estavam no
+  clone: o `npm ci` foi **pulado** e a credencial **não** foi exercida (o publish seguinte é
+  quem a exercita — um warm "ok" aqui não provava nada sobre o registry).
+- `site.deps.warm_failed { reason }` / `site.deps.install_auth_failed` → credencial do registry
+  ausente/recusada; o publish responde **503 `PUBLISH_REGISTRY_AUTH_MISSING`** (ver §2).
 
 No painel (`central.estudemarxismo.com.br`): **Sincronizar com GitHub** → toast de sucesso com o
 SHA; a lista "Acervo Publicado" popula. Pela API:

@@ -131,7 +131,8 @@ Decisões de produto/infra (rastreáveis no código):
 - **PR [`#74`](https://github.com/estudemarxismo/cms/pull/74)** — runbook de auto-deploy no Coolify;
   fix aplicado, falta o merge (card `t_0d7c6a0d`).
 - **`t_834f16b9`** — decisão sobre o aviso *"Weak key"* do Coolify (App key RSA 2048 do GitHub App).
-- **P0b do publish** — `NODE_AUTH_TOKEN` (ou `packages: read` no App) no Coolify
+- **P0b do publish** — `NODE_AUTH_TOKEN` = **PAT (classic) com `read:packages`** no Coolify
+  (`packages: read` no App **não** substitui: o npm não aceita installation tokens)
   ([Onda 17/12](HANDOFF_ONDA_PRODUCAO_17_12.md) §6).
 
 ---

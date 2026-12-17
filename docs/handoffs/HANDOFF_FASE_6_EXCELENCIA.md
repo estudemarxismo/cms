@@ -125,7 +125,8 @@ Decisões de produto/infra (rastreáveis no código/docs):
   ficaram explicitamente em **backlog** (> 30 erros cada) — decisão registrada na §4 de
   [`../padroes-componentes-e-decisoes.md`](../padroes-componentes-e-decisoes.md).
 - **Ações do dono herdadas** (não são falhas desta fase): credenciais do backup R2/Healthchecks
-  ([`#16`](https://github.com/estudemarxismo/cms/issues/16)), `NODE_AUTH_TOKEN`/`packages: read` para o
+  ([`#16`](https://github.com/estudemarxismo/cms/issues/16)), `NODE_AUTH_TOKEN` (**PAT classic com
+  `read:packages`** — o App não serve para o registry npm) para o
   publish em produção e merge do PR [`#74`](https://github.com/estudemarxismo/cms/pull/74) — todas em
   [Onda de Produção 17/12](HANDOFF_ONDA_PRODUCAO_17_12.md) §6.
 

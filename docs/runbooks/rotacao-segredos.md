@@ -113,7 +113,9 @@ App). Fase 6 / issue **#67**. Complementa [`github-app.md`](./github-app.md) (Ap
 
 ## 5. Rotacionar `NODE_AUTH_TOKEN` (registry) e `SHARED_PIN_GUARD_TOKEN`
 
-1. Gere um novo token com escopo **`read:packages`** (PAT clássico ou token da org).
+1. Gere um novo **PAT (classic)** com escopo **`read:packages`** — é o único tipo de token que o
+   registry npm do GitHub Packages (`npm.pkg.github.com`) aceita; *installation tokens* do GitHub
+   App **não** autenticam no npm (ver [`github-app.md`](./github-app.md) §2).
 2. Atualize no **GitHub Actions** (secret do repo `cms`) **e** no ambiente de **build** do
    Docker/Coolify (o `NODE_AUTH_TOKEN` é lido pelo `.npmrc` no stage `deps` —
    `Dockerfile:13`). O `CI` usa `secrets.GITHUB_TOKEN` (`permissions.packages: read` —
