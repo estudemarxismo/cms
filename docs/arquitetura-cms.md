@@ -159,6 +159,21 @@ um **Webhook secret** (o mesmo valor de `GITHUB_WEBHOOK_SECRET` no `.env` do CMS
 eventos **Pull requests**. Enquanto o secret não existir, a rota responde 503 (com log claro) e o
 `sync-pr` manual segue funcionando.
 
+### Formato de objeto do repo `site` — commit SHA de 40 **ou** 64 (P0, 17/12)
+
+O repositório `estudemarxismo/site` está em **formato de objeto `sha256`**
+(`git rev-parse --show-object-format` = `sha256`), então o SHA de commit tem **64**
+caracteres. O `CHECK` original de `publish_requests.commit_sha`
+(`length(commit_sha) = 40`) rejeitava esse valor e o `INSERT` do *bookkeeping* do
+publish falhava com `CHECK constraint failed` → **HTTP 500** (o push e a abertura
+do PR funcionavam; só o registro morria). A **migração `0009`** faz o *rebuild* da
+tabela (o SQLite não altera um `CHECK` existente), passando a aceitar
+`length(commit_sha) IN (40, 64)` — 40 para repos `sha1`, 64 para `sha256`. Nenhuma
+outra restrição mudou. Cobertura em
+`apps/api/tests/publish-requests-commit-sha.test.ts` (rebuild com dado preservado,
+rejeição de 41/63/39, idempotência e base nova) e o caso de integração do publish
+com SHA de 64 em `apps/api/tests/publish-hardening.test.ts`.
+
 ### E2E do fluxo editorial e publicador mockado (Issue #53)
 
 O fluxo `login → criar → editar → enviar para revisão → aprovar → publicar` é coberto por

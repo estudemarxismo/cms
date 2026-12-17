@@ -521,3 +521,35 @@ describe('#45 — webhook GitHub (merge → published)', () => {
     }
   });
 });
+
+describe('P0 — publish grava commit_sha de repo sha256 (formato de objeto sha256)', () => {
+  it('aceita o SHA de 64 chars no publish_requests e transita para pr_open (sem 500)', async () => {
+    const SHA256 = 'a'.repeat(64);
+    const fake = createFakeSiteRepo({
+      commitAndPushBranch: vi.fn(async (opts: { branchName: string }) => ({
+        commitSha: SHA256,
+        branchName: opts.branchName,
+      })),
+    });
+    const ctx = await setupApp({ siteRepo: fake.service });
+    try {
+      const id = await ctx.createInReviewGlossario('commit-sha256-objeto');
+      const res = await ctx.req(`/api/drafts/${id}/publish`, 'POST');
+      expect(res.status).toBe(200);
+      const body = (await res.json()) as { published: boolean; commitSha: string };
+      expect(body.published).toBe(true);
+      expect(body.commitSha).toBe(SHA256);
+
+      // O bookkeeping (que antes morria no CHECK) grava o SHA de 64 chars.
+      const request = (await ctx.db.select().from(publishRequests).all())[0];
+      expect(request.commitSha).toBe(SHA256);
+      expect(request.prStatus).toBe('open');
+
+      const detail = await ctx.req(`/api/drafts/${id}`);
+      const detailBody = (await detail.json()) as { draft: { status: string } };
+      expect(detailBody.draft.status).toBe('pr_open');
+    } finally {
+      ctx.close();
+    }
+  });
+});

@@ -828,7 +828,7 @@ erDiagram
         TEXT requested_by FK "-> users.id (== reviewer se autopublicacao)"
         TEXT is_self_published "0 | 1 | ADR-0004: publisher == reviewer"
         TEXT branch_name "editorial/... ou webmaster/..."
-        TEXT commit_sha "NULL | 40 hex"
+        TEXT commit_sha "NULL | 40 hex (sha1) ou 64 hex (sha256)"
         INTEGER pr_number "NULL"
         TEXT pr_url "NULL"
         TEXT pr_status "pending | open | merged | closed | failed"

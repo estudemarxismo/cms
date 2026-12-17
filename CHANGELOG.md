@@ -228,6 +228,21 @@ CMS estiver em beta — ver
 
 <!-- Correções de bugs. -->
 
+- **Publicar via PR → HTTP 500 no `publish_requests` com repo `site` sha256** (P0 de
+  produção, 17/12): o repositório `estudemarxismo/site` usa **formato de objeto
+  `sha256`** (SHAs de 64 chars) e o `CHECK` de `publish_requests.commit_sha` na 0001
+  só permitia 40 (`length(commit_sha) = 40`) — o `INSERT` do *bookkeeping* do publish
+  falhava com `CHECK constraint failed` (HTTP 500) enquanto o push e a abertura do PR
+  seguiam OK. A **migração `0009`**
+  (`apps/api/src/db/migrations/0009_publish_requests_commit_sha_object_format.ts`) faz o
+  *rebuild* da tabela (o SQLite não altera `CHECK`), aceitando
+  `length(commit_sha) IN (40, 64)`, com os três índices recriados e as demais
+  restrições idênticas. Comentário no schema Drizzle
+  (`apps/api/src/db/schema.ts`) e nota em `docs/arquitetura-cms.md`. Cobertura:
+  `apps/api/tests/publish-requests-commit-sha.test.ts` (rebuild com dado de 40
+  preservado, rejeição de 41/63/39, idempotência e base nova) e o caso de integração
+  do publish com SHA de 64 em `apps/api/tests/publish-hardening.test.ts`.
+
 - **Publicar via PR falhava sempre no `astro check`** (P0 de produção, reportado pelo
   dono em 17/12): o motor Git rodava `npx astro check` no **worktree** recém-criado, que
   não traz `node_modules` (é gitignored). Sem `@astrojs/check` instalado o `npx` sem pin

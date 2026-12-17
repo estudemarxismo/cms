@@ -701,6 +701,8 @@ export const publishRequests = sqliteTable('publish_requests', {
     .notNull()
     .references(() => users.id),
   branchName: text('branch_name').notNull(),
+  // O repositório `site` está em formato de objeto **sha256** (SHAs de 64 chars);
+  // outros repos podem ser sha1 (40). O CHECK na migração 0009 aceita 40 **ou** 64.
   commitSha: text('commit_sha'),
   prNumber: integer('pr_number'),
   prUrl: text('pr_url'),

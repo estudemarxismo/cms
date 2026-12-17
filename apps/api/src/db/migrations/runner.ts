@@ -7,6 +7,7 @@ import { migration0005DropRolePermissions } from './0005_drop_role_permissions.j
 import { migration0006ImmutableAuditTables } from './0006_immutable_audit_tables.js';
 import { migration0007DropDeadUsersLastLoginAt } from './0007_drop_dead_users_last_login_at.js';
 import { migration0008PerfIndexes } from './0008_perf_indexes.js';
+import { migration0009PublishRequestsCommitShaObjectFormat } from './0009_publish_requests_commit_sha_object_format.js';
 import {
   computeLegacyMigrationChecksum,
   computeMigrationChecksum,
@@ -23,6 +24,7 @@ export const ALL_MIGRATIONS: readonly MigrationDefinition[] = [
   migration0006ImmutableAuditTables,
   migration0007DropDeadUsersLastLoginAt,
   migration0008PerfIndexes,
+  migration0009PublishRequestsCommitShaObjectFormat,
 ];
 
 function hasTable(sqlite: DatabaseSync, tableName: string): boolean {
