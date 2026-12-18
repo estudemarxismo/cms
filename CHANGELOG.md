@@ -254,6 +254,20 @@ CMS estiver em beta — ver
 
 <!-- Correções de bugs. -->
 
+- **Publish gravava `status: rascunho` no frontmatter do site → página 404** (P0, 17/12):
+  o publish serializava o `status` **cru** do payload do rascunho (tipicamente `rascunho`,
+  o valor do editor) e o `content-store.ts` do site só gera rota para `status: 'publicado'`
+  — o conteúdo aprovado e mesclado **sumia do portal** (ex.: `/estudo/…` = 404). O
+  frontmatter do site usa o **status de ciclo de vida do site**, **distinto** do status
+  editorial do CMS (`content_revisions.workflow_status`). Correção num **ponto único** do
+  fluxo de PR: `applySiteLifecycleStatus` (`apps/api/src/git/serializer.ts`) **força**
+  `status: 'publicado'` no payload **antes** de `serializeContentEntry`
+  (`preparePublishContent` em `routes/publish.ts`), só em tipos de coleção cujo schema do
+  site **declara** `status` (derivado de `SITE_CONTENT_SCHEMAS`; tipos sem o campo passam
+  intactos) e **sem mutar** o payload do rascunho. Cobertura:
+  `apps/api/tests/publish-site-status.test.ts` (golden do frontmatter com `publicado`;
+  rota real contra repo *bare*; arquivo gerado passa em `validateSiteContentPayload`).
+
 - **Publish publicava o corpo VELHO quando a revisão era editada DURANTE o publish**
   (janela residual do CAS, ADR-0010 Errata 2, 17/12): o CAS por revisão do ADR-0010a era
   avaliado **uma vez**, no carregamento do handler, então um `PATCH` concorrente (CAS ok,

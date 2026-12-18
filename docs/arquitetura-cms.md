@@ -243,6 +243,23 @@ fora do catálogo — é o que torna uma referência "quebrada" detectável.
    "Republicar do zero" (CTA **desabilitado** com tooltip "em breve" enquanto o item 6/(c) não
    expuser o parâmetro de reset no contrato). Cobertura: `apps/web/tests/publish-conflict-banner.test.tsx`.
 
+9. **Status de ciclo de vida no frontmatter = `publicado` no publish (P0, 17/12).** O
+   `status` do **site** ≠ o `status` **editorial** do CMS. `content_revisions.workflow_status`
+   (`draft`/`in_review`/`pr_open`/`published`) descreve a etapa do fluxo editorial interno; o
+   `status` do frontmatter diz ao build do Astro se a página **gera rota** — o
+   `content-store.ts` do site filtra `entry.data.status === 'publicado'` e ignora o resto
+   (`rascunho`/`arquivado`/`excluido`). O publish **força** `status: 'publicado'` no payload
+   **antes** de `serializeContentEntry` (`applySiteLifecycleStatus`,
+   `apps/api/src/git/serializer.ts`), no **ponto único** do fluxo de PR
+   (`preparePublishContent`). Sem isso o payload do rascunho — que carrega o `status` cru do
+   editor (tipicamente `rascunho`) — era serializado verbatim e a página **sumia do portal**
+   (404 após o merge do PR). A regra **só** adiciona o campo a tipos de coleção cujo schema do
+   site **declara** `status` (conjunto derivado de `SITE_CONTENT_SCHEMAS`, não de lista à mão;
+   tipos sem o campo — ex.: coleções só-dados futuras — passam intactos) e **não muta** o
+   payload do rascunho (cópia rasa). Cobertura em `apps/api/tests/publish-site-status.test.ts`
+   (golden do frontmatter com `status: publicado`; tipos sem `status` não ganham o campo;
+   arquivo gerado passa em `validateSiteContentPayload` + rota real contra repo *bare*).
+
 **Configuração no GitHub App (ação do dono):** em *Settings → Developer settings → GitHub Apps →
 Webhook*, definir a **Webhook URL** `https://central.estudemarxismo.com.br/api/webhooks/github` e
 um **Webhook secret** (o mesmo valor de `GITHUB_WEBHOOK_SECRET` no `.env` do CMS); habilitar os

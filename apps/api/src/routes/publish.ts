@@ -22,7 +22,7 @@ import {
 } from '../db/schema.js';
 import { generateUuidV7 } from '../db/uuid.js';
 import type { GitHubPublisherClient, PullRequestResult } from '../git/github-app.js';
-import { ContentValidationError, serializeContentEntry } from '../git/serializer.js';
+import { ContentValidationError, applySiteLifecycleStatus, serializeContentEntry } from '../git/serializer.js';
 import {
   AstroCheckError,
   EDITORIAL_BRANCH_PREFIX,
@@ -548,7 +548,16 @@ async function preparePublishContent(
 ): Promise<PreparedPublishContent> {
   let serialized: ReturnType<typeof serializeContentEntry>;
   try {
-    serialized = serializeContentEntry(contentType, record.draft.payload, record.draft.bodyMdx);
+    // Fix P0 (17/12): o status do SITE ≠ o status editorial do CMS. O payload do
+    // rascunho carrega o `status` cru do editor (tipicamente `rascunho`); serializá-lo
+    // verbatim grava `status: rascunho` no frontmatter e a página some do portal (o
+    // `content-store` do site só gera rota para `publicado`). Publicar = publicado no
+    // site, então forçamos aqui, no ponto único do fluxo de PR, ANTES de serializar.
+    serialized = serializeContentEntry(
+      contentType,
+      applySiteLifecycleStatus(contentType, record.draft.payload),
+      record.draft.bodyMdx,
+    );
   } catch (error) {
     if (error instanceof ContentValidationError) {
       return {
