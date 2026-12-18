@@ -37,9 +37,14 @@ import { asc, sql } from 'drizzle-orm';
 import type { CmsDatabase } from './db/client.js';
 import { ALL_MIGRATIONS } from './db/migrations/runner.js';
 import { schemaMigrations } from './db/schema.js';
+import { resolveVersion } from './version.js';
 
-/** Versão do contrato do healthcheck, exposta em `DeepHealthReport.version`. */
-export const CMS_API_VERSION = '0.2.0';
+/**
+ * Versão do contrato do healthcheck, exposta em `DeepHealthReport.version`.
+ * Derivada do `package.json` do pacote da API (`resolveVersion()`) — fonte única
+ * de verdade da versão do produto, sem valor hardcoded que possa divergir.
+ */
+export const CMS_API_VERSION = resolveVersion();
 
 /** Estado agregado do healthcheck: `ok` (200) ou `degraded` (503). */
 export type HealthStatus = 'ok' | 'degraded';

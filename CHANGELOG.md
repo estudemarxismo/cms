@@ -32,6 +32,33 @@ CMS estiver em beta — ver
 
 <!-- Novas funcionalidades. -->
 
+### Changed
+
+<!-- Mudanças em funcionalidades existentes. -->
+
+### Fixed
+
+<!-- Correções de bugs. -->
+
+### Security
+
+<!-- Correções de vulnerabilidade / endurecimento. -->
+
+---
+
+## [0.2.0] - 2026-12-18
+
+> **Marco 0.2.0** — consolida o **modo manutenção** (toggle via CF Rulesets + endpoint público de
+> estado), a **correção do webhook PR-merged** (P0), a **UX dos 409 do publish** e a
+> **instrumentação timing/cache do publish**. A versão do produto é bumpada **manualmente, por
+> marco**, nos `package.json` do monorepo (semver — ver
+> [`docs/README.md`](docs/README.md#versionamento-do-produto-semver-manual-por-marco)); `GET /api/version`
+> e `GET /api/health` expõem `0.2.0`, e o rodapé do painel mostra `v0.2.0 · <commit> · <data>`.
+
+### Added
+
+<!-- Novas funcionalidades. -->
+
 - **Modo manutenção — toggle via Cloudflare Rulesets API (Issue #30):** o webmaster
   liga/desliga a manutenção do portal pelo CMS. `GET /api/webmaster/maintenance` lê o
   estado **real** da regra (entrypoint da fase `http_request_dynamic_redirect`) e

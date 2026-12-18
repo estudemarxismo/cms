@@ -83,7 +83,7 @@ export interface CreateAppOptions {
  * @example
  * ```ts
  * GET /api/health  → 200 { "status":"ok", "checks":{ "db":{…}, "wal":{…} } }
- * GET /api/version → 200 { "version":"0.1.0", "commit":"1577e3d", "env":"production" }
+ * GET /api/version → 200 { "version":"0.2.0", "commit":"1577e3d", "env":"production" }
  * ```
  */
 export function createApp(options: CreateAppOptions = {}) {

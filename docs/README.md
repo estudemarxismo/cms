@@ -73,3 +73,27 @@ O histórico curado do CMS vive em [`../CHANGELOG.md`](../CHANGELOG.md), no form
   ```
 
 - O `CHANGELOG.md` é atualizado **no mesmo commit da versão** (bloco `[Unreleased]` consolidado e versionado junto à tag). **Não** edite manualmente o histórico já publicado.
+
+### Versionamento do produto (semver manual por marco)
+
+> **Regra do dono (18/12/2026):** a versão do **produto** é bumpada **manualmente, por marco**, nos
+> `package.json` do monorepo — **nunca** por automação (CI, Dependabot ou workflow de release).
+
+- **Fonte única da verdade:** os campos `version` de [`package.json`](../package.json) (raiz),
+  [`apps/api/package.json`](../apps/api/package.json) e [`apps/web/package.json`](../apps/web/package.json)
+  são mantidos **alinhados** (hoje **`0.2.0`**), em sincronia com o `package-lock.json`. O `version`
+  do lock acompanha os manifests (`npm install --package-lock-only --ignore-scripts` altera **apenas**
+  os `version` dos workspaces — sem tocar dependências; se o npm reescrever flags `peer`/`dev` alheias
+  ao nosso diff, edite só as linhas de `version` à mão para manter o lock limpo).
+- **Semver em `v0.y.z`** enquanto o CMS estiver em beta. O *bump* acontece **por marco** (conjunto de
+  entregas relevante) — não por commit, não por PR e não por tag.
+- **Rastreio do deploy:** `GET /api/version` ([`apps/api/src/version.ts`](../apps/api/src/version.ts))
+  expõe `{ version, commit, builtAt, env }` — a `version` vem do `package.json` do pacote da API — e
+  o painel mostra o rodapé **`v<semver> · <commit> · <data>`** (`AppVersionFooter`). `GET /api/health`
+  ([`apps/api/src/health.ts`](../apps/api/src/health.ts)) reporta a **mesma** versão do produto (derivada
+  de `resolveVersion()`, sem valor hardcoded). O **commit SHA** (injetado no build Docker como
+  `APP_COMMIT_SHA`) é o identificador **imutável** de cada deploy; a versão é só o rótulo humano do marco.
+- **Proibido bump automático:** nenhuma automação altera `version`. A tag de Release (`vX.Y.Z`, cortada
+  manualmente via [`.github/workflows/cut-release.yml`](../.github/workflows/cut-release.yml)) é derivada
+  da última tag e é **independente** do bump de `package.json` — a tag **não** substitui a atualização
+  manual da versão do produto.
