@@ -630,6 +630,37 @@ Pular pontualmente com `git commit --no-verify` ou `HUSKY=0`. O hook gerado em `
 3. **Categorias e Metadados:** gestão de `CATEGORY_META`, descrições e cores/tokens semânticos.
 4. **FAQ e Páginas Institucionais:** editor estruturado para perguntas frequentes (`/estudantes/faq/`) e blocos editáveis de `/sobre/` e `/apoie/`.
 
+#### Modo manutenção — toggle via Cloudflare Rulesets API (Issue #30)
+
+O webmaster liga/desliga o **modo manutenção** do portal diretamente pelo CMS, sem
+editar o painel da Cloudflare. A regra (*dynamic redirect*, fase
+`http_request_dynamic_redirect`) vive na zona do site; o CMS só alterna o campo
+`enabled` dela. Endpoints (`apps/api/src/routes/webmaster.ts`):
+
+| Método | Rota | Papel | Resposta |
+| :--- | :--- | :--- | :--- |
+| `GET` | `/api/webmaster/maintenance` | qualquer autenticado | `{ enabled, ruleId, updatedAt, configured: true }`; sem envs → `{ enabled: null, configured: false }` |
+| `POST` | `/api/webmaster/maintenance/toggle` | **apenas `webmaster`** | body `{ enabled: boolean, confirm: true }` → estado novo; escritor/revisor `403`. |
+
+- **Fonte de verdade = Cloudflare.** O `GET` lê o *entrypoint* real
+  (`GET /zones/{zone_id}/rulesets/phases/http_request_dynamic_redirect/entrypoint`),
+  localiza a regra por `CLOUDFLARE_MAINTENANCE_RULE_ID` e devolve o estado corrente —
+  o espelho em `site_settings` (grupo `maintenance`) serve só para trilha/inspeção.
+  O `POST` faz `PATCH /zones/{zone_id}/rulesets/{ruleset_id}/rules/{rule_id}` enviando
+  **apenas** `{ enabled }` (preserva `expression`/`action_parameters`); é idempotente
+  (repetir o estado atual não dispara `PATCH`).
+- **Trilha:** cada alternância grava `site_settings` (`maintenance.enabled`) e uma
+  linha em `audit_logs` (`maintenance.toggled`, metadados `{ruleId, from, to, changed}`).
+- **Degradação graciosa:** as três envs (`CLOUDFLARE_API_TOKEN`, `CLOUDFLARE_ZONE_ID`,
+  `CLOUDFLARE_MAINTENANCE_RULE_ID`) são lidas em **runtime**; ausentes → `GET`
+  `configured:false` e `POST` `503 MAINTENANCE_NOT_CONFIGURED` (com `hint`) — **nunca**
+  derruba o boot.
+- **Segurança:** token só em header `Authorization`; timeout de 10s por chamada; falha
+  da Cloudflare → `502 CLOUDFLARE_API_ERROR` com `cfCode` e mensagem **redigida**
+  (`redactSecrets`) — o token nunca aparece em log nem em resposta
+  (`apps/api/src/services/cloudflare-maintenance.ts`, testes em
+  `apps/api/tests/webmaster-maintenance.test.ts`).
+
 ---
 
 ## 5. Roadmap de Execução em Fases

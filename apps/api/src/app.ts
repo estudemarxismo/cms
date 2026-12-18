@@ -37,6 +37,7 @@ import { createPublishRouter } from './routes/publish.js';
 import { createSiteContentRouter } from './routes/site-content.js';
 import { createUsersRouter } from './routes/users.js';
 import { createWebhooksRouter } from './routes/webhooks.js';
+import { createWebmasterRouter } from './routes/webmaster.js';
 import type { AppEnv } from './types.js';
 import { buildVersionInfo } from './version.js';
 
@@ -269,6 +270,8 @@ export function createApp(options: CreateAppOptions = {}) {
   app.use('/api/catalog/*', authMiddleware);
   app.use('/api/pages', authMiddleware);
   app.use('/api/pages/*', authMiddleware);
+  app.use('/api/webmaster', authMiddleware);
+  app.use('/api/webmaster/*', authMiddleware);
 
   app.get('/api/me', (c) => {
     const user = c.get('user');
@@ -299,6 +302,7 @@ export function createApp(options: CreateAppOptions = {}) {
   );
   app.route('/api/catalog', createCatalogRouter(db));
   app.route('/api/pages', createPagesRouter(db));
+  app.route('/api/webmaster', createWebmasterRouter({ db, logger }));
 
   // Webhook GitHub → CMS (Issue #45). PÚBLICO (sem Cloudflare Access): a origem é
   // validada por assinatura HMAC-SHA256 do próprio GitHub.

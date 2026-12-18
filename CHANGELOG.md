@@ -32,6 +32,19 @@ CMS estiver em beta — ver
 
 <!-- Novas funcionalidades. -->
 
+- **Modo manutenção — toggle via Cloudflare Rulesets API (Issue #30):** o webmaster
+  liga/desliga a manutenção do portal pelo CMS. `GET /api/webmaster/maintenance` lê o
+  estado **real** da regra (entrypoint da fase `http_request_dynamic_redirect`) e
+  `POST /api/webmaster/maintenance/toggle` (`{enabled, confirm:true}`, **só webmaster**)
+  faz `PATCH` enviando **apenas** `{enabled}` (preserva `expression`/`action_parameters`,
+  idempotente). Cada alternância grava `site_settings` (`maintenance.enabled`) e
+  `audit_logs` (`maintenance.toggled`). As 3 envs (`CLOUDFLARE_API_TOKEN`,
+  `CLOUDFLARE_ZONE_ID`, `CLOUDFLARE_MAINTENANCE_RULE_ID`) são lidas em runtime:
+  ausentes → `GET {enabled:null,configured:false}` e `POST 503 MAINTENANCE_NOT_CONFIGURED`
+  (sem derrubar o boot). Token nunca em log/resposta (`redactSecrets`); erro da CF →
+  `502 CLOUDFLARE_API_ERROR`. Novo `apps/api/src/services/cloudflare-maintenance.ts` +
+  `apps/api/src/routes/webmaster.ts`; testes em `apps/api/tests/webmaster-maintenance.test.ts`.
+
 - **Backup automático do SQLite (Fase 4.1 / #16):** rotina de backup do banco
   operacional de ponta a ponta. `scripts/backup-sqlite.mjs` gera snapshots
   **consistentes** com a *online backup API* do `node:sqlite` (equivalente a
