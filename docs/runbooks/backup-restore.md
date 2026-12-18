@@ -18,7 +18,7 @@
 | :--- | :--- | :--- |
 | Script | `scripts/backup-sqlite.mjs` | Snapshot (`node:sqlite` *online backup API*), `PRAGMA integrity_check` na cópia, cifra AES-256-GCM opcional, retenção, upload R2 opcional, ping Healthchecks opcional. |
 | Script (par) | `scripts/restore-sqlite.mjs` | Decifra (se `.db.enc`), verifica integridade e grava o destino; `--verify-only` para só conferir. |
-| Agendamento | serviço `backup` do `docker-compose.yml` | `node scripts/backup-sqlite.mjs --loop` (1×/dia; intervalo em `BACKUP_INTERVAL_SECONDS`). |
+| Agendamento | serviço `backup` do `docker-compose.yml` **ou** Scheduled Task do Coolify | `node scripts/backup-sqlite.mjs` (1×/dia; intervalo em `BACKUP_INTERVAL_SECONDS`). **Em produção o serviço `backup` do compose não roda — o Coolify usa build pack `dockerfile`; ver §2.1/§2.2.** |
 | Volume de dados | `cms_data:/data` | Banco de produção (`/data/cms.db`). Montado **rw** (o WAL exige o `-shm`), mas a conexão é **readOnly** — o script nunca escreve no banco. |
 | Volume de backups | `cms_backups:/backups` | Snapshots persistentes. Sobrevive a redeploys. |
 
@@ -39,9 +39,94 @@ arquivo inconsistente. O script usa a **online backup API** do SQLite (`backup()
 
 ---
 
-## 2. Procedimento manual (fallback)
+## 2. Ativação no Coolify (realidade verificada) e procedimento manual (fallback)
 
-Use quando o serviço `backup` não estiver disponível ou para um snapshot pontual.
+### 2.1 Como o serviço `backup` roda hoje (verificado em 18/12/2026)
+
+O CMS é deployado pelo Coolify como uma **Application** com **build pack `dockerfile`**
+(uuid `gi420cyg12gm6d82vlp3fpqa`, projeto `estude-marxismo`, fqdn
+`central.estudemarxismo.com.br`) — ou seja, **um único container**. O Coolify **gera o próprio
+compose** a partir do `Dockerfile` e **ignora o `docker-compose.yml` do repositório**.
+
+> **Consequência direta:** os serviços `cloudflared` e **`backup`** do `docker-compose.yml`
+> **não rodam em produção**. O `cloudflared` é substituído pelo proxy (Traefik) do Coolify, que
+> serve o domínio; e o **loop de backup do serviço `backup` nunca foi ativado**. Antes de achar
+> que "o backup já está rodando", confirme: `docker ps` no host mostra **um** container do CMS
+> (`gi420cyg12gm6d82vlp3fpqa-<timestamp>`), sem `estudemarxismo-cms-backup`.
+
+| Item | Valor real em produção |
+| :--- | :--- |
+| Tipo do recurso | Application / build pack `dockerfile` (container único) |
+| `docker-compose.yml` do repo | **não usado** pelo Coolify (só serve para deploy manual) |
+| Volume do banco | `gi420cyg12gm6d82vlp3fpqa_cms-data` → `/data` (contém `cms.db`, `cms.db-wal`, `cms.db-shm`) |
+| Volume do site | `gi420cyg12gm6d82vlp3fpqa_site-repo` → `/workspace/site` |
+| Volume de backups | **não existe** (o `cms_backups` do compose nunca foi criado) |
+| Scripts na imagem | `scripts/backup-sqlite.mjs` e `scripts/restore-sqlite.mjs` presentes (`Dockerfile:46`) |
+| `DATABASE_PATH` no container | ausente → default `/data/cms.db` |
+
+O Coolify prefixa os nomes de volume com o uuid do recurso — por isso um recurso *novo* teria
+outro prefixo e **não** enxergaria o banco, a menos que aponte explicitamente para
+`gi420cyg12gm6d82vlp3fpqa_cms-data`.
+
+**Evidência (execução real no container de produção, 18/12/2026, banco lido read-only):**
+
+```text
+docker exec <cms> node scripts/backup-sqlite.mjs --db /data/cms.db --out /tmp/bkdrill
+{"msg":"backup.snapshot_ok","file":"cms-backup-20261218T222858Z.db","sizeBytes":1085440,"encrypted":false,"integrity":"ok"}
+{"msg":"backup.upload_disabled","reason":"BACKUP_R2_* ausente (no-op)"}
+docker exec <cms> node scripts/restore-sqlite.mjs --in /tmp/bkdrill/<arquivo> --verify-only
+{"msg":"restore.integrity_ok","encrypted":false,"sizeBytes":1085440}
+```
+
+Ou seja: a imagem do CMS **já roda backup/restore**; falta apenas **agendar** o ciclo e definir as
+envs `BACKUP_*`.
+
+### 2.2 Caminho de ativação
+
+**Opção A (recomendada) — *Scheduled Task* do Coolify na aplicação do CMS.**
+Não cria recurso novo, reusa a imagem, as envs e o volume do CMS. O scheduler do Coolify
+(`php artisan schedule:work`) está ativo no container `coolify`.
+
+1. Coolify → aplicação **estudemarxismo-cms** → **Scheduled Tasks** → **Add**.
+2. **Command:** `node scripts/backup-sqlite.mjs`
+   (o `DATABASE_PATH` default `/data/cms.db` já aponta para o banco).
+3. **Frequency:** diária (ex.: `0 3 * * *`).
+4. **Destino dos snapshots** — o container do CMS **não** monta `/backups`. Duas variantes:
+   - **A1 (mais simples):** defina `BACKUP_DIR=/data/backups` na aplicação. Os snapshots ficam no
+     volume persistente `cms_data` (sobrevivem a redeploys); a durabilidade real vem do R2 offsite.
+   - **A2 (separa backup do banco):** adicione um volume persistente `/backups` à aplicação
+     (**Persistent Storage → Add Volume**) e deixe `BACKUP_DIR=/backups` (default). Exige um
+     redeploy para o mount entrar.
+5. As **6 envs `BACKUP_*` ficam na própria aplicação** (runtime); o `docker exec` do scheduled task
+   as herda — **nada a duplicar**.
+
+*Limitação:* se o CMS estiver em redeploy no minuto agendado, o ciclo do dia é pulado — o
+dead-man's switch do Healthchecks (§3.3) alerta nesse caso.
+
+**Opção B (alternativa, fiel ao compose) — segundo recurso no Coolify rodando o serviço `backup`.**
+
+1. Criar um recurso **Docker Compose** (mesmo repositório, arquivo dedicado, ex.:
+   `docker-compose.backup.yml`) ou um **Service** com o serviço `backup` do compose.
+2. O volume de dados precisa apontar para o **mesmo** volume da aplicação, declarado como externo:
+
+   ```yaml
+   volumes:
+     cms_data:
+       external: true
+       name: gi420cyg12gm6d82vlp3fpqa_cms-data
+     cms_backups:
+   ```
+
+3. Volume próprio `cms_backups:/backups` para os snapshots.
+4. **Duplicar** as 6 envs `BACKUP_*` nesse recurso (o Coolify **não** compartilha envs entre
+   recursos).
+
+*Vantagens:* loop isolado (sobrevive a redeploys do CMS) e separação backup/banco.
+*Custo:* recurso extra, wiring de volume externo e envs duplicadas.
+
+### 2.3 Procedimento manual (fallback)
+
+Use quando o backup agendado não estiver disponível ou para um snapshot pontual.
 
 | Pré-requisito | Observação |
 | :--- | :--- |
@@ -227,7 +312,13 @@ vetores independentes, cifra, retenção, ciclo backup→restore em tmp e camada
 | 1 | Criar bucket R2 privado + API token (Object Read & Write no bucket) | §3.2 |
 | 2 | Definir `BACKUP_ENCRYPTION_KEY` (gerar e guardar em cofre) | §3.1 |
 | 3 | Criar check no Healthchecks.io e definir `BACKUP_HEALTHCHECKS_URL` | §3.3 |
-| 4 | Redeploy do serviço `backup` e conferir o 1º `backup.uploaded`/ping | §3.2/§3.3 |
+| 4 | Colar as 6 envs `BACKUP_*` na aplicação **estudemarxismo-cms** (Coolify → Environment Variables, *runtime*) | §3.1–§3.3 |
+| 5 | **Escolher o caminho de ativação** (§2.2) e ativá-lo: **A** = Scheduled Task na aplicação (+ `BACKUP_DIR`); **B** = segundo recurso com o serviço `backup` | §2.2 |
+| 6 | Conferir o 1º ciclo: log `backup.uploaded` (R2) e ping no Healthchecks | §3.2/§3.3 |
+
+> **O caminho antigo ("redeploy do serviço `backup`") não se aplica.** O Coolify **não** usa o
+> `docker-compose.yml` do repositório (§2.1) — não há serviço `backup` para redeployar. Ativar
+> exige **criar o agendamento** (Scheduled Task) ou um **segundo recurso** — ver §2.2.
 
 ---
 
