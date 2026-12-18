@@ -42,6 +42,7 @@ Procedimentos **executáveis por quem não escreveu o código**: pré-requisitos
 | [runbooks/incidentes.md](./runbooks/incidentes.md) | Tabela **sintoma → diagnóstico → ação** para os incidentes conhecidos (500/5xx, `503 PUBLISHER_NOT_CONFIGURED`, `astro_check`, webhook sem entrega, DB locked, health degraded, deploy vermelho, disco, cert, auth). |
 | [runbooks/github-app.md](./runbooks/github-app.md) | Configuração completa do **GitHub App** (permissões, webhook, secret, validação de assinatura) e teste **end-to-end** de PR + webhook. |
 | [runbooks/rotacao-segredos.md](./runbooks/rotacao-segredos.md) | **Rotação de segredos** (App key, webhook secret, alerta, túnel, registry): ordem, onde trocar (Coolify env + GitHub secrets), verificação pós-rotação e rollback. |
+| [runbooks/manutencao-site.md](./runbooks/manutencao-site.md) | **Modo manutenção** do portal (issue **#30**): como o toggle Cloudflare ↔ CMS funciona, criação do token (dono), `zone_id`/`rule_id`, envs *runtime-only* no Coolify, operação manual/verificação e rotação do token. |
 | [runbook-observabilidade.md](./runbook-observabilidade.md) | Runbook de observabilidade e alertas (Fase 4.9 / #59): o que é monitorado, onde chegam os alertas, como testar, rotação de credenciais, diagnóstico e escalonamento. |
 
 ## ADRs (Architecture Decision Records)
