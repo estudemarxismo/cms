@@ -308,6 +308,7 @@ export function createApp(options: CreateAppOptions = {}) {
       db,
       siteRepo: options.siteRepo,
       webhookSecret: options.githubWebhookSecret,
+      logger,
     }),
   );
 

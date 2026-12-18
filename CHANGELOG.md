@@ -254,6 +254,24 @@ CMS estiver em beta — ver
 
 <!-- Correções de bugs. -->
 
+- **Webhook de PR mesclado respondia `200` mas o rascunho não saía de "Em PR — aguardando
+  merge"** (P0, 17/12 — entrega `95893608`, PR #54): a rota `POST /api/webhooks/github` é
+  pública **na aplicação**, mas o host `central.estudemarxismo.com.br` está atrás do
+  **Cloudflare Access** e **faltava a política de *Bypass*** para a rota. O Access respondia
+  `302` para a tela de login; o GitHub seguia o redirect e a entrega era registrada como
+  **`200`** (a página de login) — verde no painel — enquanto o **handler nunca rodava** e o
+  rascunho ficava preso em `pr_open`. Correção de infraestrutura: **Bypass** de
+  `/api/webhooks/github` no Access (como `/api/health`); documentado em
+  `docs/runbooks/github-app.md` §1.2 e `docs/arquitetura-cms.md` § webhooks. No código:
+  (a) o handler agora **loga** cada entrega (`webhook.received`/`webhook.published`/
+  `webhook.publish_request_not_found`) em vez de engolir o caso silenciosamente; (b) `closed`
+  **sem** merge passa a transitar `pr_open → changes_requested` (`handleClosedWithoutMerge`)
+  em vez de **ignorar** — o rascunho não fica mais preso em `pr_open`; (c) o merge é detectado
+  por `merged: true` **ou** `merged_at` (defensivo). Cobertura:
+  `apps/api/tests/webhook-pr-merged.test.ts` (fixture real do PR #54: localiza por
+  `pr_number` **sem** depender da branch deletada, transita e é idempotente; `closed` sem
+  merge → `changes_requested`).
+
 - **Publish gravava `status: rascunho` no frontmatter do site → página 404** (P0, 17/12):
   o publish serializava o `status` **cru** do payload do rascunho (tipicamente `rascunho`,
   o valor do editor) e o `content-store.ts` do site só gera rota para `status: 'publicado'`

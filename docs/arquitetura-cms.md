@@ -133,14 +133,29 @@ fora do catálogo — é o que torna uma referência "quebrada" detectável.
    proxy). No **site repo**, `@astrojs/check` e `typescript` permanecem pinados em
    `devDependencies` e existe o script `check` ("astro check") — o gate é decisão de produto do
    #42; o bug era a **execução**, não a verificação.
-2. **Webhook GitHub → CMS** (`POST /api/webhooks/github`, rota **pública** — sem Cloudflare
-   Access, autenticada por assinatura). Valida `X-Hub-Signature-256` (HMAC-SHA256 do corpo cru
-   com `GITHUB_WEBHOOK_SECRET`; secret ausente → **503** e rota inativa). No evento
-   `pull_request` `closed` + `merged: true`, localiza o `publish_requests` por `pr_number` (ou
-   `branch_name`) e transita `pr_open → published` **pela máquina de estados**
-   (`editorial-workflow`), gravando `revision_events` (`published`) e `audit_log`
-   (`draft.pr_merged`, `source: github_webhook`). Idempotente: reenvio do GitHub é no-op
-   (não duplica eventos).
+2. **Webhook GitHub → CMS** (`POST /api/webhooks/github`, rota **pública na aplicação** —
+   autenticada por assinatura; **precisa de política de *Bypass* no Cloudflare Access**, como
+   `/api/health`, senão o Access responde `302` e o handler nunca roda). Valida
+   `X-Hub-Signature-256` (HMAC-SHA256 do corpo cru com `GITHUB_WEBHOOK_SECRET`; secret ausente
+   → **503** e rota inativa). Localiza o `publish_requests` por **`pr_number`** (fallback:
+   `branch_name`) — **não** depende da branch remota (que é **deletada** no merge). Transita
+   pela máquina de estados (`editorial-workflow`) e grava `revision_events` + `audit_log`.
+   Idempotente: reenvio do GitHub é no-op (não duplica eventos).
+
+   **Tabela evento → transição** (evento `pull_request`):
+
+   | `action` | `merged` | Transição | Efeito |
+   | :--- | :--- | :--- | :--- |
+   | `closed` | `true` | `pr_open → published` | `content_revisions.workflow_status='published'`, `content_items.lifecycle_status='publicado'` + `published_revision_id`, `publish_requests.pr_status='merged'`/`ci_status='success'`/`merged_at`, evento `published`, auditoria `draft.pr_merged` (com `merge_commit_sha`), **poda** da branch `editorial/*`. |
+   | `closed` | `false` | `pr_open → changes_requested` | `workflow_status='changes_requested'`, `publish_requests.pr_status='closed'`, evento `changes_requested`, auditoria `draft.pr_closed`. O rascunho **não** fica preso em `pr_open`. |
+   | `opened` / `reopened` / `synchronize` / … | — | *(nenhuma)* | `202 ignored_action` (o PR aberto é tratado pelo `POST /api/drafts/:id/publish`). |
+   | evento ≠ `pull_request` | — | *(nenhuma)* | `202 ignored_event`. |
+
+   > **Armadilha (P0, 17/12):** com o host atrás do **Cloudflare Access** e **sem** o *Bypass*
+   > da rota, o GitHub recebe `302` → segue para a tela de login → a entrega aparece como
+   > **`200`** (verde), mas o CMS **não processa nada** e o rascunho fica "Em PR — aguardando
+   > merge". Diagnóstico e correção em [`runbooks/github-app.md`](./runbooks/github-app.md) §1.2
+   > e [`runbooks/incidentes.md`](./runbooks/incidentes.md).
 3. **Mutex por `repoPath`** (`withRepoLock` em `site-repo.ts`): operações Git no mesmo clone
    (`sync`, `commitAndPushBranch`, `deleteRemoteBranch`) são serializadas por caminho, evitando
    corrida de `git worktree`/índice entre publishes concorrentes. Caminhos distintos seguem

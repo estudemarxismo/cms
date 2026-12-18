@@ -34,6 +34,18 @@
      `apps/api/src/routes/webhooks.ts:75`).
    - **Webhook secret:** uma string aleatória longa — **o mesmo valor** de
      `GITHUB_WEBHOOK_SECRET` no CMS. **Anote-o** (é o segredo do HMAC).
+   - **Cloudflare Access — política de *Bypass* (obrigatória):** a rota é pública
+     **na aplicação**, mas o host `central.estudemarxismo.com.br` está atrás do
+     **Cloudflare Access**. Sem uma política de **Bypass** para
+     `/api/webhooks/github` (como a que já existe para `/api/health`), o Access
+     responde **`302`** para a tela de login e o GitHub **nunca alcança o handler**.
+     Pior: a entrega aparece como **`200`** (a página de login, seguida pelo GitHub)
+     — verde no painel — enquanto o CMS **não processa nada** e o rascunho fica preso
+     em `pr_open` ("Em PR — aguardando merge"). Confirme com
+     `curl -s -o /dev/null -w '%{http_code}\n' -X POST https://central.estudemarxismo.com.br/api/webhooks/github -d '{}'`:
+     **`302` = falta o bypass**; **`401`/`503`/`202` = a rota está acessível** (o
+     handler respondeu). Ver [`incidentes.md`](./incidentes.md) — "PR mesclado mas o
+     CMS diz aguardando merge".
 3. **Permissions** (mínimo usado pelo código):
 
    | Permissão | Acesso | Para quê |
