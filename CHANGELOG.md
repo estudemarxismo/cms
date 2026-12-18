@@ -35,6 +35,7 @@ CMS estiver em beta — ver
 ### Changed
 
 <!-- Mudanças em funcionalidades existentes. -->
+- **Política de versionamento a cada commit (Semver):** todo commit de mudança passa a bumpar a versão no **mesmo commit** da alteração — `feat`→**minor**, `fix`/`perf`/`refactor`→**patch**, breaking→**major** (em `0.x`, **minor**), `docs`/`chore`/`ci`/`test`/`style` **sem bump**. Mecânica: `npm version <tipo> --no-git-tag-version`, alinhando raiz + `apps/api` + `apps/web` + lockfile, no commit da mudança (ver [`docs/README.md`](docs/README.md#versionamento-do-produto-semver-a-cada-commit)).
 
 ### Fixed
 
@@ -50,9 +51,9 @@ CMS estiver em beta — ver
 
 > **Marco 0.2.0** — consolida o **modo manutenção** (toggle via CF Rulesets + endpoint público de
 > estado), a **correção do webhook PR-merged** (P0), a **UX dos 409 do publish** e a
-> **instrumentação timing/cache do publish**. A versão do produto é bumpada **manualmente, por
-> marco**, nos `package.json` do monorepo (semver — ver
-> [`docs/README.md`](docs/README.md#versionamento-do-produto-semver-manual-por-marco)); `GET /api/version`
+> **instrumentação timing/cache do publish**. A versão do produto foi bumpada **manualmente** para o
+> marco `0.2.0` nos `package.json` do monorepo (semver — ver
+> [`docs/README.md`](docs/README.md#versionamento-do-produto-semver-a-cada-commit)); `GET /api/version`
 > e `GET /api/health` expõem `0.2.0`, e o rodapé do painel mostra `v0.2.0 · <commit> · <data>`.
 
 ### Added

@@ -74,19 +74,61 @@ O histórico curado do CMS vive em [`../CHANGELOG.md`](../CHANGELOG.md), no form
 
 - O `CHANGELOG.md` é atualizado **no mesmo commit da versão** (bloco `[Unreleased]` consolidado e versionado junto à tag). **Não** edite manualmente o histórico já publicado.
 
-### Versionamento do produto (semver manual por marco)
+### Versionamento do produto (semver a cada commit)
 
-> **Regra do dono (18/12/2026):** a versão do **produto** é bumpada **manualmente, por marco**, nos
-> `package.json` do monorepo — **nunca** por automação (CI, Dependabot ou workflow de release).
+> **Regra do dono (18/12/2026):** a versão do **produto** é atualizada **a cada commit de mudança**,
+> de acordo com o que foi realizado, seguindo o **Semver**. O *bump* entra no **mesmo commit** da
+> mudança — **nunca** por automação (CI, Dependabot ou workflow de release).
+>
+> *(Substitui o critério anterior de "bump manual por marco": a partir de 18/12/2026 todo commit de
+> mudança bumpa a versão — ver a tabela e a mecânica abaixo.)*
 
 - **Fonte única da verdade:** os campos `version` de [`package.json`](../package.json) (raiz),
   [`apps/api/package.json`](../apps/api/package.json) e [`apps/web/package.json`](../apps/web/package.json)
   são mantidos **alinhados** (hoje **`0.2.0`**), em sincronia com o `package-lock.json`. O `version`
-  do lock acompanha os manifests (`npm install --package-lock-only --ignore-scripts` altera **apenas**
-  os `version` dos workspaces — sem tocar dependências; se o npm reescrever flags `peer`/`dev` alheias
-  ao nosso diff, edite só as linhas de `version` à mão para manter o lock limpo).
-- **Semver em `v0.y.z`** enquanto o CMS estiver em beta. O *bump* acontece **por marco** (conjunto de
-  entregas relevante) — não por commit, não por PR e não por tag.
+  do lock acompanha os manifests (`npm version <tipo> --no-git-tag-version` atualiza os três
+  `package.json` **e** o lock; se o npm reescrever flags `peer`/`dev` alheias ao nosso diff, edite só
+  as linhas de `version` à mão para manter o lock limpo).
+- **Semver em `v0.y.z`** enquanto o CMS estiver em beta.
+
+#### Mapeamento tipo de commit → *bump*
+
+| Tipo de commit (*Conventional Commits*) | *Bump* **Semver** | Exemplo |
+| :--- | :--- | :--- |
+| `feat` | **MINOR** | `0.2.0 → 0.3.0` (nova funcionalidade) |
+| `fix`, `perf`, `refactor` | **PATCH** | `0.2.0 → 0.2.1` (correção / performance / refatoração) |
+| breaking — `!` no tipo/escopo **ou** `BREAKING CHANGE:` no corpo | **MAJOR** — **em `0.x`, MINOR** | em `0.x`: `0.2.0 → 0.3.0`; a partir de `1.0.0`: `1.0.0 → 2.0.0` |
+| `docs`, `chore`, `ci`, `test`, `style` | **sem *bump*** | documentação, manutenção, CI, testes, formatação |
+
+> Em `v0.y.z` (beta) o `MAJOR` só passa a valer a partir de `1.0.0`: no `0.x`, uma mudança
+> incompatível vira **MINOR** (*Semver* §4).
+
+#### Mecânica (o *bump* entra no **mesmo commit** da mudança)
+
+1. Faça a mudança de código/documentação.
+2. Rode o *bump* **sem** criar tag nem commit do npm — ele alinha raiz + `apps/api` + `apps/web`:
+   ```bash
+   npm version <patch|minor|major> --no-git-tag-version
+   ```
+3. Atualize o `CHANGELOG.md` (bloco `[Unreleased]`).
+4. **Um único commit** carrega a mudança + os três `package.json` + `package-lock.json`
+   (+ `CHANGELOG.md`), com a mensagem *Conventional Commits* correspondente.
+
+**Exemplos (2–3 linhas cada):**
+
+```bash
+# feat → MINOR (0.2.0 → 0.3.0): bump no mesmo commit da mudança
+npm version minor --no-git-tag-version
+git commit -m "feat(publish): preview de diff no commit do PR"
+
+# fix/perf/refactor → PATCH (0.3.0 → 0.3.1): bump no mesmo commit
+npm version patch --no-git-tag-version
+git commit -m "fix(webhook): entrega idempotente do PR merged"
+
+# docs/chore/ci/test/style → SEM bump (versão inalterada)
+git commit -m "docs(cms): mapeamento tipo→bump"
+```
+
 - **Rastreio do deploy:** `GET /api/version` ([`apps/api/src/version.ts`](../apps/api/src/version.ts))
   expõe `{ version, commit, builtAt, env }` — a `version` vem do `package.json` do pacote da API — e
   o painel mostra o rodapé **`v<semver> · <commit> · <data>`** (`AppVersionFooter`). `GET /api/health`
