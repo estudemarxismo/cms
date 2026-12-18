@@ -1,4 +1,5 @@
 import { execFile } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import {
   copyFileSync,
   existsSync,
@@ -20,6 +21,7 @@ import {
 } from '@estudemarxismo/shared';
 import { parseMdxDocument } from './serializer.js';
 import type { Logger } from '../observability/logger.js';
+import { logStage, measureStage } from '../observability/timing.js';
 
 const execFileAsync = promisify(execFile);
 
@@ -55,6 +57,49 @@ export function resolveSiteDepsInstallTimeoutMs(
   return Number.isFinite(parsed) && parsed > 0
     ? Math.floor(parsed)
     : DEFAULT_SITE_DEPS_INSTALL_TIMEOUT_MS;
+}
+
+/** Nome do diretório de cache de deps criado ao lado do clone (default). */
+export const SITE_DEPS_CACHE_DIRNAME = '.site-deps-cache';
+
+/**
+ * Resolve o diretório **persistente** do cache de dependências do site.
+ *
+ * Fica **fora do clone** (o clone do `site` é reescrito por `git reset --hard`
+ * a cada sync; as deps não devem depender dele). Default: irmão do clone
+ * (`<dir do clone>/.site-deps-cache`), sobrescrevível por `SITE_DEPS_CACHE_DIR`
+ * — no container aponte para um volume, ex.: `/data/site-deps`.
+ *
+ * @param repoPath Caminho local do clone do `site`.
+ * @param raw Valor cru de `SITE_DEPS_CACHE_DIR` (vazio → default).
+ * @returns Caminho absoluto (ou relativo) do diretório de cache.
+ */
+export function resolveSiteDepsCacheDir(
+  repoPath: string,
+  raw: string | undefined = process.env.SITE_DEPS_CACHE_DIR,
+): string {
+  const trimmed = raw?.trim();
+  if (trimmed) return trimmed;
+  return join(dirname(repoPath), SITE_DEPS_CACHE_DIRNAME);
+}
+
+/**
+ * Chave do cache de deps: **hash do `package-lock.json`** (sha256, 16 hex).
+ *
+ * Keying por conteúdo do lockfile é o que garante que uma mudança de lock
+ * (novo pacote/versão) gere uma **chave nova** → clean install, nunca deps
+ * obsoletas servidas de um `node_modules` antigo. Mesmo lock → mesma chave →
+ * cache hit (skip do `npm ci`).
+ *
+ * @param lockfileContent Conteúdo cru do `package-lock.json` do site.
+ * @returns Chave curta e estável (16 caracteres hex).
+ * @example
+ * ```ts
+ * computeSiteDepsKey('{"lockfileVersion":3}'); // ex.: "b2c3…" (estável p/ o mesmo conteúdo)
+ * ```
+ */
+export function computeSiteDepsKey(lockfileContent: string): string {
+  return createHash('sha256').update(lockfileContent).digest('hex').slice(0, 16);
 }
 
 /**
@@ -100,9 +145,10 @@ export function buildPublishCheckEnv(
  * `true` quando `dir` já tem as dependências do site instaladas o bastante para
  * rodar `astro check` sem prompt: `astro` **e** `@astrojs/check` presentes.
  *
- * Usado como marcador de cache — evita `npm ci` a cada publish. `@astrojs/check`
- * é o gatilho do prompt interativo, então sua ausência é exatamente o caso que
- * precisa (re)instalar.
+ * Usado como **marcador de cache** de uma entrada do diretório de deps
+ * (`<cache>/<hash do lock>/node_modules`): evita `npm ci` a cada publish.
+ * `@astrojs/check` é o gatilho do prompt interativo, então sua ausência é
+ * exatamente o caso que precisa (re)instalar.
  */
 export function isSiteDepsInstalled(dir: string): boolean {
   return (
@@ -531,6 +577,12 @@ export interface SiteRepoOptions {
   /** Timeout do `npm ci` no clone antes do check; default `resolveSiteDepsInstallTimeoutMs()`. */
   siteDepsTimeoutMs?: number;
   /**
+   * Diretório **persistente** do cache de deps do site (fora do clone), keyed
+   * pelo hash do `package-lock.json`; default `resolveSiteDepsCacheDir(repoPath)`
+   * (irmão do clone, sobrescrevível por `SITE_DEPS_CACHE_DIR`).
+   */
+  siteDepsCacheDir?: string;
+  /**
    * Provider da credencial do registry npm privado (GitHub Packages) — tipicamente
    * `createPackagesTokenProvider(...)`. Só é consultado quando `NODE_AUTH_TOKEN` não
    * está no ambiente (ver `resolveRegistryToken`). **Atenção:** o GitHub Packages npm
@@ -611,6 +663,7 @@ export class SiteRepoService {
   readonly baseBranch: string;
   readonly astroCheckTimeoutMs: number;
   readonly siteDepsTimeoutMs: number;
+  readonly siteDepsCacheDir: string;
   private readonly getAuthToken?: () => Promise<string>;
   private readonly registryTokenProvider?: () => Promise<string>;
   private readonly authEnv: NodeJS.ProcessEnv;
@@ -625,6 +678,7 @@ export class SiteRepoService {
     this.getAuthToken = options.getAuthToken;
     this.astroCheckTimeoutMs = options.astroCheckTimeoutMs ?? resolveAstroCheckTimeoutMs();
     this.siteDepsTimeoutMs = options.siteDepsTimeoutMs ?? resolveSiteDepsInstallTimeoutMs();
+    this.siteDepsCacheDir = options.siteDepsCacheDir ?? resolveSiteDepsCacheDir(options.repoPath);
     this.registryTokenProvider = options.registryTokenProvider;
     this.authEnv = options.authEnv ?? process.env;
     this.logger = options.logger;
@@ -800,8 +854,13 @@ export class SiteRepoService {
   }
 
   /**
-   * Garante as dependências do site instaladas em `depsDir` (clone persistente),
-   * de forma **idempotente** (pula quando já instalado — cache entre publishes).
+   * Garante as dependências do site instaladas numa entrada **persistente e
+   * keyed pelo hash do `package-lock.json`**, fora do clone.
+   *
+   * O `npm ci` é **idempotente**: se a entrada do cache para o lock atual já tem
+   * `node_modules` completo (`isSiteDepsInstalled`), ele é **pulado** (cache hit);
+   * caso contrário, `npm ci` roda num diretório limpo (`<cache>/<hash>`) — lock
+   * mudou → chave nova → clean install, nunca deps obsoletas.
    *
    * Sem deps instaladas, `astro check` cai no prompt interativo
    * `@astrojs/check ... Continue? Yes/No` e, não-TTY, falha (bug de 17/12).
@@ -810,26 +869,48 @@ export class SiteRepoService {
    * `NODE_ENV=production` e, sem forçar dev deps, o `npm ci` pularia
    * `@astrojs/check`/`typescript` (que são **devDependencies** no site).
    *
-   * @returns `{ installed: true, token }` se instalou agora; `{ installed: false }`
-   *   se já havia deps (cache). O `token` é reusado no env do `npm run check`.
+   * @returns `{ installed: true, token, nodeModulesDir }` se instalou agora;
+   *   `{ installed: false, nodeModulesDir }` se já havia deps (cache). O `token`
+   *   (quando instalou) é reusado no env do `npm run check`.
    * @throws RegistryAuthError quando não há credencial **ou** o registry a recusa
    *   (`E401`/`E403`/`Permission installation not allowed` no `npm ci`) — credencial é
    *   configuração de servidor, não erro de conteúdo (→ 503 acionável, não 422).
    */
-  private async installSiteDepsIfNeeded(
-    depsDir: string,
-  ): Promise<{ installed: boolean; token?: string }> {
-    if (isSiteDepsInstalled(depsDir)) return { installed: false };
+  private async installSiteDepsIfNeeded(): Promise<{
+    installed: boolean;
+    token?: string;
+    nodeModulesDir: string;
+  }> {
+    const lockfilePath = join(this.repoPath, 'package-lock.json');
+    const lockfile = existsSync(lockfilePath) ? readFileSync(lockfilePath, 'utf-8') : '';
+    const key = computeSiteDepsKey(lockfile || 'no-lockfile');
+    const cacheEntryDir = join(this.siteDepsCacheDir, key);
+    const nodeModulesDir = join(cacheEntryDir, 'node_modules');
+
+    if (isSiteDepsInstalled(cacheEntryDir)) {
+      return { installed: false, nodeModulesDir };
+    }
+
     const timeout = this.siteDepsTimeoutMs;
     // A credencial só é obrigatória quando o `npm ci` PRECISA rodar (deps ausentes):
     // o pacote privado `@estudemarxismo/shared` exige `NODE_AUTH_TOKEN` no registry.
     const token = await this.resolveRegistryToken();
+
+    // Materializa package.json/lock (e `.npmrc` do site, que expande
+    // `${NODE_AUTH_TOKEN}`) no diretório do cache — `npm ci` lê do cwd. A cópia é
+    // barata e mantém o cache independente do clone (que é reescrito a cada sync).
+    mkdirSync(cacheEntryDir, { recursive: true });
+    copyFileSync(join(this.repoPath, 'package.json'), join(cacheEntryDir, 'package.json'));
+    if (lockfile) copyFileSync(lockfilePath, join(cacheEntryDir, 'package-lock.json'));
+    const npmrcPath = join(this.repoPath, '.npmrc');
+    if (existsSync(npmrcPath)) copyFileSync(npmrcPath, join(cacheEntryDir, '.npmrc'));
+
     try {
       await this.commandRunner(
         'npm',
         ['ci', '--no-audit', '--no-fund', '--ignore-scripts', '--include=dev', '--prefer-offline'],
         {
-          cwd: depsDir,
+          cwd: cacheEntryDir,
           timeout,
           // `npmLogLevel: 'error'` é OBRIGATÓRIO aqui: com `silent` (default do check) o
           // npm não escreve NADA no stderr e não teríamos o `npm error code E401/E403`
@@ -856,23 +937,23 @@ export class SiteRepoService {
       });
       throw failure;
     }
-    return { installed: true, token };
+    return { installed: true, token, nodeModulesDir };
   }
 
   /**
-   * Cria o symlink `worktree/node_modules` → `depsDir/node_modules`.
+   * Cria o symlink `worktree/node_modules` → `<cache>/<hash>/node_modules`.
    *
-   * O `git worktree add` NÃO traz `node_modules` (é gitignored): as deps vivem no
-   * clone persistente e são expostas ao worktree por link, evitando reinstalar a
-   * árvore inteira a cada publish.
+   * O `git worktree add` NÃO traz `node_modules` (é gitignored): as deps vivem na
+   * entrada persistente do cache e são expostas ao worktree por link, evitando
+   * reinstalar a árvore inteira a cada publish.
    *
    * @returns O caminho do link criado, ou `null` quando já existia.
    */
-  private linkNodeModulesInto(depsDir: string, worktreeDir: string): string | null {
+  private linkNodeModules(nodeModulesDir: string, worktreeDir: string): string | null {
     const linkPath = join(worktreeDir, 'node_modules');
     if (existsSync(linkPath)) return null;
     const type = process.platform === 'win32' ? 'junction' : 'dir';
-    symlinkSync(join(depsDir, 'node_modules'), linkPath, type);
+    symlinkSync(nodeModulesDir, linkPath, type);
     return linkPath;
   }
 
@@ -887,10 +968,11 @@ export class SiteRepoService {
   }
 
   /**
-   * Executa a verificação do site no worktree, com deps reais instaladas no clone:
-   * `npm ci` idempotente no clone → link de `node_modules` para o worktree →
-   * `npm run check` (binário LOCAL, nunca `npx` remoto) em ambiente não-interativo.
-   * Lança `AstroCheckError` (com o tail da saída) em qualquer falha.
+   * Executa a verificação do site no worktree, com deps reais instaladas na entrada
+   * de cache persistente: `npm ci` idempotente (keyed pelo hash do lock) → link de
+   * `node_modules` para o worktree → `npm run check` (binário LOCAL, nunca `npx`
+   * remoto) em ambiente não-interativo. Lança `AstroCheckError` (com o tail da saída)
+   * em qualquer falha. Emite as durações `deps_install` e `astro_check` (`publish.stage`).
    */
   private async runAstroCheckIn(worktreeDir: string): Promise<void> {
     const timeout = this.astroCheckTimeoutMs;
@@ -898,14 +980,21 @@ export class SiteRepoService {
       return this.astroCheckRunner(worktreeDir, timeout);
     }
 
-    const { token } = await this.installSiteDepsIfNeeded(this.repoPath);
-    const linkPath = this.linkNodeModulesInto(this.repoPath, worktreeDir);
+    const { token, nodeModulesDir } = await measureStage(
+      this.logger,
+      'deps_install',
+      () => this.installSiteDepsIfNeeded(),
+      (result) => ({ installed: result.installed, cached: !result.installed }),
+    );
+    const linkPath = this.linkNodeModules(nodeModulesDir, worktreeDir);
     try {
-      await this.commandRunner('npm', ['run', 'check'], {
-        cwd: worktreeDir,
-        timeout,
-        env: buildPublishCheckEnv(process.env, token),
-      });
+      await measureStage(this.logger, 'astro_check', () =>
+        this.commandRunner('npm', ['run', 'check'], {
+          cwd: worktreeDir,
+          timeout,
+          env: buildPublishCheckEnv(process.env, token),
+        }),
+      );
     } catch (error) {
       const failure = this.toAstroCheckError(error, timeout, 'check');
       this.logger?.warn('site.deps.check_failed', {
@@ -919,38 +1008,50 @@ export class SiteRepoService {
   }
 
   /**
-   * Pré-instala (best-effort) as dependências do site no clone persistente.
+   * Pré-instala (best-effort) as dependências do site na entrada persistente do cache.
    *
    * Chamado no boot para que o **primeiro publish** não pague o `npm ci` inteiro
    * dentro da requisição HTTP (evita estourar timeouts de proxy). Serializado por
    * `withRepoLock`, como o resto do motor Git. Nunca é fatal para o boot: o
    * chamador trata a falha como `warn` e o publish reinstala sob demanda.
    *
-   * @returns `installed: true` quando as deps do site estão prontas no clone após a
-   *   chamada (sempre `true` em sucesso) e `credentialExercised` quando o `npm ci`
-   *   rodou **agora** — ou seja, quando a credencial do registry foi de fato exercida.
-   *   Quando as deps já existem (cache), o `npm ci` é pulado e a credencial **não** é
-   *   exercida (o warm é um no-op, não uma prova de que o registry autentica).
+   * @returns `installed: true` quando as deps do site estão prontas após a chamada
+   *   (sempre `true` em sucesso) e `credentialExercised` quando o `npm ci` rodou
+   *   **agora** — ou seja, quando a credencial do registry foi de fato exercida.
+   *   Quando a entrada do cache já existe (cache hit), o `npm ci` é pulado e a
+   *   credencial **não** é exercida (o warm é um no-op, não uma prova de que o
+   *   registry autentica).
    */
   async ensureRuntimeDeps(): Promise<{ installed: boolean; credentialExercised: boolean }> {
     return withRepoLock(this.repoPath, async () => {
       if (!existsSync(join(this.repoPath, '.git'))) {
         await this.syncInternal();
       }
-      const { installed } = await this.installSiteDepsIfNeeded(this.repoPath);
+      const { installed } = await measureStage(
+        this.logger,
+        'deps_install',
+        () => this.installSiteDepsIfNeeded(),
+        (result) => ({ installed: result.installed, cached: !result.installed }),
+      );
       return { installed: true, credentialExercised: installed };
     });
   }
 
   async commitAndPushBranch(options: CommitBranchOptions): Promise<{ commitSha: string; branchName: string }> {
     return withRepoLock(this.repoPath, async () => {
+      // Instrumentação "Opção A": mede o preparo do commit ponta a ponta (worktree →
+      // deps → check → commit → push) e cada estágio individualmente. Sem isso não há
+      // prova de ganho do cache de deps.
+      const publishStart = performance.now();
       if (!existsSync(join(this.repoPath, '.git'))) {
         await this.syncInternal();
       }
 
       const worktreeDir = mkdtempSync(join(tmpdir(), 'estudemarxismo-wt-'));
       try {
-        await this.runGit(['worktree', 'add', '-B', options.branchName, worktreeDir, this.baseBranch]);
+        await measureStage(this.logger, 'worktree_add', () =>
+          this.runGit(['worktree', 'add', '-B', options.branchName, worktreeDir, this.baseBranch]),
+        );
 
         const targetFullPath = join(worktreeDir, options.relativePath);
         mkdirSync(dirname(targetFullPath), { recursive: true });
@@ -978,19 +1079,21 @@ export class SiteRepoService {
           await this.runAstroCheckIn(worktreeDir);
         }
 
-        await this.runGit(['add', '--', ...pathsToAdd], worktreeDir);
-        await this.runGit(
-          [
-            '-c',
-            `user.name=${options.authorName}`,
-            '-c',
-            `user.email=${options.authorEmail}`,
-            'commit',
-            '-m',
-            options.commitMessage,
-          ],
-          worktreeDir,
-        );
+        await measureStage(this.logger, 'git_commit', async () => {
+          await this.runGit(['add', '--', ...pathsToAdd], worktreeDir);
+          await this.runGit(
+            [
+              '-c',
+              `user.name=${options.authorName}`,
+              '-c',
+              `user.email=${options.authorEmail}`,
+              'commit',
+              '-m',
+              options.commitMessage,
+            ],
+            worktreeDir,
+          );
+        });
 
         const commitSha = await this.runGit(['rev-parse', 'HEAD'], worktreeDir);
 
@@ -998,7 +1101,9 @@ export class SiteRepoService {
         // nem é persistido em .git/config (Issue #45). O lease é EXPLÍCITO: o SHA
         // atual do branch remoto é lido por `ls-remote` antes do push (bug de 17/12:
         // `--force-with-lease` implícito recusava retry com `stale info`).
-        await this.pushBranch(options.branchName, worktreeDir);
+        await measureStage(this.logger, 'git_push', () =>
+          this.pushBranch(options.branchName, worktreeDir),
+        );
 
         return { commitSha, branchName: options.branchName };
       } finally {
@@ -1008,6 +1113,8 @@ export class SiteRepoService {
           // Fallback se o worktree já tiver sido limpo ou não criado
         }
         rmSync(worktreeDir, { recursive: true, force: true });
+        // Duração total do preparo do commit (worktree → deps → check → commit → push).
+        logStage(this.logger, 'repo_total', publishStart);
       }
     });
   }

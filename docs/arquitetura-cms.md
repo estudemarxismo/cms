@@ -83,19 +83,25 @@ fora do catálogo — é o que torna uma referência "quebrada" detectável.
    `draft.astro_check_failed` no `audit_log`. Desligar apenas em ambientes sem a toolchain do
    site com `RUN_ASTRO_CHECK=false`.
 
-   **Pré-requisitos da verificação (Fix P0 de 17/12).** O `git worktree add` não traz
-   `node_modules` (é gitignored), então o check precisa das deps instaladas. O publish
-   executa, sob o mesmo mutex do motor Git:
+   **Pré-requisitos da verificação (Fix P0 de 17/12; cache keyed pelo lock em 18/12).** O
+   `git worktree add` não traz `node_modules` (é gitignored), então o check precisa das
+   deps instaladas. O publish executa, sob o mesmo mutex do motor Git:
 
-   1. **`npm ci` idempotente no clone** (`SITE_REPO_PATH`, persistente): pula quando
-      `node_modules/astro` **e** `node_modules/@astrojs/check` já existem (cache). Flags
+   1. **`npm ci` idempotente numa entrada de cache persistente FORA do clone**, keyed pelo
+      **sha256 do `package-lock.json`** (`computeSiteDepsKey`, 16 hex). O diretório de
+      cache é `SITE_DEPS_CACHE_DIR` (default: irmão do clone, `<dir do clone>/.site-deps-cache`;
+      no container aponte para um volume, ex.: `/data/site-deps`). **Mesmo lock → cache hit**
+      (skip do `npm ci`); **lock novo → chave nova → clean install** — nunca deps obsoletas
+      de um `node_modules` antigo. O `npm ci` roda em `<cache>/<hash>` (com
+      `package.json`/`package-lock.json`/`.npmrc` copiados para lá) e é pulado quando
+      `node_modules/astro` **e** `node_modules/@astrojs/check` já existem na entrada. Flags
       `--no-audit --no-fund --ignore-scripts --include=dev --prefer-offline`; o
       `--include=dev` é **obrigatório** porque o container roda com `NODE_ENV=production` e o
       `@astrojs/check`/`typescript` são **devDependencies** do site. Timeout por
       `SITE_DEPS_INSTALL_TIMEOUT_MS` (default `600000` ms).
-   2. **Link de `node_modules` para o worktree** (`symlink`/`junction`) — as deps do clone são
+   2. **Link de `node_modules` para o worktree** (`symlink`/`junction`) — as deps do cache são
       reusadas, sem reinstalar a árvore a cada publish; o link é removido logo após o check
-      (o clone nunca é afetado).
+      (o cache nunca é afetado).
    3. **`npm run check`** (o script canônico `astro check`, **binário LOCAL** — nunca `npx`
       remoto) em ambiente **não-interativo**: `CI=1`, `ASTRO_TELEMETRY_DISABLED=1`, `NO_COLOR=1`
       e `npm_config_loglevel=silent`.
@@ -122,11 +128,24 @@ fora do catálogo — é o que torna uma referência "quebrada" detectável.
       `read:packages`) no ambiente da aplicação; sem ele, a (re)instalação do publish falha
       com 503 acionável.
    5. **Aquecimento no boot é honesto (Fix P0b-follow).** `warmSiteDeps` pré-instala as deps
-      em background; quando o `node_modules` já existe no clone o `npm ci` é **pulado** e a
+      em background; quando a entrada de cache do lock já existe o `npm ci` é **pulado** e a
       credencial **não** é exercida — nesse caso o log emite
       `site.deps.warm_skipped { installed: true, credentialExercised: false }` (e **não** um
       `warm_ok` que sugeria sucesso do caminho de credencial). `site.deps.warm_ok` fica
       reservado a quando o `npm ci` de fato rodou.
+   6. **Instrumentação por estágio (Opção A, 18/12).** Cada estágio do publish emite uma
+      linha estruturada `publish.stage { stage, ms }` (`apps/api/src/observability/timing.ts`):
+      `worktree_add`, `deps_install` (com `{ installed, cached }`), `astro_check`,
+      `git_commit`, `git_push`, `repo_total` (preparo do commit), `pr_create`, `bookkeeping`
+      e `publish_total`. É o que prova onde o tempo é gasto e o ganho do cache — sem
+      instrumentação, "provavelmente minutos" não é evidência. O `ms` é inteiro; nada de
+      payload editorial/PII no log.
+   7. **O que o publish valida vs. o que o PR valida.** O publish **não** roda o build
+      completo do site: valida o que **muda** com `astro check` (schema/tipos do conteúdo) e
+      abre o PR. O **build PURO do site inteiro + o deploy** são responsabilidade do **CI do
+      PR** (decisão "Opção A"): rodar o build completo antes do push seria trabalho
+      redundante que o CI refaz — o publish otimiza o *preparo do commit*, não substitui a
+      validação final.
 
    O boot **aquece** as deps em background (`warmSiteDeps` após o `runBootSync`) para que o
    primeiro publish não pague o `npm ci` inteiro dentro da requisição HTTP (evita timeout de

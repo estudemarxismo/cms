@@ -37,6 +37,7 @@ import { validateDraftRecordGraphIntegrity } from '../services/graph-integrity.j
 import type { AlertSink } from '../observability/alert.js';
 import { describeGitPushError } from '../observability/errors.js';
 import type { Logger } from '../observability/logger.js';
+import { logStage, measureStage } from '../observability/timing.js';
 import {
   buildMediaUrlMap,
   generateImageVariants,
@@ -858,6 +859,10 @@ export function createPublishRouter(options: PublishRouterOptions) {
       );
     }
 
+    // Instrumentação "Opção A": marca o início do publish (após o lock) para emitir a
+    // duração total (`publish_total`) ao fim, qualquer que seja o desfecho.
+    const publishStart = performance.now();
+
     try {
       // ADR-0010a — concorrência otimista por revisão (CAS): a checagem vem ANTES de
       // qualquer trabalho de domínio (status/grafo/serialização/Git). É a mais barata
@@ -952,6 +957,13 @@ export function createPublishRouter(options: PublishRouterOptions) {
       if (!prepared.ok) return prepared.response;
       const { serialized, mediaToPublish } = prepared;
 
+      // Locals capturados após o guard de configuração: preservam o estreitamento de
+      // tipo (`siteRepo`/`githubClient` não-undefined) dentro dos closures de
+      // instrumentação (`measureStage`) — o estreitamento de `options.x` não sobrevive
+      // a uma arrow function.
+      const siteRepo = options.siteRepo;
+      const githubClient = options.githubClient;
+
       const idioma = (serialized.validated.idioma as IdiomaConteudo | undefined) ?? 'pt-br';
       const relativePath = resolveContentRelativePath(parsedType.data, record.draft.slug, idioma);
       const branchName = `editorial/${parsedType.data}-${record.draft.slug}`;
@@ -977,7 +989,7 @@ export function createPublishRouter(options: PublishRouterOptions) {
 
       let commitSha: string;
       try {
-        ({ commitSha } = await options.siteRepo.commitAndPushBranch({
+        ({ commitSha } = await siteRepo.commitAndPushBranch({
           branchName,
           relativePath,
           fileContent: serialized.content,
@@ -1016,45 +1028,49 @@ export function createPublishRouter(options: PublishRouterOptions) {
         }
       }
 
-      const pr = await options.githubClient.createPullRequest({
-        title: `[CMS] ${parsedType.data}: ${record.draft.title}`,
-        head: branchName,
-        base: options.siteRepo.baseBranch,
-        body: [
-          `Publicação gerada pelo **Estude Marxismo CMS**.`,
-          ``,
-          `- **Coleção:** \`${parsedType.data}\``,
-          `- **Slug:** \`${record.draft.slug}\``,
-          `- **Arquivo:** \`${relativePath}\``,
-          `- **Commit:** \`${commitSha.slice(0, 7)}\``,
-          `- **Aprovado por:** ${actor.name} (\`${actor.email}\`)`,
-        ].join('\n'),
-      });
+      const pr = await measureStage(options.logger, 'pr_create', () =>
+        githubClient.createPullRequest({
+          title: `[CMS] ${parsedType.data}: ${record.draft.title}`,
+          head: branchName,
+          base: siteRepo.baseBranch,
+          body: [
+            `Publicação gerada pelo **Estude Marxismo CMS**.`,
+            ``,
+            `- **Coleção:** \`${parsedType.data}\``,
+            `- **Slug:** \`${record.draft.slug}\``,
+            `- **Arquivo:** \`${relativePath}\``,
+            `- **Commit:** \`${commitSha.slice(0, 7)}\``,
+            `- **Aprovado por:** ${actor.name} (\`${actor.email}\`)`,
+          ].join('\n'),
+        }),
+      );
 
       // Etapa 0.3 (#38) + Errata 2 (ADR-0010): o bookkeeping é gravado em UMA transação
       // (que reavalia a versão como 1ª instrução). `commitPublishBookkeeping` devolve a
       // resposta 409 STALE_DRAFT quando a revisão avançou durante o push (compensando o
       // PR/branch já criados) ou `null` quando o bookkeeping foi comitado.
-      const staleResponse = await commitPublishBookkeeping({
-        c,
-        db: options.db,
-        githubClient: options.githubClient,
-        siteRepo: options.siteRepo,
-        alert: options.alert,
-        logger: options.logger,
-        id,
-        itemId: record.item.id,
-        fromStatus: record.draft.status,
-        draftSlug: record.draft.slug,
-        pr,
-        relativePath,
-        branchName,
-        commitSha,
-        actor,
-        expectedVersion: publishVersion,
-        mediaToPublish,
-        variantFiles,
-      });
+      const staleResponse = await measureStage(options.logger, 'bookkeeping', () =>
+        commitPublishBookkeeping({
+          c,
+          db: options.db,
+          githubClient,
+          siteRepo,
+          alert: options.alert,
+          logger: options.logger,
+          id,
+          itemId: record.item.id,
+          fromStatus: record.draft.status,
+          draftSlug: record.draft.slug,
+          pr,
+          relativePath,
+          branchName,
+          commitSha,
+          actor,
+          expectedVersion: publishVersion,
+          mediaToPublish,
+          variantFiles,
+        }),
+      );
       if (staleResponse) return staleResponse;
 
       return c.json({
@@ -1080,6 +1096,8 @@ export function createPublishRouter(options: PublishRouterOptions) {
       });
     } finally {
       publishLock.release();
+      // Duração total do publish (qualquer desfecho) — instrumentação "Opção A".
+      logStage(options.logger, 'publish_total', publishStart);
     }
   });
 

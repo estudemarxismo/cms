@@ -13,6 +13,7 @@ import {
   RegistryAuthError,
   SiteRepoService,
   isRegistryAuthFailure,
+  resolveSiteDepsCacheDir,
   type SiteRepoCommandRunner,
 } from '../src/git/site-repo.js';
 import { createLogger } from '../src/observability/logger.js';
@@ -156,10 +157,12 @@ describe('Fix 17/12 — publish instala deps do site e roda `astro check` local 
       );
       expect(result.branchName).toBe('editorial/glossario-check-ok');
 
-      // `npm ci` no CLONE (repoPath), com devDeps forçadas e flags não-interativas.
+      // `npm ci` numa ENTRADA DE CACHE fora do clone (keyed pelo hash do lock),
+      // com devDeps forçadas e flags não-interativas.
       const install = record.find((call) => call.command === 'npm' && call.args[0] === 'ci');
       expect(install).toBeDefined();
-      expect(install?.cwd).toBe(fixture.cloneDir);
+      expect(install?.cwd).not.toBe(fixture.cloneDir);
+      expect(install?.cwd.startsWith(resolveSiteDepsCacheDir(fixture.cloneDir))).toBe(true);
       expect(install?.args).toEqual(
         expect.arrayContaining(['--no-audit', '--no-fund', '--ignore-scripts', '--include=dev']),
       );
@@ -175,8 +178,13 @@ describe('Fix 17/12 — publish instala deps do site e roda `astro check` local 
       expect(checkCwds[0]).not.toBe(fixture.cloneDir);
       expect(record.some((call) => call.command === 'npx')).toBe(false);
 
-      // O node_modules do clone permanece intacto (o link foi desfeito, não o alvo).
-      expect(existsSync(join(fixture.cloneDir, 'node_modules', 'astro', 'package.json'))).toBe(true);
+      // As deps vivem na entrada de cache (fora do clone); o clone fica sem node_modules.
+      expect(existsSync(join(fixture.cloneDir, 'node_modules', 'astro', 'package.json'))).toBe(
+        false,
+      );
+      expect(
+        existsSync(join(install!.cwd, 'node_modules', 'astro', 'package.json')),
+      ).toBe(true);
 
       // O commit chegou ao remoto com o arquivo escrito.
       const pushed = execFileSync(
@@ -667,21 +675,23 @@ describe('Fix P0b (17/12) — credencial do registry privado (GitHub Packages)',
   });
 
   it('warm das deps: com `npm ci` pulado (cache) a credencial NÃO é exercida; com install, é', async () => {
-    // (1) Deps já presentes no clone → install pulado → credentialExercised: false.
+    // (1) Deps já na entrada de cache (keyed pelo hash do lock) → install pulado.
     const cached = createSiteFixture();
+    const cachedRecord: RecordedCall[] = [];
     const cachedService = new SiteRepoService({
       repoPath: cached.cloneDir,
       remoteUrl: cached.bareDir,
       authEnv: { NODE_AUTH_TOKEN: TEST_REGISTRY_TOKEN },
-      commandRunner: fakeRunner({ record: [] }),
+      commandRunner: fakeRunner({ record: cachedRecord }),
     });
     try {
-      await cachedService.sync(); // clona o remoto antes de simular o cache de deps
-      installFakeNodeModules(cached.cloneDir);
+      // 1ª chamada instala (cache miss); a 2ª é cache hit → `npm ci` pulado.
+      await cachedService.ensureRuntimeDeps();
       expect(await cachedService.ensureRuntimeDeps()).toEqual({
         installed: true,
         credentialExercised: false,
       });
+      expect(cachedRecord.filter((call) => call.args[0] === 'ci')).toHaveLength(1);
     } finally {
       cached.cleanup();
     }

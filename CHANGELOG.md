@@ -112,6 +112,29 @@ CMS estiver em beta — ver
 
 <!-- Mudanças em funcionalidades existentes. -->
 
+- **Publish mais rápido — instrumentação por estágio + cache de deps do site keyed pelo
+  hash do lock ("Opção A", 18/12):** o preparo do commit no "Publicar via PR" passa a
+  (1) **medir cada estágio** e (2) **pular o `npm ci`** quando as deps do site já estão
+  instaladas para o `package-lock.json` atual. Novo módulo
+  `apps/api/src/observability/timing.ts` (`measureStage`/`logStage`) emite uma linha
+  estruturada `publish.stage { stage, ms }` por estágio (`worktree_add`, `deps_install`,
+  `astro_check`, `git_commit`, `git_push`, `repo_total`, `pr_create`, `bookkeeping`,
+  `publish_total`) — sem isso não há prova de ganho. As deps do site deixam de viver no
+  clone e passam a viver num **diretório persistente fora do clone**, keyed pelo
+  **sha256 do `package-lock.json`** (`computeSiteDepsKey`, 16 hex; default irmão do
+  clone, sobrescrevível por `SITE_DEPS_CACHE_DIR`, ex.: `/data/site-deps` no container):
+  mesmo lock → **cache hit** (skip do `npm ci`); lock novo → chave nova → **clean
+  install** (nunca deps obsoletas). O `npm ci` roda em `<cache>/<hash>` (com
+  `package.json`/`package-lock.json`/`.npmrc` copiados) e o `node_modules` resultante é
+  linkado ao worktree efêmero. **Decisão de validação:** o publish **não** roda build
+  completo — valida schema/tipos com `astro check` (`npm run check`); o **build PURO e o
+  deploy** são responsabilidade do **CI do PR** (o publish valida o que muda, o PR valida
+  o site inteiro). Os invariantes do publish **não mudam** (lease explícito, CAS/`STALE_DRAFT`,
+  single-flight, compensação S→P). Cobertura em `apps/api/tests/publish-deps-cache.test.ts`
+  (chave hit/miss, estrutura do cache, timing por estágio) e ajuste em
+  `apps/api/tests/astro-check-pipeline.test.ts`. Documentado em `docs/arquitetura-cms.md`
+  (§ Motor de publicação endurecido).
+
 - **Concorrência otimista no publish — `expectedVersion` obrigatório (ADR-0010a):**
   `POST /api/drafts/:id/publish` passou a **exigir corpo** com `{ "expectedVersion": <n> }`
   (a versão da revisão carregada na aba, `Draft.version` — o mesmo primitivo do CAS do save).

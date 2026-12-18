@@ -9,7 +9,7 @@ import { enforceProductionBoot, isE2EMockGithubActive } from './config/boot-guar
 import { createDatabase } from './db/client.js';
 import { createE2EMockGitHubClient } from './git/e2e-mock-github.js';
 import { createGitHubAppClient, createPackagesTokenProvider } from './git/github-app.js';
-import { SiteRepoService, resolveAstroCheckTimeoutMs } from './git/site-repo.js';
+import { SiteRepoService, resolveAstroCheckTimeoutMs, resolveSiteDepsCacheDir } from './git/site-repo.js';
 import { createAlertSink, resolveAlertMinIntervalMs } from './observability/alert.js';
 import { createLogger } from './observability/logger.js';
 
@@ -109,6 +109,10 @@ const siteRepo = new SiteRepoService({
       : undefined,
   logger: logger.child({ component: 'site-repo' }),
   astroCheckTimeoutMs: resolveAstroCheckTimeoutMs(),
+  // Cache de deps do site keyed pelo hash do `package-lock.json`, fora do clone
+  // (default: irmão do clone). Aponte `SITE_DEPS_CACHE_DIR` para um volume
+  // persistente no container (ex.: `/data/site-deps`).
+  siteDepsCacheDir: resolveSiteDepsCacheDir(siteRepoPath),
 });
 
 // Etapa 0.10 (#45)/Fix 17-12: `astro check` LIGADO por padrão. Desligado apenas
