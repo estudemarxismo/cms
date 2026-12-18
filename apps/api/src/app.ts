@@ -31,6 +31,7 @@ import { createRequestObservability } from './observability/middleware.js';
 import { createAuditRouter } from './routes/audit.js';
 import { createCatalogRouter } from './routes/catalog.js';
 import { createDraftsRouter } from './routes/drafts.js';
+import { createMaintenanceStateRouter } from './routes/maintenance.js';
 import { createMediaRouter } from './routes/media.js';
 import { createPagesRouter } from './routes/pages.js';
 import { createPublishRouter } from './routes/publish.js';
@@ -73,8 +74,9 @@ export interface CreateAppOptions {
  * boundary), endpoints públicos e os routers autenticados.
  *
  * Rotas públicas: `GET /api/health`, `GET /api/version`, `GET /api/meta`,
- * `GET /api/auth/config`, `POST /api/auth/logout`, `POST /api/auth/dev-login` e
- * `POST /api/webhooks/*`. Demais rotas passam pelo `createAuthMiddleware`.
+ * `GET /api/auth/config`, `POST /api/auth/logout`, `POST /api/auth/dev-login`,
+ * `POST /api/webhooks/*` e `GET /api/maintenance/state`. Demais rotas passam pelo
+ * `createAuthMiddleware`.
  *
  * @param options Dependências injetáveis (banco, verificador, site repo, logger, alert sink…).
  * @returns Instância `Hono<AppEnv>` pronta para `serve()`.
@@ -246,6 +248,13 @@ export function createApp(options: CreateAppOptions = {}) {
       permissions: ROLE_PERMISSIONS[user.role],
     });
   });
+
+  // Estado do modo manutenção para a página estática `/manutencao` do portal (issue
+  // #30-follow). PÚBLICO **por design**: expõe só o booleano `enabled` (`enabled: null`
+  // quando não configurado/CF inacessível) e **precisa** de política de *Bypass* no
+  // Cloudflare Access, como `/api/health` — senão o Access responde `302` e o script da
+  // página nunca lê o estado (ver `docs/arquitetura-cms.md` § Modo manutenção).
+  app.route('/api/maintenance', createMaintenanceStateRouter({ logger }));
 
   // Endpoints protegidos por Cloudflare Access JWT + RBAC no SQLite
   const authMiddleware = createAuthMiddleware({

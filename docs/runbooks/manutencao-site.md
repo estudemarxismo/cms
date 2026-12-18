@@ -32,6 +32,7 @@ manual do repo do site (`site/docs/DEPLOY_CLOUDFLARE.md` §3).
 | `POST /api/webmaster/maintenance/toggle` | Corpo `{ "enabled": true \| false, "confirm": true }`. **Somente `webmaster`** (escritor/revisor → `403 FORBIDDEN_ROLE`; anônimo → `401`). Responde o estado novo. Idempotente: pedir o estado atual devolve `changed: false` sem chamar a CF. |
 | `site_settings` (grupo `maintenance`) + `audit_logs` | Espelho local (`maintenance.enabled`) e trilha `maintenance.toggled` com `{ ruleId, from, to, changed }` (quem/quando). O espelho é **informativo** — quem manda é a Cloudflare. |
 | Área do Webmaster (UI) | Toggle com confirmação explícita e indicador de "manutenção ativa". |
+| `GET /api/maintenance/state` | Endpoint **público** (sem auth) que a página estática `/manutencao/` do portal consulta para saber se o site já voltou: `200 { enabled: true\|false, configured: true }`, `{ enabled: null, configured: false }` sem as envs, `{ enabled: null, configured: true, error: "cf_unreachable" }` em falha da CF (fail-open). `Cache-Control: 15 s` + CORS `*` (o portal é cross-origin). **Precisa de public path (*Bypass*) no Cloudflare Access**, como `/api/health` — sem ele o Access responde `302` e o redirect nunca acontece (issue #30-follow). |
 
 ### Variáveis de ambiente (runtime-only, app `estudemarxismo-cms` no Coolify)
 

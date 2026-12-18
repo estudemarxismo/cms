@@ -45,6 +45,19 @@ CMS estiver em beta — ver
   `502 CLOUDFLARE_API_ERROR`. Novo `apps/api/src/services/cloudflare-maintenance.ts` +
   `apps/api/src/routes/webmaster.ts`; testes em `apps/api/tests/webmaster-maintenance.test.ts`.
 
+- **Modo manutenção — endpoint público de estado (Issue #30-follow):** a página estática
+  [`/manutencao`](https://estudemarxismo.com.br/manutencao/) do portal passou a conseguir voltar
+  à raiz quando o site **não** está em manutenção. `GET /api/maintenance/state` é **público**
+  (sem autenticação; registrado ao lado de `/api/health`) e devolve **só o booleano**:
+  `{ enabled, configured: true }`, `{ enabled: null, configured: false }` sem as envs e
+  `{ enabled: null, configured: true, error: "cf_unreachable" }` quando a Cloudflare falha —
+  **sempre `200`** (fail-open; o cliente decide ficar na página), reutilizando
+  `CloudflareMaintenanceService.getState()`. `Cache-Control: public, max-age=15` e
+  `Access-Control-Allow-Origin: *` (o portal é cross-origin para o CMS); falha da CF sai como
+  linha `debug` (sem spam). Novo `apps/api/src/routes/maintenance.ts`; testes em
+  `apps/api/tests/maintenance-state.test.ts`. **@infra:** a rota precisa de public path
+  (*Bypass*) no Cloudflare Access, como `/api/health`.
+
 - **Backup automático do SQLite (Fase 4.1 / #16):** rotina de backup do banco
   operacional de ponta a ponta. `scripts/backup-sqlite.mjs` gera snapshots
   **consistentes** com a *online backup API* do `node:sqlite` (equivalente a

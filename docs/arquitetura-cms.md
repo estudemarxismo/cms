@@ -669,6 +669,39 @@ editar o painel da Cloudflare. A regra (*dynamic redirect*, fase
   (`apps/api/src/services/cloudflare-maintenance.ts`, testes em
   `apps/api/tests/webmaster-maintenance.test.ts`).
 
+#### Modo manutenção — endpoint público de estado (Issue #30-follow)
+
+A página [`/manutencao`](https://estudemarxismo.com.br/manutencao/) do portal é **estática**
+(Cloudflare Workers Static Assets) e não sabe o estado da regra na Cloudflare: quem tivesse o
+link salvo ficaria preso na tela mesmo **depois** de o site voltar ao ar. Para permitir o
+redirect de volta à raiz, o CMS expõe **um booleano** num endpoint **público** (sem
+autenticação), registrado ao lado de `/api/health` (`apps/api/src/routes/maintenance.ts`):
+
+| Método | Rota | Papel | Resposta (sempre `200`) |
+| :--- | :--- | :--- | :--- |
+| `GET` | `/api/maintenance/state` | **anônimo** | `{ enabled: true\|false, configured: true }` · `{ enabled: null, configured: false }` (sem envs) · `{ enabled: null, configured: true, error: "cf_unreachable" }` (CF falhou) |
+
+- **Fonte de verdade = Cloudflare**, como no `GET` autenticado: reutiliza
+  `CloudflareMaintenanceService.getState()` (lê o *entrypoint* e compara o `enabled` da regra de
+  `CLOUDFLARE_MAINTENANCE_RULE_ID`). O espelho em `site_settings` **não** é consultado.
+- **Fail-open:** se a Cloudflare não responder (rede/timeout/erro), a resposta é
+  `enabled: null` + `error: "cf_unreachable"` com **`200`** — nunca `502`/`503`. O cliente decide
+  ficar na página (a página `@fe` só redireciona com `enabled === false` estrito). Exceção
+  **inesperada** (bug) **não** é mascarada: sobe para o error boundary central → `500`.
+- **Só o booleano sai.** Token, `zone_id` e `rule_id` **nunca** aparecem na resposta (o
+  `rule_id`/`updated_at` que o `GET` autenticado devolve ficam de fora de propósito).
+- **Cache:** `Cache-Control: public, max-age=15` — absorve picos e mantém o redirect sensível ao
+  toggle (não cachear mais).
+- **CORS:** o consumidor é o portal público (`estudemarxismo.com.br`), **cross-origin** para o
+  CMS (`central.estudemarxismo.com.br`) → a resposta traz `Access-Control-Allow-Origin: *`
+  (GET anônimo, sem credenciais, dado público). É um *simple request* (`Accept`), sem preflight.
+- **Log:** a falha da CF é **estado previsto** dessa rota cacheada, não incidente — sai como uma
+  linha **`debug`** (`maintenance.state_unreachable`); sem spam em `warn`/`error`.
+- **Infra (@infra):** a rota precisa de **public path** (`Bypass`) no **Cloudflare Access**, como
+  `/api/health` e `/api/webhooks/github`. Sem o *Bypass*, o Access responde `302` para a tela de
+  login, o `fetch` da página recebe a página HTML (não o JSON) e o redirect **nunca** acontece.
+  Enquanto o host `central.estudemarxismo.com.br` exigir Access em `/api/*`, o gate fica inerte.
+
 #### Modo manutenção — UI na Área do Webmaster (`apps/web`)
 
 O painel **"Modo manutenção do site"** (`apps/web/src/components/WebmasterMaintenancePanel.tsx`)
