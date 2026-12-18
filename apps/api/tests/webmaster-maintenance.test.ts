@@ -6,6 +6,7 @@ import { auditLogs, siteSettings } from '../src/db/schema.js';
 import { createLogger } from '../src/observability/logger.js';
 import { MAINTENANCE_SETTING_KEY, MAINTENANCE_TOGGLE_ACTION } from '../src/routes/webmaster.js';
 import {
+  buildRuleUpdatePayload,
   CloudflareApiError,
   CloudflareMaintenanceService,
   MaintenanceNotConfiguredError,
@@ -26,12 +27,24 @@ const ENV_KEYS = ['CLOUDFLARE_API_TOKEN', 'CLOUDFLARE_ZONE_ID', 'CLOUDFLARE_MAIN
 
 const ORIGINAL_RULE = {
   id: RULE_ID,
+  version: '3',
   enabled: false,
   action: 'redirect',
+  description: 'Modo Manutenção (teste)',
+  ref: 'maintenance-redirect',
   expression: '(http.request.uri.path eq "/manutencao")',
   action_parameters: {
     from_value: { status_code: 302, target_url: { value: 'https://estudemarxismo.com.br/manutencao' } },
   },
+};
+
+const ORIGINAL_RULE_DEFINITION = {
+  enabled: false,
+  action: ORIGINAL_RULE.action,
+  description: ORIGINAL_RULE.description,
+  ref: ORIGINAL_RULE.ref,
+  expression: ORIGINAL_RULE.expression,
+  action_parameters: ORIGINAL_RULE.action_parameters,
 };
 
 function jsonResponse(payload: unknown, status = 200): Response {
@@ -43,15 +56,27 @@ function jsonResponse(payload: unknown, status = 200): Response {
 
 interface CloudflareMock {
   fetchFn: ReturnType<typeof vi.fn>;
-  state: { rulesetId: string; lastUpdated: string; rule: Record<string, unknown> };
+  state: {
+    rulesetId: string;
+    lastUpdated: string;
+    rule: Record<string, unknown>;
+    /** Corpos efetivamente enviados no `PATCH` (ordem de chegada). */
+    patchBodies: Record<string, unknown>[];
+  };
 }
 
-/** Cloudflare Rulesets API em memória: entrypoint GET + PATCH parcial da regra. */
+/**
+ * Cloudflare Rulesets API em memória, com a semântica **real** do `PATCH` de regra:
+ * o corpo **substitui a definição inteira** (campos omitidos somem) e um corpo sem
+ * `expression`/`action` é rejeitado com `400` — exatamente o que acontecia com o
+ * body parcial (`{ enabled }`) do P0.
+ */
 function createCloudflareMock(): CloudflareMock {
   const state = {
     rulesetId: RULESET_ID,
     lastUpdated: '2026-01-01T00:00:00Z',
-    rule: { ...ORIGINAL_RULE },
+    rule: JSON.parse(JSON.stringify({ ...ORIGINAL_RULE })) as Record<string, unknown>,
+    patchBodies: [] as Record<string, unknown>[],
   };
   const fetchFn = vi.fn(async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
     const url = String(input);
@@ -64,8 +89,20 @@ function createCloudflareMock(): CloudflareMock {
     }
     if (url.endsWith(`/rulesets/${state.rulesetId}/rules/${RULE_ID}`) && method === 'PATCH') {
       const body = JSON.parse(String(init?.body ?? '{}')) as Record<string, unknown>;
-      // Atualização parcial: só os campos enviados mudam (expression/action_parameters intactos).
-      state.rule = { ...state.rule, ...body };
+      state.patchBodies.push(body);
+      // A CF substitui a definição inteira: corpo incompleto é inválido.
+      if (typeof body.expression !== 'string' || body.expression.trim() === '' || typeof body.action !== 'string') {
+        return jsonResponse(
+          {
+            success: false,
+            errors: [
+              { code: 2011, message: 'rules[0] is invalid: expression and action are required' },
+            ],
+          },
+          400,
+        );
+      }
+      state.rule = { id: RULE_ID, version: '4', ...body };
       state.lastUpdated = '2026-01-02T00:00:00Z';
       return jsonResponse({ success: true, result: { ...state.rule, last_updated: state.lastUpdated } });
     }
@@ -204,7 +241,7 @@ describe('Issue #30 — Toggle de manutenção via Cloudflare Rulesets API', () 
     }
   });
 
-  it('webmaster liga e desliga preservando expression/action_parameters (PATCH só de enabled)', async () => {
+  it('(i) PATCH envia a definição COMPLETA da regra, só com `enabled` trocado (falharia com o body parcial)', async () => {
     configureCloudflare();
     const { fetchFn, state } = createCloudflareMock();
     vi.stubGlobal('fetch', fetchFn);
@@ -217,12 +254,33 @@ describe('Issue #30 — Toggle de manutenção via Cloudflare Rulesets API', () 
       expect(on.status).toBe(200);
       expect(await on.json()).toMatchObject({ enabled: true, ruleId: RULE_ID, configured: true });
 
-      // O PATCH enviou apenas { enabled: true }; regra preservada na "Cloudflare".
-      const patchCall = fetchFn.mock.calls.find((call) => (call[1] as RequestInit)?.method === 'PATCH');
-      expect(patchCall).toBeDefined();
-      expect(JSON.parse(String((patchCall![1] as RequestInit).body))).toEqual({ enabled: true });
-      expect(state.rule.expression).toBe(ORIGINAL_RULE.expression);
-      expect(state.rule.action_parameters).toEqual(ORIGINAL_RULE.action_parameters);
+      expect(state.patchBodies).toHaveLength(1);
+      // Corpo = definição inteira lida do entrypoint + `enabled` novo. A CF substitui
+      // a regra no PATCH, então `expression`/`action`/`action_parameters` TÊM de ir.
+      expect(state.patchBodies[0]).toEqual({ ...ORIGINAL_RULE_DEFINITION, enabled: true });
+      // Campos read-only não vão no corpo (a CF recusaria).
+      expect(state.patchBodies[0]).not.toHaveProperty('id');
+      expect(state.patchBodies[0]).not.toHaveProperty('version');
+      expect(state.patchBodies[0]).not.toHaveProperty('last_updated');
+
+      // A regra "na Cloudflare" continua íntegra, com o switch ligado.
+      expect(state.rule).toMatchObject({ ...ORIGINAL_RULE_DEFINITION, enabled: true });
+    } finally {
+      close();
+    }
+  });
+
+  it('(ii) on→off preserva expression/action_parameters nos dois sentidos', async () => {
+    configureCloudflare();
+    const { fetchFn, state } = createCloudflareMock();
+    vi.stubGlobal('fetch', fetchFn);
+    const { close, req } = setupApp();
+    try {
+      const on = await req(WEBMASTER, '/api/webmaster/maintenance/toggle', {
+        method: 'POST',
+        body: { enabled: true, confirm: true },
+      });
+      expect(on.status).toBe(200);
 
       const off = await req(WEBMASTER, '/api/webmaster/maintenance/toggle', {
         method: 'POST',
@@ -230,8 +288,11 @@ describe('Issue #30 — Toggle de manutenção via Cloudflare Rulesets API', () 
       });
       expect(off.status).toBe(200);
       expect(await off.json()).toMatchObject({ enabled: false, configured: true });
-      expect(state.rule.enabled).toBe(false);
-      expect(state.rule.expression).toBe(ORIGINAL_RULE.expression);
+
+      expect(state.patchBodies).toHaveLength(2);
+      expect(state.patchBodies[0]).toEqual({ ...ORIGINAL_RULE_DEFINITION, enabled: true });
+      expect(state.patchBodies[1]).toEqual({ ...ORIGINAL_RULE_DEFINITION, enabled: false });
+      expect(state.rule).toMatchObject({ ...ORIGINAL_RULE_DEFINITION, enabled: false });
     } finally {
       close();
     }
@@ -318,6 +379,41 @@ describe('Issue #30 — Toggle de manutenção via Cloudflare Rulesets API', () 
     }
   });
 
+  it('(iii) CF recusa o PATCH → 502 CLOUDFLARE_API_ERROR com cfCode/message e token redigido', async () => {
+    configureCloudflare();
+    const loggerLines: string[] = [];
+    const fetchFn = vi.fn(async (_input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
+      const method = (init?.method ?? 'GET').toUpperCase();
+      if (method === 'GET') {
+        return jsonResponse({
+          success: true,
+          result: { id: RULESET_ID, last_updated: '2026-01-01T00:00:00Z', rules: [{ ...ORIGINAL_RULE }] },
+        });
+      }
+      return jsonResponse(
+        { success: false, errors: [{ code: 10000, message: `Authentication error: token ${TOKEN} sem permissão` }] },
+        403,
+      );
+    });
+    vi.stubGlobal('fetch', fetchFn);
+    const { close, req } = setupApp(loggerLines);
+    try {
+      const res = await req(WEBMASTER, '/api/webmaster/maintenance/toggle', {
+        method: 'POST',
+        body: { enabled: true, confirm: true },
+      });
+      expect(res.status).toBe(502);
+      const body = (await res.json()) as { error: string; message: string; cfCode: number };
+      expect(body.error).toBe('CLOUDFLARE_API_ERROR');
+      expect(body.cfCode).toBe(10000);
+      expect(body.message).not.toContain(TOKEN);
+      expect(body.message).toContain('***');
+      expect(loggerLines.join('\n')).not.toContain(TOKEN);
+    } finally {
+      close();
+    }
+  });
+
   it('erro da Cloudflare → 502 CLOUDFLARE_API_ERROR com token redigido (resposta e log)', async () => {
     configureCloudflare();
     const loggerLines: string[] = [];
@@ -364,6 +460,25 @@ describe('Issue #30 — Toggle de manutenção via Cloudflare Rulesets API', () 
 });
 
 describe('Issue #30 — unidade do serviço Cloudflare', () => {
+  it('buildRuleUpdatePayload clona a definição inteira e troca só `enabled` (CF não faz patch parcial)', () => {
+    expect(buildRuleUpdatePayload({ ...ORIGINAL_RULE }, true)).toEqual({
+      ...ORIGINAL_RULE_DEFINITION,
+      enabled: true,
+    });
+    expect(buildRuleUpdatePayload({ ...ORIGINAL_RULE, logging: { enabled: false } }, false)).toEqual({
+      ...ORIGINAL_RULE_DEFINITION,
+      enabled: false,
+      logging: { enabled: false },
+    });
+  });
+
+  it('buildRuleUpdatePayload aborta quando a regra vem sem expression/action (não reescreve incompleta)', () => {
+    expect(() => buildRuleUpdatePayload({ id: RULE_ID, enabled: false }, true)).toThrow(CloudflareApiError);
+    expect(() =>
+      buildRuleUpdatePayload({ id: RULE_ID, expression: '', action: 'redirect', enabled: false }, true),
+    ).toThrow(CloudflareApiError);
+  });
+
   it('resolveMaintenanceConfig exige as três envs', () => {
     expect(resolveMaintenanceConfig({})).toBeNull();
     expect(resolveMaintenanceConfig({ CLOUDFLARE_API_TOKEN: 't', CLOUDFLARE_ZONE_ID: 'z' })).toBeNull();

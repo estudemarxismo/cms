@@ -7,11 +7,13 @@ manual do repo do site (`site/docs/DEPLOY_CLOUDFLARE.md` §3).
 
 > **O que o toggle faz (e o que ele NÃO faz).** Ele alterna **apenas o campo `enabled`** da regra de
 > *Single Redirect* que vive no *entrypoint* da fase `http_request_dynamic_redirect` da zona
-> `estudemarxismo.com.br`, via **Cloudflare Rulesets API**. O `PATCH` envia **só** `{ "enabled": … }`:
-> a `expression` e o `action_parameters` da regra (destino `https://estudemarxismo.com.br/manutencao/`,
-> status `302`) **nunca** são reescritos. Nada é publicado/reconstruído — o efeito na borda é imediato
-> (~1 s). O CMS **lê o estado real** da Cloudflare a cada leitura (não confia em espelho local) e a
-> fonte de verdade é sempre a regra na Cloudflare.
+> `estudemarxismo.com.br`, via **Cloudflare Rulesets API**. Como a CF **não faz patch parcial** — o
+> `PATCH …/rules/{rule_id}` **substitui a definição inteira** da regra —, o corpo enviado é a
+> definição **completa** lida do *entrypoint* (`expression`, `action`, `action_parameters`,
+> `description`, `ref`…) com **apenas** `enabled` trocado; nada é normalizado nem reordenado.
+> O efeito na borda é imediato (~1 s) e nada é publicado/reconstruído. O CMS **lê o estado real** da
+> Cloudflare a cada leitura (não confia em espelho local) e a fonte de verdade é sempre a regra na
+> Cloudflare.
 
 > **Disponibilidade.** O toggle entra em produção com a entrega da issue **#30** (API `@be` +
 > UI `@fe`). Enquanto ela não estiver no ar, `GET`/`POST /api/webmaster/maintenance*` respondem
@@ -25,7 +27,7 @@ manual do repo do site (`site/docs/DEPLOY_CLOUDFLARE.md` §3).
 | Peça | Papel |
 | :--- | :--- |
 | Regra *Single Redirect* na Cloudflare (fase `http_request_dynamic_redirect`) | Redireciona `estudemarxismo.com.br` e `www.` para `/manutencao/` (`302`). Exclui os subdomínios administrativos (`central.`), `/fonts/`, `/_astro/`, `/brand/`, `/favicon.svg`. É a **única** fonte de verdade do estado. |
-| `apps/api/src/services/cloudflare-maintenance.ts` | Cliente da Rulesets API: `GET …/phases/http_request_dynamic_redirect/entrypoint` (lê `enabled` real) + `PATCH …/rulesets/{ruleset_id}/rules/{rule_id}` (alterna só `enabled`). Timeout de 10 s; mensagens da Cloudflare passam por `redactSecrets` (o token **nunca** vai para log/resposta). |
+| `apps/api/src/services/cloudflare-maintenance.ts` | Cliente da Rulesets API: `GET …/phases/http_request_dynamic_redirect/entrypoint` (lê `enabled` real) + `PATCH …/rulesets/{ruleset_id}/rules/{rule_id}` com a **definição completa** da regra (`expression`/`action`/`action_parameters` intactos) e só `enabled` trocado — a CF **não** faz patch parcial. Timeout de 10 s; mensagens da Cloudflare passam por `redactSecrets` (o token **nunca** vai para log/resposta). |
 | `GET /api/webmaster/maintenance` | `200 { enabled, ruleId, updatedAt, configured: true }` · `200 { enabled: null, configured: false }` sem as envs · `502 CLOUDFLARE_API_ERROR` em falha da CF. Qualquer papel autenticado pode ler. |
 | `POST /api/webmaster/maintenance/toggle` | Corpo `{ "enabled": true \| false, "confirm": true }`. **Somente `webmaster`** (escritor/revisor → `403 FORBIDDEN_ROLE`; anônimo → `401`). Responde o estado novo. Idempotente: pedir o estado atual devolve `changed: false` sem chamar a CF. |
 | `site_settings` (grupo `maintenance`) + `audit_logs` | Espelho local (`maintenance.enabled`) e trilha `maintenance.toggled` com `{ ruleId, from, to, changed }` (quem/quando). O espelho é **informativo** — quem manda é a Cloudflare. |
@@ -162,18 +164,26 @@ No painel (Área do Webmaster), o indicador de manutenção deve mostrar o **est
 
 1. `estudemarxismo.com.br` → **Rules → Redirect Rules** → regra `Modo Manutenção` → **switch** da
    regra (efeito em ~1 s, sem rebuild).
-2. Alternativa por API (mesmo efeito do toggle):
+2. Alternativa por API (mesmo efeito do toggle) — **o corpo tem de ser a regra inteira**:
 
    ```bash
+   # 1) lê a regra do entrypoint e monta o corpo COMPLETO (sem os campos read-only)
+   RULE=$(curl -s -H "Authorization: Bearer $CLOUDFLARE_API_TOKEN" \
+     "https://api.cloudflare.com/client/v4/zones/$ZONE_ID/rulesets/phases/http_request_dynamic_redirect/entrypoint" \
+     | jq -c --arg id "$RULE_ID" '.result.rules[] | select(.id == $id) | del(.id, .version, .last_updated, .position)')
+
+   # 2) PATCH com a definição inteira, trocando SÓ enabled
    curl -s -X PATCH -H "Authorization: Bearer $CLOUDFLARE_API_TOKEN" \
      -H 'Content-Type: application/json' \
      "https://api.cloudflare.com/client/v4/zones/$ZONE_ID/rulesets/$RULESET_ID/rules/$RULE_ID" \
-     --data '{"enabled": true}' | jq '.result.enabled'
+     --data "$(printf '%s' "$RULE" | jq -c '.enabled = true')" | jq '.result.enabled'
    ```
 
-   ⚠️ Envie **apenas** `enabled`. Um `PUT` no ruleset inteiro (ou um `PATCH` com a regra completa)
-   sobrescreve `expression`/`action_parameters` — se a expressão for perdida, o site inteiro
-   (inclusive `central.`) passa a redirecionar.
+   ⚠️ **A CF não faz patch parcial:** `PATCH …/rules/{rule_id}` **substitui a definição
+   inteira** — `--data '{"enabled": true}'` **apaga** `expression`/`action`/`action_parameters`
+   (a CF recusa o corpo e a regra fica como estava; se passar, o site inteiro — inclusive
+   `central.` — passa a redirecionar). Sempre mande a regra completa. E **nunca** use `PUT`
+   no ruleset inteiro: ele reescreve **todas** as regras da fase.
 
 ### 3.3 Verificar que o estado é o esperado
 
@@ -232,9 +242,11 @@ Como diagnosticar e corrigir:
    - criar token: <https://developers.cloudflare.com/fundamentals/api/get-started/create-token/>
    - redirects via API: <https://developers.cloudflare.com/rules/url-forwarding/single-redirects/create-api/>
    - atualizar uma regra: <https://developers.cloudflare.com/ruleset-engine/rulesets-api/update-rule/>
-5. **Nunca** "conserte" migrando para `PUT /zones/{zone}/rulesets/{ruleset_id}` (sobrescreve a
-   expressão) nem para **Page Rules** (legado) nem para um Worker. O contrato do CMS é ler o
-   *entrypoint* e alternar **só** `enabled`.
+5. **Nunca** "conserte" migrando para `PUT /zones/{zone}/rulesets/{ruleset_id}` (sobrescreve
+   **todas** as regras da fase) nem para **Page Rules** (legado) nem para um Worker. O contrato do
+   CMS é ler o *entrypoint* e reenviar a regra **completa** com só `enabled` alterado — a CF **não**
+   faz patch parcial (um `PATCH` só com `enabled` apaga `expression`/`action_parameters`; sintoma:
+   `502 CLOUDFLARE_API_ERROR` e manutenção que não muda — foi o P0 do #30, corrigido em 18/12).
 
 ---
 
@@ -257,6 +269,15 @@ Como diagnosticar e corrigir:
   depois, o site inteiro voltou a `302 /manutencao/` sem deploy que explicasse. A hipótese registrada
   é **regra duplicada/legada** (ou rearme por Snippet/Worker). Antes de confiar no toggle, confirme
   que existe **uma única** regra gerando o `302` (§2.2).
+- **A CF não faz patch parcial (P0 do #30, 18/12/2026)** — o toggle enviava
+  `PATCH …/rules/{rule_id}` com **só** `{"enabled": …}`; como a CF **substitui a definição
+  inteira**, o corpo chegava sem `expression`/`action`/`action_parameters`, era recusado e o CMS
+  devolvia `502 CLOUDFLARE_API_ERROR` — a manutenção **não ligava nem desligava** (e a regra na
+  borda ficava intacta). Correção: `buildRuleUpdatePayload` reenvia a definição **completa** lida do
+  *entrypoint* trocando só `enabled` (read-only `id`/`version`/`last_updated` e `position` ficam de
+  fora; sem `expression`/`action` o serviço **aborta** em vez de reescrever). Se um `502` voltar com
+  essa assinatura, confira o corpo enviado antes de qualquer coisa — **não** mexa na regra no painel
+  pensando que ela foi corrompida: ela não foi escrita.
 - **Regras da Cloudflare não têm agendamento** — não existe "manutenção das 2h às 4h": o estado só
   muda por ação humana (painel ou toggle).
 - **O toggle não é um interruptor de build.** Ligar manutenção **não** impede o deploy do site: o

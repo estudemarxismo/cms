@@ -646,9 +646,17 @@ editar o painel da Cloudflare. A regra (*dynamic redirect*, fase
   (`GET /zones/{zone_id}/rulesets/phases/http_request_dynamic_redirect/entrypoint`),
   localiza a regra por `CLOUDFLARE_MAINTENANCE_RULE_ID` e devolve o estado corrente —
   o espelho em `site_settings` (grupo `maintenance`) serve só para trilha/inspeção.
-  O `POST` faz `PATCH /zones/{zone_id}/rulesets/{ruleset_id}/rules/{rule_id}` enviando
-  **apenas** `{ enabled }` (preserva `expression`/`action_parameters`); é idempotente
-  (repetir o estado atual não dispara `PATCH`).
+  O `POST` faz `PATCH /zones/{zone_id}/rulesets/{ruleset_id}/rules/{rule_id}` com a
+  **definição completa** da regra lida do *entrypoint* — `expression`, `action`,
+  `action_parameters`, `description`, `ref`… — e **apenas** `enabled` alterado. **A CF
+  não faz patch parcial:** o `PATCH` de regra substitui a definição inteira, então um
+  corpo só com `{ enabled }` apagava `expression`/`action`/`action_parameters` e a CF o
+  recusava (`502`, P0 do #30). `buildRuleUpdatePayload`
+  (`apps/api/src/services/cloudflare-maintenance.ts`) clona a regra fielmente (sem
+  normalizar/reordenar), descarta só os campos read-only (`id`, `version`,
+  `last_updated`) e `position` (o toggle nunca reordena) e **aborta** se a definição vier
+  sem `expression`/`action`. `PUT` no ruleset inteiro segue proibido (reescreveria todas
+  as regras da fase). O toggle é idempotente (repetir o estado atual não dispara `PATCH`).
 - **Trilha:** cada alternância grava `site_settings` (`maintenance.enabled`) e uma
   linha em `audit_logs` (`maintenance.toggled`, metadados `{ruleId, from, to, changed}`).
 - **Degradação graciosa:** as três envs (`CLOUDFLARE_API_TOKEN`, `CLOUDFLARE_ZONE_ID`,

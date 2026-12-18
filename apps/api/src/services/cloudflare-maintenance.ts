@@ -5,8 +5,17 @@
  * O "modo manutenção" do portal precisa ser ligado/desligado pelo webmaster **sem
  * editar a regra no painel da Cloudflare**. A regra vive numa *dynamic redirect rule*
  * (fase `http_request_dynamic_redirect`); o que muda é apenas o campo `enabled`.
- * Este serviço conversa com a Rulesets API (`GET` do *entrypoint* + `PATCH` da regra),
- * preservando `expression`/`action_parameters` intactos.
+ * Este serviço conversa com a Rulesets API (`GET` do *entrypoint* + `PATCH` da regra).
+ *
+ * ## ⚠️ A Cloudflare **não** faz patch parcial (P0 do #30)
+ * `PATCH /zones/{zone}/rulesets/{ruleset}/rules/{rule}` **substitui a definição
+ * inteira** da regra: campos omitidos no corpo **são apagados**, não preservados
+ * (doc oficial, *Update a rule in a ruleset*: "You must include all the rule fields
+ * that you want to be part of the new rule definition"). Enviar só `{ enabled }`
+ * zerava `expression`/`action`/`action_parameters` e a CF recusava o body inválido
+ * (502 no CMS, regra intacta na borda). Por isso {@link buildRuleUpdatePayload}
+ * clona a definição **completa** lida do *entrypoint* e altera apenas `enabled`.
+ * `PUT` no ruleset inteiro continua proibido: ele reescreve **todas** as regras da fase.
  *
  * ## Degradação graciosa
  * As credenciais são lidas **em runtime** (nunca no boot): sem
@@ -149,6 +158,49 @@ export interface CloudflareMaintenanceServiceOptions {
 }
 
 /**
+ * Campos que a Cloudflare **devolve** no `GET` do *entrypoint* mas não aceita no
+ * corpo do `PATCH` da regra (`id`/`version`/`last_updated` são read-only; `position`
+ * moveria a regra e não é nosso objetivo — o toggle nunca reordena o ruleset).
+ */
+const NON_WRITABLE_RULE_FIELDS: readonly string[] = ['id', 'version', 'last_updated', 'position'];
+
+/**
+ * Monta o corpo do `PATCH` da regra a partir da definição lida do *entrypoint*.
+ *
+ * **A Cloudflare não faz patch parcial**, então o corpo precisa ser a definição
+ * **completa** da regra (`expression`, `action`, `action_parameters`, `description`,
+ * `ref`, `logging`…) com apenas `enabled` trocado. A cópia é fiel: nenhum campo é
+ * normalizado, renomeado ou omitido — só os read-only são descartados.
+ *
+ * @param rule Definição da regra como veio do `GET …/entrypoint`.
+ * @param enabled Estado desejado (único campo alterado).
+ * @returns Corpo pronto para `JSON.stringify` (objeto completo + `enabled`).
+ * @throws {CloudflareApiError} se a regra vier sem `expression`/`action` (nunca
+ *   reescrever a regra com uma definição incompleta).
+ */
+export function buildRuleUpdatePayload(
+  rule: Record<string, unknown>,
+  enabled: boolean,
+): Record<string, unknown> {
+  const expression = rule.expression;
+  const action = rule.action;
+  if (typeof expression !== 'string' || expression.trim() === '' || typeof action !== 'string') {
+    throw new CloudflareApiError(
+      'A regra de manutenção veio do entrypoint sem `expression`/`action`: ' +
+        'abortando a escrita para não sobrescrever a regra da Cloudflare com uma definição incompleta.',
+      { status: null, cfCode: null },
+    );
+  }
+  const payload: Record<string, unknown> = {};
+  for (const [key, value] of Object.entries(rule)) {
+    if (NON_WRITABLE_RULE_FIELDS.includes(key)) continue;
+    payload[key] = value;
+  }
+  payload.enabled = enabled;
+  return payload;
+}
+
+/**
  * Cliente do toggle de manutenção sobre a Cloudflare Rulesets API.
  *
  * @example
@@ -156,7 +208,7 @@ export interface CloudflareMaintenanceServiceOptions {
  * const svc = new CloudflareMaintenanceService();
  * svc.isConfigured();               // false sem as 3 envs
  * await svc.getState();             // GET do entrypoint → { enabled, ruleId, updatedAt }
- * await svc.setEnabled(true);       // PATCH da regra (só `enabled`)
+ * await svc.setEnabled(true);       // PATCH da regra completa (só `enabled` muda)
  * ```
  */
 export class CloudflareMaintenanceService {
@@ -197,8 +249,9 @@ export class CloudflareMaintenanceService {
   }
 
   /**
-   * Alterna a regra para `enabled`, preservando `expression`/`action_parameters`
-   * (o `PATCH` envia **apenas** `{ enabled }`).
+   * Alterna a regra para `enabled` enviando a definição **completa** da regra
+   * (`expression`/`action`/`action_parameters` intactos) com apenas `enabled` trocado —
+   * a CF **não** faz patch parcial (ver {@link buildRuleUpdatePayload}).
    *
    * Idempotente: quando o estado atual já é o pedido, não dispara o `PATCH` e
    * devolve `changed: false`.
@@ -224,7 +277,7 @@ export class CloudflareMaintenanceService {
       };
     }
 
-    const patched = await this.patchRule(config, entrypoint.rulesetId, enabled);
+    const patched = await this.patchRule(config, entrypoint.rulesetId, rule, enabled);
     return {
       enabled,
       ruleId: config.ruleId,
@@ -264,14 +317,16 @@ export class CloudflareMaintenanceService {
   private async patchRule(
     config: CloudflareMaintenanceConfig,
     rulesetId: string,
+    rule: Record<string, unknown>,
     enabled: boolean,
   ): Promise<{ last_updated?: string }> {
     const path = `/zones/${config.zoneId}/rulesets/${rulesetId}/rules/${config.ruleId}`;
+    // Corpo COMPLETO: a CF substitui a definição inteira da regra no `PATCH`
+    // ("CF não faz patch parcial"), então mandar só `enabled` apagaria
+    // `expression`/`action`/`action_parameters`.
     const body = await this.request(config, path, {
       method: 'PATCH',
-      // Só `enabled`: a atualização é parcial por contrato — `expression` e
-      // `action_parameters` da regra permanecem intocados na Cloudflare.
-      body: JSON.stringify({ enabled }),
+      body: JSON.stringify(buildRuleUpdatePayload(rule, enabled)),
     });
     const result = asRecord(body.result);
     return { last_updated: typeof result?.last_updated === 'string' ? result.last_updated : undefined };

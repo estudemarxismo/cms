@@ -36,8 +36,8 @@ CMS estiver em beta — ver
   liga/desliga a manutenção do portal pelo CMS. `GET /api/webmaster/maintenance` lê o
   estado **real** da regra (entrypoint da fase `http_request_dynamic_redirect`) e
   `POST /api/webmaster/maintenance/toggle` (`{enabled, confirm:true}`, **só webmaster**)
-  faz `PATCH` enviando **apenas** `{enabled}` (preserva `expression`/`action_parameters`,
-  idempotente). Cada alternância grava `site_settings` (`maintenance.enabled`) e
+  faz `PATCH` com a **definição completa** da regra e **apenas** `enabled` alterado (a CF
+  não faz patch parcial — ver *Fixed*); é idempotente. Cada alternância grava `site_settings` (`maintenance.enabled`) e
   `audit_logs` (`maintenance.toggled`). As 3 envs (`CLOUDFLARE_API_TOKEN`,
   `CLOUDFLARE_ZONE_ID`, `CLOUDFLARE_MAINTENANCE_RULE_ID`) são lidas em runtime:
   ausentes → `GET {enabled:null,configured:false}` e `POST 503 MAINTENANCE_NOT_CONFIGURED`
@@ -289,6 +289,25 @@ CMS estiver em beta — ver
 ### Fixed
 
 <!-- Correções de bugs. -->
+
+- **Toggle de manutenção mandava `PATCH` parcial e a Cloudflare recusava** (P0 do #30,
+  18/12): `PATCH /zones/{zone}/rulesets/{ruleset}/rules/{rule_id}` **substitui a definição
+  inteira** da regra — campos omitidos no corpo são **apagados**, não preservados (doc
+  oficial: "You must include all the rule fields that you want to be part of the new rule
+  definition"). O serviço enviava só `{ enabled }`, então a CF recebia uma regra sem
+  `expression`/`action`/`action_parameters`: respondia erro, o CMS devolvia
+  `502 CLOUDFLARE_API_ERROR` e **a manutenção não ligava nem desligava**. Correção:
+  `buildRuleUpdatePayload` (em `apps/api/src/services/cloudflare-maintenance.ts`) clona a
+  definição **completa** lida do `GET …/entrypoint` (`expression`, `action`,
+  `action_parameters`, `description`, `ref`, `logging`…) e troca **apenas** `enabled`,
+  descartando só os campos read-only (`id`, `version`, `last_updated`) e `position` (o
+  toggle nunca reordena). Se a regra vier sem `expression`/`action` o serviço **aborta**
+  em vez de reescrever uma definição incompleta. `PUT` no ruleset inteiro segue proibido
+  (reescreveria todas as regras da fase). Cobertura em
+  `apps/api/tests/webmaster-maintenance.test.ts` (mock com a semântica real da CF —
+  substituição total + rejeição de corpo incompleto; os testes falham com o código antigo).
+  Runbook (`docs/runbooks/manutencao-site.md` §1, §3.2, §5) e
+  `docs/arquitetura-cms.md` § Modo manutenção corrigidos.
 
 - **Webhook de PR mesclado respondia `200` mas o rascunho não saía de "Em PR — aguardando
   merge"** (P0, 17/12 — entrega `95893608`, PR #54): a rota `POST /api/webhooks/github` é
