@@ -107,9 +107,11 @@ O histórico curado do CMS vive em [`../CHANGELOG.md`](../CHANGELOG.md), no form
 
 1. Faça a mudança de código/documentação.
 2. Rode o *bump* **sem** criar tag nem commit do npm — ele alinha raiz + `apps/api` + `apps/web`:
+
    ```bash
    npm version <patch|minor|major> --no-git-tag-version
    ```
+
 3. Atualize o `CHANGELOG.md` (bloco `[Unreleased]`).
 4. **Um único commit** carrega a mudança + os três `package.json` + `package-lock.json`
    (+ `CHANGELOG.md`), com a mensagem *Conventional Commits* correspondente.
