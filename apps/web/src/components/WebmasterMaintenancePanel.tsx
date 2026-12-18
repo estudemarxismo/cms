@@ -14,15 +14,41 @@ interface MaintenanceState {
   ruleId?: string;
 }
 
-/** Mensagem de erro do toggle/leitura + dica acionável opcional. */
+/** Mensagem de erro do toggle/leitura + dica acionável opcional + detalhe técnico. */
 interface MaintenanceErrorInfo {
   message: string;
   hint?: string;
+  /**
+   * Detalhe técnico secundário (ex.: a `message` real da Cloudflare + `cfCode`) para
+   * não esconder a causa atrás de um "502" genérico. Já vem redigido pelo backend.
+   */
+  detail?: string;
 }
 
 /** Passo a passo exibido quando o toggle não está configurado no ambiente. */
 const ENV_HINT =
   'Defina CLOUDFLARE_API_TOKEN, CLOUDFLARE_ZONE_ID e CLOUDFLARE_MAINTENANCE_RULE_ID no ambiente do CMS para habilitar o toggle.';
+
+/**
+ * Monta o detalhe técnico (pt-BR) de um erro `502 CLOUDFLARE_API_ERROR` a partir do
+ * corpo devolvido pela API: a `message` real da Cloudflare (já redigida como `***`
+ * pelo backend — o token nunca chega aqui) e, quando presente, o `cfCode` (ex.: o
+ * `20015` que o dono não viu durante o incidente). Devolve `undefined` quando não
+ * há nada legível a mostrar.
+ *
+ * @param error Erro normalizado da API (`ApiError`).
+ * @returns Linha de detalhe pronta para exibição, ou `undefined`.
+ */
+function describeCloudflareDetail(error: ApiError): string | undefined {
+  const parts: string[] = [];
+  const rawMessage = typeof error.message === 'string' ? error.message.trim() : '';
+  if (rawMessage) parts.push(rawMessage);
+  const cfCode = error.details?.cfCode;
+  if (typeof cfCode === 'number' && Number.isInteger(cfCode)) {
+    parts.push(`Código de erro da Cloudflare: ${cfCode}`);
+  }
+  return parts.length > 0 ? parts.join(' · ') : undefined;
+}
 
 /**
  * Traduz um erro do toggle/leitura para uma mensagem acionável em pt-BR, sem expor
@@ -48,7 +74,9 @@ function describeMaintenanceError(error: unknown): MaintenanceErrorInfo {
     return {
       message:
         'A Cloudflare não respondeu à mudança (falha de comunicação). O estado NÃO foi confirmado — verifique no painel da Cloudflare e tente novamente.',
-      hint: error.message,
+      // Mantém a manchete amigável e acrescenta a causa REAL (message/cfCode) como
+      // detalhe secundário — foi a ausência disso que escondeu o erro `20015` do dono.
+      detail: describeCloudflareDetail(error),
     };
   }
   if (error.status === 403) {
@@ -140,14 +168,21 @@ function MaintenanceSwitch({
 
 /** Banner persistente e acionável de erro do toggle. */
 function ToggleErrorNotice({ info }: { info: MaintenanceErrorInfo }) {
+  const detailId = 'maintenance-toggle-error-detail';
   return (
     <div
       role="alert"
       data-testid="maintenance-toggle-error"
+      aria-describedby={info.detail ? detailId : undefined}
       className="rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-950"
     >
       <p className="font-semibold">{info.message}</p>
       {info.hint && <p className="mt-1 text-xs text-red-900/90">{info.hint}</p>}
+      {info.detail && (
+        <p data-testid="maintenance-toggle-error-detail" id={detailId} className="mt-1 text-xs text-red-900/90">
+          <span className="font-medium">Detalhe da Cloudflare:</span> {info.detail}
+        </p>
+      )}
     </div>
   );
 }

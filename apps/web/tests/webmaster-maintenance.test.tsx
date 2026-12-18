@@ -180,6 +180,61 @@ describe('Issue #30 — Painel de modo manutenção na Área do Webmaster (RBAC,
     expect(within(panel).getByTestId('maintenance-toggle')).toBeEnabled();
   });
 
+  it('502 CLOUDFLARE_API_ERROR: mantém a mensagem amigável e expõe a message/cfCode reais da Cloudflare (sem vazar token)', async () => {
+    const webmaster = makeUser('webmaster');
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (url: string | URL, init?: RequestInit) => {
+        const s = String(url);
+        if (s === '/api/health') return mockJson({ status: 'ok' });
+        if (s === '/api/auth/config')
+          return mockJson({ mode: 'cloudflare', logoutUrl: '/cdn-cgi/access/logout' });
+        if (s === '/api/me')
+          return mockJson({ user: webmaster, permissions: ROLE_PERMISSIONS.webmaster });
+        if (s === '/api/webmaster/maintenance/toggle' && init?.method === 'POST') {
+          // Corpo real do backend: message já redigida como `***`, + cfCode.
+          return mockJson(
+            {
+              error: 'CLOUDFLARE_API_ERROR',
+              message: 'Ruleset update failed (token *** rejeitado).',
+              cfCode: 20015,
+            },
+            502,
+          );
+        }
+        if (s === '/api/webmaster/maintenance')
+          return mockJson({ enabled: false, configured: true, ruleId: 'rule-1' });
+        if (s.startsWith('/api/drafts')) return mockJson({ drafts: [] });
+        return mockJson({});
+      }),
+    );
+
+    render(<App />);
+    const nav = await screen.findByRole('navigation', { name: 'Navegação do CMS' });
+    const panel = await openWebmaster(nav);
+
+    fireEvent.click(within(panel).getByTestId('maintenance-toggle'));
+    fireEvent.click(
+      within(within(panel).getByTestId('maintenance-confirm')).getByTestId(
+        'maintenance-confirm-button',
+      ),
+    );
+
+    const alert = await within(panel).findByTestId('maintenance-toggle-error');
+    // A manchete amigável permanece; a causa REAL entra como detalhe secundário.
+    expect(alert).toHaveTextContent(/não respondeu à mudança/i);
+    expect(alert).toHaveTextContent(/20015/);
+    const detail = within(alert).getByTestId('maintenance-toggle-error-detail');
+    expect(detail).toHaveTextContent(/Ruleset update failed/i);
+    expect(alert).toHaveAttribute('aria-describedby', detail.id);
+    // O token nunca é exposto: o backend manda `***`, a UI não reintroduz o segredo.
+    expect(detail.textContent).toContain('***');
+    expect(detail.textContent).not.toContain('CLOUDFLARE_API_TOKEN');
+    // Nenhum estado foi alterado: continua "inativo" e o painel segue operável.
+    expect(within(panel).getByTestId('maintenance-status')).toHaveAttribute('data-enabled', 'false');
+    expect(within(panel).getByTestId('maintenance-toggle')).toBeEnabled();
+  });
+
   it('confirmação é cancelável: fecha sem disparar o POST', async () => {
     const webmaster = makeUser('webmaster');
     const toggleSpy = vi.fn();
