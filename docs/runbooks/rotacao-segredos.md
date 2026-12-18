@@ -36,6 +36,7 @@ App). Fase 6 / issue **#67**. Complementa [`github-app.md`](./github-app.md) (Ap
 | `GITHUB_WEBHOOK_SECRET` | Runtime **+** GitHub App | **Dois lados** | Webhook `401 INVALID_SIGNATURE` (secret divergente) ou `503` (ausente). |
 | `ALERT_WEBHOOK_URL` (+ `ALERT_TELEGRAM_CHAT_ID`) | Runtime **+** GitHub Actions secret | **Dois lados** | Alertas operacionais/CI param de chegar (best-effort; **não** derruba o CMS). |
 | `CLOUDFLARE_TUNNEL_TOKEN` | Runtime (serviço `cloudflared`) | CMS only | O túnel não sobe → painel fora do ar. |
+| `CLOUDFLARE_API_TOKEN` (toggle de manutenção, #30) | Runtime (Coolify env) | CMS only | O toggle de manutenção para de funcionar (`502 CLOUDFLARE_API_ERROR`); **o site não cai** — a regra na Cloudflare segue no estado em que está. |
 | `CF_ACCESS_AUD` / `CF_ACCESS_TEAM_DOMAIN` | Runtime | CMS only | `503 AUTH_MISCONFIGURED` / login quebra. |
 | `NODE_AUTH_TOKEN` (registry npm privado) | **Build** (CI/Docker) + GitHub Actions | **Dois lados** | `npm install`/build com `403` no `@estudemarxismo/shared`. |
 | `SHARED_PIN_GUARD_TOKEN` | GitHub Actions secret | CI only | Step do guard de pin falha. |
@@ -53,6 +54,9 @@ App). Fase 6 / issue **#67**. Complementa [`github-app.md`](./github-app.md) (Ap
 4. **`GITHUB_WEBHOOK_SECRET`** — troca em **dois lados** na mesma janela; deliveries no
    intervalo retornam `401` (aceitável, o `sync-pr` cobre).
 5. **`CLOUDFLARE_TUNNEL_TOKEN`** — recria o `cloudflared` (janela com painel offline curta).
+6. **`CLOUDFLARE_API_TOKEN`** (toggle de manutenção, #30) — sem janela quebrada: o token antigo
+   continua válido até você revogá-lo; crie o novo, troque no Coolify, reinicie e só então revogue o
+   antigo (§6). O site **não** cai se este token falhar.
 
 ---
 
@@ -125,6 +129,27 @@ App). Fase 6 / issue **#67**. Complementa [`github-app.md`](./github-app.md) (Ap
 
 ---
 
+## 6. Rotacionar `CLOUDFLARE_API_TOKEN` (toggle de manutenção, #30)
+
+O token do toggle de manutenção vive **em um único lugar** (Coolify env, runtime-only) e só é usado
+para ler/alternar a regra de redirect da zona. Passo a passo completo, incluindo a criação do token
+no painel da Cloudflare (permissão **Zone → Dynamic URL Redirects → Edit**, zona
+`estudemarxismo.com.br`) e a descoberta de `CLOUDFLARE_ZONE_ID`/`CLOUDFLARE_MAINTENANCE_RULE_ID`:
+[`manutencao-site.md`](./manutencao-site.md) §2 e §4.
+
+1. **Cloudflare:** crie um token **novo** com a mesma política (o antigo continua valendo).
+2. **Coolify:** atualize `CLOUDFLARE_API_TOKEN` (runtime-only; nunca build) → **Restart**/**Redeploy**.
+3. **Verifique:** `printenv` mascarado + `GET /api/webmaster/maintenance` (não pode vir
+   `503 MAINTENANCE_NOT_CONFIGURED`/`502 CLOUDFLARE_API_ERROR`) — `manutencao-site.md` §2.4.
+4. **Revogue o antigo** na Cloudflare e registre a data da rotação (o token tem TTL — anote o
+   vencimento no card da issue).
+
+> **Rollback:** recole o token anterior no Coolify e reinicie — ele ainda existe até o passo 4.
+> Uma falha de token **não** derruba o site: a regra de manutenção permanece no estado em que está;
+> só o toggle para de responder.
+
+---
+
 ## Verificação pós-rotação (checklist)
 
 ```bash
@@ -135,6 +160,7 @@ curl -fsS https://central.estudemarxismo.com.br/api/version | jq .
 # 3) Webhook aceita a assinatura nova (202, não 401/503) — ver github-app.md §4
 # 4) Canal de alerta entrega — ver runbook-observabilidade.md §3.2
 # 5) Publish de teste abre PR (prova a chave do App) — ver github-app.md §5
+# 6) Toggle de manutenção responde o estado real (não 503/502) — ver manutencao-site.md §2.4
 ```
 
 - `/api/health` → `status: "ok"`; `wal.journalMode == "wal"`; `migrations.pending == []`.
@@ -169,4 +195,4 @@ curl -fsS https://central.estudemarxismo.com.br/api/version | jq .
 `apps/api/src/auth/cloudflare-access.ts:24`, `apps/api/src/auth/middleware.ts:21`,
 `apps/api/src/observability/alert.ts:141`, `apps/api/src/routes/webhooks.ts:76`,
 `apps/api/src/index.ts:48`, `:50`, `:100`, `Dockerfile:13`, `.github/workflows/ci.yml:24`,
-`:42`, `:83`, `docs/runbook-observabilidade.md`.
+`:42`, `:83`, `docs/runbook-observabilidade.md`, `docs/runbooks/manutencao-site.md` (§6).
