@@ -204,9 +204,19 @@ curl -s -o /dev/null -w 'central: %{http_code}\n' https://central.estudemarxismo
 
 ## 4. Rotação do token (e expiração)
 
-Rotacione **antes** do vencimento anotado em §2.1 (recomendado: 1 ano → anote a data no card/issue)
-e imediatamente se houver suspeita de vazamento. O token só existe em **um** lugar (Coolify env), o
-que torna a rotação de janela única:
+### 4.1 Token em uso (registro — atualize aqui a cada rotação)
+
+| Campo | Valor |
+| :--- | :--- |
+| Nome no painel da Cloudflare | `cms-maintenance-toggle` |
+| Escopo | **Zone** → *Dynamic URL Redirects* → **Edit**, zona `estudemarxismo.com.br` |
+| Criado em | 18/12/2026 (pelo dono, §2.1) |
+| **Expira em** | **18/12/2027** (TTL 1 ano) |
+| Onde vive | Coolify env `CLOUDFLARE_API_TOKEN` (runtime-only) — em nenhum outro lugar |
+| Rotação registrada | *(vazio — preencha data + quem no próximo giro)* |
+
+Rotacione **antes** do vencimento anotado em §4.1 e imediatamente se houver suspeita de vazamento.
+O token só existe em **um** lugar (Coolify env), o que torna a rotação de janela única:
 
 1. **Cloudflare:** crie um token **novo** com exatamente a mesma política de §2.1 (o antigo continua
    valendo — não há janela quebrada). Só depois de validar, **Delete** o antigo em *API Tokens*.
