@@ -661,6 +661,27 @@ editar o painel da Cloudflare. A regra (*dynamic redirect*, fase
   (`apps/api/src/services/cloudflare-maintenance.ts`, testes em
   `apps/api/tests/webmaster-maintenance.test.ts`).
 
+#### Modo manutenção — UI na Área do Webmaster (`apps/web`)
+
+O painel **"Modo manutenção do site"** (`apps/web/src/components/WebmasterMaintenancePanel.tsx`)
+vive na **Área do Webmaster** (`App.tsx`, seção `webmaster`) e só é renderizado para
+`permissions.canManageWebmaster` (defesa em profundidade — o `POST` já é webmaster-only no
+backend). Ele:
+
+- exibe o **estado real** lido de `GET /api/webmaster/maintenance`: **"ATIVO"** (destaque
+  vermelho/âmbar + `ShieldAlert`) vs. **"inativo"** (`ShieldCheck`), e **"não configurado"**
+  quando `configured:false` — com a instrução das envs `CLOUDFLARE_*` e **sem** quebrar a tela;
+- aplica a mudança **somente após confirmação inline** (`InlineConfirm` banner), avisando que
+  todo o portal público passará a redirecionar para `/manutencao`;
+- **relê** o `GET` após o `POST` do toggle (nunca assume o estado otimista: a fonte de verdade é
+  a regra na Cloudflare) e dá feedback por `Toast` + banner persistente acionável em `503
+  MAINTENANCE_NOT_CONFIGURED` (com o `hint`) e `502 CLOUDFLARE_API_ERROR`.
+
+Métodos do cliente tipado: `cmsApi.getMaintenance()` / `cmsApi.toggleMaintenance(enabled)` em
+`apps/web/src/lib/api.ts`. Testes RTL em
+`apps/web/tests/webmaster-maintenance.test.tsx` (RBAC, estado real, confirmação cancelável,
+503 sem quebrar).
+
 ---
 
 ## 5. Roadmap de Execução em Fases

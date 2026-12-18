@@ -593,6 +593,29 @@ export const cmsApi = {
   getSiteContent: (type: ContentType, slug: string) =>
     requestJson<{ entry: SiteContentEntry }>(`/api/site/content/${type}/${encodeURIComponent(slug)}`),
 
+  /**
+   * Lê o estado REAL do modo manutenção (`GET /api/webmaster/maintenance`).
+   *
+   * A fonte de verdade é a regra na Cloudflare: `configured: false` (sem as envs)
+   * devolve `{ enabled: null, configured: false }` sem erro; quando configurado,
+   * `enabled` reflete a regra no ar. Erros 502/503 viram `ApiError` (com `hint`/`cfCode`).
+   */
+  getMaintenance: () =>
+    requestJson<{ enabled: boolean | null; configured: boolean; ruleId?: string }>(
+      '/api/webmaster/maintenance',
+    ),
+  /**
+   * Alterna o modo manutenção (`POST /api/webmaster/maintenance/toggle`, webmaster-only).
+   *
+   * `confirm: true` é exigido pelo contrato da rota. Devolve o estado novo; o
+   * chamador deve **reler** `getMaintenance()` para exibir o estado real (sem otimismo cego).
+   */
+  toggleMaintenance: (enabled: boolean) =>
+    requestJson<{ enabled: boolean; configured: boolean; ruleId?: string; updatedAt?: string }>(
+      '/api/webmaster/maintenance/toggle',
+      { method: 'POST', body: JSON.stringify({ enabled, confirm: true }) },
+    ),
+
   listMedia: (params?: {
     kind?: MediaKind | 'all';
     q?: string;

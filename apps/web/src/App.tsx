@@ -53,6 +53,7 @@ import {
   buildDescribedBy,
 } from './components/forms/index.js';
 import { ToastProvider, useToast } from './components/ToastProvider.js';
+import { WebmasterMaintenancePanel } from './components/WebmasterMaintenancePanel.js';
 import { PublishFeedbackBanner, PublishProgressBanner } from './components/SiteCatalogFeedback.js';
 import { ApiError, DRAFTS_PAGE_SIZE, cmsApi, describePublishError, onAuthFailure, resolvePublishExpectedVersion, type DraftListItem } from './lib/api.js';
 import {
@@ -1255,8 +1256,8 @@ function AppShell() {
             />
           </DeferredBoundary>
         ) : activeSection === 'webmaster' && permissions.canManageWebmaster ? (
-          <section className="cms-card p-6">
-            <div className="mb-5 border-b border-[var(--border-hairline)] pb-4">
+          <section className="cms-card space-y-5 p-6">
+            <div className="border-b border-[var(--border-hairline)] pb-4">
               <p className="font-mono text-xs uppercase tracking-wider text-[var(--accent)]">
                 Estrutura do Portal
               </p>
@@ -1266,6 +1267,8 @@ function AppShell() {
                 menus de navegação, categorias e FAQ.
               </p>
             </div>
+            {/* Issue #30 — toggle de modo manutenção do portal (estado real + confirmação). */}
+            <WebmasterMaintenancePanel canManage={permissions.canManageWebmaster} />
             <ul className="grid gap-3 sm:grid-cols-2">
               {WEBMASTER_AREAS.map((area) => (
                 <li
