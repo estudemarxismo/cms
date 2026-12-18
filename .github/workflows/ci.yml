@@ -105,11 +105,16 @@ jobs:
             -d "{\"service\":\"estudemarxismo-cms\",\"level\":\"error\",\"event\":\"ci.failure\",\"code\":\"CI_FAILURE\",\"summary\":\"CI falhou: ${GITHUB_WORKFLOW} / ${GITHUB_JOB} (${SHORT_SHA})\",\"url\":\"${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}\",\"text\":\"🚨 CI CMS falhou: ${GITHUB_WORKFLOW} / ${GITHUB_JOB} (${SHORT_SHA})\\n${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}\",\"ts\":\"${TS}\"}"
 
   # Issue #53 — E2E do fluxo editorial (Playwright + axe-core). Job separado
-  # porque instala Chromium e sobe API+Vite; só roda se `quality` passar.
+  # porque instala Chromium e sobe API+Vite.
+  #
+  # Runtime (otimização 18/12): SEM `needs: quality` — o E2E não consome nenhum
+  # artefato do job `quality` (faz o próprio `npm ci` e sobe ambiente descartável),
+  # então rodar em PARALELO reduz a parede de tempo de ~3,7 min para ~2,5 min
+  # (o antigo `needs: quality` somava as duas durações). O portão de deploy não
+  # afrouxa: ambos continuam obrigatórios para a conclusão verde do workflow.
   e2e:
     name: E2E editorial (Playwright + axe-core)
     runs-on: ubuntu-latest
-    needs: quality
     timeout-minutes: 20
     permissions:
       contents: read
