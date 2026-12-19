@@ -109,3 +109,41 @@ code-splitting dos editores pesados (ADR-0006).
 - Aprovar o escopo desta entrega: fundação (dispatcher + `StructureEditor` + trilhas
   de ponta a ponta), com publicação via PR no editor estruturado ficando para a issue
   do editor definitivo.
+
+---
+
+## 8. Emenda — editores estruturados por coleção (19/12/2026, #48)
+
+A issue #48 (Fase 2.4.1) trouxe o **glossário** para o caminho estruturado e revelou
+duas coisas que a fundação não previa: coleções do site **não são só JSON** e o
+descritor não sabia nada sobre o *nome* da coleção nem sobre o campo de título.
+
+**Decisões:**
+
+1. **`StructureSpec` ganhou metadados de coleção.** O shell deixou de ser "o editor de
+   trilhas": `label` (nome humano no breadcrumb), `titleKey` (chave do título no
+   payload — `titulo`/`termo`) e `ariaLabel` vêm do descritor. Nenhuma condicional por
+   `targetType` no shell.
+2. **Corpo MDX pelo descritor (`body`).** `glossario` é formato **`mdx`** no site
+   (`SITE_CONTENT_FORMAT`): o *desenvolvimento* do verbete **não** é um campo do
+   frontmatter, é o corpo do arquivo (`draft.bodyMdx`). O descritor declara rótulo,
+   ajuda, obrigatoriedade (regra de UX), linhas e as chaves usadas na
+   **pré-visualização** (`MdxPreview`, carregado por `lazy` + `DeferredBoundary`;
+   nenhum player/renderizador paralelo). O corpo entra na *guarda de saída* (junto do
+   payload) e é enviado em `POST/PATCH /api/drafts`.
+3. **Serialização `.md` é a do fluxo existente** (`apps/api/src/git/serializer.ts`):
+   `validateSiteContentPayload` → frontmatter YAML + corpo MDX → `status: publicado`
+   (`applySiteLifecycleStatus`). Nada de serializador novo. Verificado ponta a ponta
+   em `apps/api/tests/publish-site-status.test.ts`.
+4. **Erros por item de `tags` passaram a ser visíveis.** `fieldMessages()` agrega
+   `relacionados.0`, `conceitos_chave.1` etc. ao campo, no inline e no
+   `ValidationSummary` — antes o save era bloqueado sem apontar onde estava o erro.
+5. **`glossario` roteia para `structured`** (`resolveDraftEditorKind`); `timeline` e as
+   áreas do webmaster seguem em `unsupported`.
+
+**Pendência registrada (fora do escopo desta issue, pacote `shared`).** `glossario`
+serializa como `.mdx` (`resolveContentRelativePath` + `SITE_CONTENT_FORMAT`), enquanto
+os verbetes legados do site são `.md` (o loader aceita `**/*.{md,mdx}`). Criar um
+verbete novo funciona; **atualizar** um verbete que já existe como `.md` grava um
+`.mdx` irmão com o mesmo id canônico — o `astro check` barraria o PR. Corrigir exige
+mudar `resolveContentRelativePath` no `@estudemarxismo/shared` (release próprio).
