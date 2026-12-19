@@ -723,6 +723,61 @@ Métodos do cliente tipado: `cmsApi.getMaintenance()` / `cmsApi.toggleMaintenanc
 `apps/web/tests/webmaster-maintenance.test.tsx` (RBAC, estado real, confirmação cancelável,
 503 sem quebrar).
 
+#### CRUD + workflow da estrutura do site (Issue #51 / ADR-0012)
+
+As tabelas normalizadas de estrutura do site — `navigation_menus`/`navigation_items`,
+`faq_groups`/`faq_items` e `site_settings` — deixam de ser órfãs e ganham **CRUD +
+workflow por linha + auditoria** em `apps/api/src/routes/webmaster-structure.ts`
+(montado em `/api/webmaster`, ao lado do router de manutenção). **Leitura:** qualquer
+papel autenticado; **escrita e transições:** apenas `webmaster` (escritor/revisor → `403`,
+anônimo → `401`).
+
+| Método | Rota | Papel | Resumo |
+| :--- | :--- | :--- | :--- |
+| `GET` | `/api/webmaster/navigation/menus` | autenticado | lista menus (`?includeDeleted=true`) |
+| `POST` / `PATCH` / `DELETE` | `/api/webmaster/navigation/menus[/:id]` | `webmaster` | cria/atualiza/soft-deleta menu (409 se código duplicado ou com itens ativos) |
+| `GET` | `/api/webmaster/navigation/items` | autenticado | lista itens (`?menuId=`, `?includeDeleted=true`) |
+| `POST` / `PATCH` / `DELETE` | `/api/webmaster/navigation/items[/:id]` | `webmaster` | CRUD do item (400 se apontar para página **e** conteúdo; 409 se tiver subitens) |
+| `POST` | `/api/webmaster/navigation/items/:id/status` | `webmaster` | transição de `workflow_status` |
+| `GET` | `/api/webmaster/faq/groups` · `/faq/items` | autenticado | listas (`?groupId=`, `?includeDeleted=true`) |
+| `POST` / `PATCH` / `DELETE` | `/api/webmaster/faq/groups[/:id]` | `webmaster` | CRUD do grupo (409 se slug duplicado ou com perguntas) |
+| `POST` / `PATCH` / `DELETE` | `/api/webmaster/faq/items[/:id]` | `webmaster` | CRUD da pergunta |
+| `POST` | `/api/webmaster/faq/groups/:id/status` · `/faq/items/:id/status` | `webmaster` | transição de `workflow_status` |
+| `GET` | `/api/webmaster/settings` | autenticado | lista (`?group=`, `?includeArchived=true`) |
+| `GET` / `PUT` / `DELETE` | `/api/webmaster/settings/:key` | `GET` autenticado; `PUT`/`DELETE` `webmaster` | lê/upsert/arquiva configuração |
+| `POST` | `/api/webmaster/settings/:key/status` | `webmaster` | transição de `workflow_status` |
+
+- **Workflow por linha (ADR-0012).** Cada uma das 4 tabelas ganhou
+  `workflow_status TEXT NOT NULL DEFAULT 'draft'` (migração `0010`), com o **enum
+  canônico** de `EDITORIAL_STATUSES` (`draft`, `in_review`, `changes_requested`,
+  `pr_open`, `published`, `archived`). As transições derivam da máquina de estados
+  única (#39, `ALLOWED_STATUS_TRANSITIONS`), **exceto** que, enquanto a estrutura não
+  for serializada para o site (#12–#14), alcançar `pr_open`/`published` é **bloqueado**
+  (`403 FORBIDDEN_TRANSITION`) — evita status "mentiroso". Permitidas em #51:
+  `draft ↔ in_review`, `in_review → changes_requested`, `in_review → archived`,
+  `changes_requested → in_review`, `archived → draft`.
+- **Auditoria.** Toda escrita grava `audit_logs` (imutável) com ação
+  `webmaster.<entidade>.<created|updated|deleted|workflow_status_changed>` e metadados
+  (`{ fromStatus, toStatus, note? }` na transição). **`revision_events` não é usada**
+  (é a timeline de `content_revision`/`page_revision`, com o invariante Arc) — a timeline
+  de um item estrutural é uma consulta a `audit_logs` por `(entity_type, entity_id)`.
+- **`site_settings` (exceção de forma).** Sem soft-delete: `archived` é o **estado
+  terminal** (o `DELETE` arquiva; a linha permanece para auditoria e some da listagem
+  default). O grupo `maintenance` é **gerido pelo toggle** (`/api/webmaster/maintenance/toggle`)
+  — tentar criá-lo/alterá-lo por aqui devolve `409 SETTING_MANAGED_ELSEWHERE`.
+- **`faq_items.is_published` removida** pela migração `0010` (era fonte duplicada de
+  verdade): `workflow_status` é a fonte única do ciclo de vida.
+- **Serialização para o site / publish via PR** (escrever `navigation.ts`,
+  `SiteFooter.astro`, FAQ…) é escopo das issues **#12–#14** — este card entrega só o
+  estado editorial + auditoria. A estrutura hoje ainda é roteada como payload de
+  `page_revision` por `/api/drafts`; a reconciliação dos dois caminhos é dívida
+  declarada de #12–#14.
+- **Contrato de erro:** `400 VALIDATION_ERROR` (Zod inline, `{ issues }`), `403`
+  (`FORBIDDEN_ROLE` / `FORBIDDEN_TRANSITION`), `404` (`*_NOT_FOUND`), `409`
+  (`*_ALREADY_EXISTS` / `*_IN_USE` / `SETTING_MANAGED_ELSEWHERE` / `SETTING_ALREADY_ARCHIVED`).
+- **Testes:** `apps/api/tests/webmaster-structure.test.ts` (migração, RBAC, CRUD,
+  workflow + audit, validação de `site_settings`).
+
 ---
 
 ## 5. Roadmap de Execução em Fases

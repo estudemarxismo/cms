@@ -39,6 +39,7 @@ import { createSiteContentRouter } from './routes/site-content.js';
 import { createUsersRouter } from './routes/users.js';
 import { createWebhooksRouter } from './routes/webhooks.js';
 import { createWebmasterRouter } from './routes/webmaster.js';
+import { createWebmasterStructureRouter } from './routes/webmaster-structure.js';
 import type { AppEnv } from './types.js';
 import { buildVersionInfo } from './version.js';
 
@@ -83,7 +84,7 @@ export interface CreateAppOptions {
  * @example
  * ```ts
  * GET /api/health  → 200 { "status":"ok", "checks":{ "db":{…}, "wal":{…} } }
- * GET /api/version → 200 { "version":"0.2.0", "commit":"1577e3d", "env":"production" }
+ * GET /api/version → 200 { "version":"0.3.0", "commit":"1577e3d", "env":"production" }
  * ```
  */
 export function createApp(options: CreateAppOptions = {}) {
@@ -312,6 +313,7 @@ export function createApp(options: CreateAppOptions = {}) {
   app.route('/api/catalog', createCatalogRouter(db));
   app.route('/api/pages', createPagesRouter(db));
   app.route('/api/webmaster', createWebmasterRouter({ db, logger }));
+  app.route('/api/webmaster', createWebmasterStructureRouter(db));
 
   // Webhook GitHub → CMS (Issue #45). PÚBLICO (sem Cloudflare Access): a origem é
   // validada por assinatura HMAC-SHA256 do próprio GitHub.

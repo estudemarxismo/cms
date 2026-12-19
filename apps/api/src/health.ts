@@ -15,7 +15,7 @@
  * {
  *   "status": "ok" | "degraded",
  *   "service": "estudemarxismo-cms",
- *   "version": "0.2.0",
+ *   "version": "0.3.0",
  *   "timestamp": "2026-12-16T…Z",
  *   "checks": { "db": {…}, "wal": {…}, "migrations": {…}, "repo": {…} }
  * }

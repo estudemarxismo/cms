@@ -8,7 +8,7 @@
  *
  * ## Contrato (público, não sensível)
  * ```json
- * { "version": "0.2.0", "commit": "1577e3d", "builtAt": "2026-12-16T15:42:00.000Z", "env": "production" }
+ * { "version": "0.3.0", "commit": "1577e3d", "builtAt": "2026-12-16T15:42:00.000Z", "env": "production" }
  * ```
  *
  * ## Decisão: por que `commit` é público
@@ -115,7 +115,7 @@ export function resolveRuntimeEnv(raw?: string): RuntimeEnv {
  * @example
  * ```ts
  * buildVersionInfo({ APP_COMMIT_SHA: '1577e3d9f…' });
- * // → { version: '0.2.0', commit: '1577e3d', builtAt: null, env: 'development' }
+ * // → { version: '0.3.0', commit: '1577e3d', builtAt: null, env: 'development' }
  * ```
  */
 export function buildVersionInfo(source: VersionEnvSource = process.env): VersionInfo {

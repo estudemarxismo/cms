@@ -28,9 +28,9 @@ describe('Issue #64 — resolução dos metadados de versão', () => {
   it('usa APP_VERSION quando presente e cai no package.json quando ausente', () => {
     expect(resolveVersion('2.3.4')).toBe('2.3.4');
     expect(resolveVersion('  2.3.4  ')).toBe('2.3.4');
-    // Sem env → versão do package.json do pacote da API (0.2.0).
-    expect(resolveVersion(undefined)).toBe('0.2.0');
-    expect(resolveVersion('')).toBe('0.2.0');
+    // Sem env → versão do package.json do pacote da API (0.3.0).
+    expect(resolveVersion(undefined)).toBe('0.3.0');
+    expect(resolveVersion('')).toBe('0.3.0');
   });
 
   it('recorta o SHA para 7 hex e rejeita valores inválidos com null', () => {
@@ -82,7 +82,7 @@ describe('Issue #64 — resolução dos metadados de versão', () => {
     expect(info.commit).toBeNull();
     expect(info.builtAt).toBeNull();
     expect(info.env).toBe('development');
-    expect(info.version).toBe('0.2.0');
+    expect(info.version).toBe('0.3.0');
   });
 });
 
@@ -117,7 +117,7 @@ describe('Issue #64 — rota GET /api/version', () => {
 
     expect(res.status).toBe(200);
     expect(await res.json()).toEqual({
-      version: '0.2.0',
+      version: '0.3.0',
       commit: null,
       builtAt: null,
       env: 'development',
