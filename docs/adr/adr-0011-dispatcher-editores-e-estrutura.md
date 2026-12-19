@@ -4,7 +4,7 @@
 - **Data:** 19/12/2026
 - **Aprovação:** — (pendente; card Kanban `t_08e8adc2` → revisão do dono/@pm antes do merge)
 - **Card Kanban:** `t_08e8adc2` (tenant `estudemarxismo`)
-- **Issues relacionadas:** CMS `#41` (Etapa 0.6 — fundação da Fase 2.4)
+- **Issues relacionadas:** CMS `#41` (Etapa 0.6 — fundação da Fase 2.4), `#48` (§ 8 — glossário), `#49` (§ 9 — trilhas)
 - **Autores:** Squad FE (perfil `fe`)
 - **Supersedes:** —
 
@@ -147,3 +147,47 @@ os verbetes legados do site são `.md` (o loader aceita `**/*.{md,mdx}`). Criar 
 verbete novo funciona; **atualizar** um verbete que já existe como `.md` grava um
 `.mdx` irmão com o mesmo id canônico — o `astro check` barraria o PR. Corrigir exige
 mudar `resolveContentRelativePath` no `@estudemarxismo/shared` (release próprio).
+
+---
+
+## 9. Emenda — editor de trilhas (etapas + quiz + preview) (19/12/2026, #49)
+
+A issue #49 (Fase 2.4.2) fechou o editor de **trilhas** — o único tipo de conteúdo
+estruturado com **objeto aninhado** no payload (`trilhas.etapas[].quiz`) e o único
+formato **`json`** no site (`SITE_CONTENT_FORMAT.trilhas`). O que a fundação não
+previa:
+
+1. **`kind: 'quiz'` — objeto aninhado no descritor.** `quiz` (etapa) não é escalar
+   nem lista de itens: é um objeto opcional (`pergunta`, `opcoes[2..4]`,
+   `resposta_correta`, `explicacao`). O descritor ganhou o tipo de controle `quiz`
+   (com `minOptions`/`maxOptions` como **guardas de UX** — a regra continua sendo a
+   do schema) e o `StructureEditor` o renderiza com o primitivo
+   **`QuizBuilderField`** (`components/forms/`). Troca de mensagem no `onChange`:
+   o controle devolve sempre o **objeto completo**, e o editor segue mesclando
+   (`{...item, quiz: next}`) — nada de regra duplicada.
+2. **Erros aninhados navegáveis por parte.** `structureValidationItems` passou a
+   entender os caminhos profundos (`etapas.0.quiz.opcoes.1`,
+   `etapas.0.quiz.explicacao`, `etapas.0.quiz.resposta_correta`) e a apontar o
+   **controle** certo com rótulo específico (`Etapa 1 — Alternativa 2`), em vez de
+   repetir a linha do quiz inteiro. `QuizBuilderField` marca cada alternativa e a
+   explicação com `aria-invalid`/`aria-describedby`.
+3. **`ordem` é reescrita ao reordenar.** O site ordena o roteiro por `ordem`
+   (`[...etapas].sort((a, b) => a.ordem - b.ordem)`), mas mover com `↑`/`↓` trocava
+   só a posição no array — a trilha publicada sairia com ordem diferente da tela.
+   O `StructureEditor` agora **renumera** o campo ordinal (`ordinalKeys`) a cada
+   adicionar/remover/mover, de modo que a posição na lista **é** a ordem publicada.
+4. **`preview` do payload no descritor.** `StructureSpec.preview`
+   (`{ label, kind: 'trilha-player', note? }`) declara a pré-visualização do
+   documento na forma do site; o componente é resolvido por
+   `lib/structure-preview.ts` (registro `kind → lazy component`), mantendo o shell
+   sem `if` por `targetType`. `TrilhaPlayerPreview` mostra o roteiro como o aluno o
+   vê (ritmo, tempo, etapas e quiz com a alternativa correta destacada), **somente
+   leitura** — o player interativo do aluno segue sendo o do repositório do site
+   (`estudemarxismo-site`); o CMS **não** mantém um segundo player (sem estado,
+   progresso ou persistência). Aderência visual exata dependeria de um pacote de UI
+   compartilhado entre os dois repositórios — dívida registrada, fora deste escopo.
+5. **Serialização `json` pelo fluxo existente.** Nenhum serializador novo:
+   `serializeContentEntry` já emite JSON puro para `SITE_CONTENT_FORMAT[type] === 'json'`
+   e o publish aplica `status: publicado`. Verificado ponta a ponta (arquivo
+   `src/content/trilhas/<idioma>/<slug>.json` no bare repo do teste), com o gate de
+   **Grafo de Conhecimento** exigindo que o `ref` de cada etapa exista no catálogo.
