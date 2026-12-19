@@ -15,6 +15,7 @@ import type { Draft, User } from '@estudemarxismo/shared';
 import { StructureDraftEditor } from '../src/components/StructureDraftEditor.js';
 import { ToastProvider } from '../src/components/ToastProvider.js';
 import { GLOSSARIO_STRUCTURE_SPEC } from '../src/lib/structure-specs.js';
+import { auditA11y, formatViolations } from './helpers/a11y.js';
 
 afterEach(() => {
   cleanup();
@@ -245,5 +246,25 @@ describe('StructureDraftEditor (glossário)', () => {
     expect(screen.getByTestId('structure-read-only-banner')).toHaveTextContent(/Em PR/i);
     expect(screen.getByLabelText(/Desenvolvimento do verbete/i)).toBeDisabled();
     expect(screen.queryByTestId('structure-save-button')).not.toBeInTheDocument();
+  });
+});
+
+describe('StructureDraftEditor (glossário) — acessibilidade', () => {
+  it('não tem violações WCAG A/AA críticas (axe) com erros visíveis', async () => {
+    const { container } = render(
+      <ToastProvider>
+        <StructureDraftEditor
+          draft={makeDraft(glossarioPayload, { bodyMdx: '' })}
+          currentUser={writer}
+          onBack={vi.fn()}
+          onDraftUpdated={vi.fn()}
+        />
+      </ToastProvider>,
+    );
+
+    fireEvent.click(screen.getByTestId('structure-schema-pill'));
+
+    const report = await auditA11y(container);
+    expect(report.blocking, formatViolations(report.blocking)).toHaveLength(0);
   });
 });
