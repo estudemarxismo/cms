@@ -4,7 +4,7 @@
 - **Data:** 19/12/2026
 - **Aprovação:** — (pendente; card Kanban `t_08e8adc2` → revisão do dono/@pm antes do merge)
 - **Card Kanban:** `t_08e8adc2` (tenant `estudemarxismo`)
-- **Issues relacionadas:** CMS `#41` (Etapa 0.6 — fundação da Fase 2.4), `#48` (§ 8 — glossário), `#49` (§ 9 — trilhas)
+- **Issues relacionadas:** CMS `#41` (Etapa 0.6 — fundação da Fase 2.4), `#48` (§ 8 — glossário), `#49` (§ 9 — trilhas), `#50` (§ 10 — linha do tempo + ISOTYPE)
 - **Autores:** Squad FE (perfil `fe`)
 - **Supersedes:** —
 
@@ -191,3 +191,52 @@ previa:
    e o publish aplica `status: publicado`. Verificado ponta a ponta (arquivo
    `src/content/trilhas/<idioma>/<slug>.json` no bare repo do teste), com o gate de
    **Grafo de Conhecimento** exigindo que o `ref` de cada etapa exista no catálogo.
+
+---
+
+## 10. Emenda — editor da linha do tempo + ISOTYPE (19/12/2026, #50)
+
+A issue #50 (Fase 2.4.3) trouxe o último tipo de conteúdo estruturado — a
+**linha do tempo** (`timeline`) — e com ela o primeiro objeto do CMS cujo
+**conjunto de campos depende de um discriminador**: o explorador ISOTYPE é uma
+**união discriminada** (`variant: workday | polarity | sequence`). O que a
+fundação não previa:
+
+1. **`kind: 'isotype'` — objeto com discriminador no descritor.** Diferente do
+   `quiz` (objeto de forma fixa), o `explorador_isotype` muda de forma conforme
+   `variant`. O descritor ganhou o tipo de controle `isotype` (com
+   `minItems`/`maxItems` como **guardas de UX** para a lista `etapas` da variante
+   `sequence` — a regra continua sendo a do schema) e o `StructureEditor` o
+   renderiza com o primitivo **`IsotypeBuilderField`** (`components/forms/`). A
+   variante é escolhida em radios; **trocar a variante substitui o objeto** pelo
+   modelo em branco da variante escolhida (manter campos da variante anterior
+   seria inválido numa união discriminada). Toda edição devolve o objeto
+   completo e o editor segue mesclando.
+2. **Erros aninhados de um objeto **fora de lista** navegáveis por parte.**
+   `structureValidationItems` já entendia os caminhos profundos **dentro de um
+   item de lista** (`etapas.0.quiz.opcoes.1`); agora também resolve os de um
+   objeto de topo (`explorador_isotype.polo_a.rotulo`,
+   `explorador_isotype.etapas.0.nota`, `explorador_isotype.horas_necessarias`) e
+   aponta o **controle** certo com rótulo específico (`Síntese visual (ISOTYPE) —
+   Polo A — Rótulo`), em vez de repetir a linha do bloco inteiro.
+   `IsotypeBuilderField` marca cada campo com `aria-invalid`/`aria-describedby`.
+3. **`preview` do payload reaproveitado.** `StructureSpec.preview`
+   (`{ label, kind: 'timeline-isotype', note? }`) declara a pré-visualização do
+   marco na forma do portal; o componente é resolvido por
+   `lib/structure-preview.ts` (registro `kind → lazy component`), mantendo o shell
+   sem `if` por `targetType`. `TimelineIsotypePreview` mostra os metadados do
+   marco e a síntese visual em **SVG estático** (as três variantes), **somente
+   leitura** — o explorador **interativo** (`motion/react`, foco e seleção) segue
+   sendo o do repositório do site (`estudemarxismo-site`); o CMS **não** mantém um
+   explorador paralelo. Aderência visual exata dependeria de um pacote de UI
+   compartilhado entre os dois repositórios — dívida registrada, fora deste
+   escopo.
+4. **Serialização `json` pelo fluxo existente.** Nenhum serializador novo:
+   `serializeContentEntry` já emite JSON puro para `SITE_CONTENT_FORMAT[type] ===
+   'json'` e o publish aplica `status: publicado`. Verificado ponta a ponta
+   (arquivo `src/content/timeline/<idioma>/<slug>.json` no bare repo do teste).
+5. **`timeline` roteia para `structured`** (`resolveDraftEditorKind`); as áreas
+   do webmaster (`header`, `footer`, `navigation`, `categories`, `faq`) seguem em
+   `unsupported` até as suas issues. Com #48, #49 e #50, os **cinco** tipos de
+   conteúdo do site (`textos`, `analises`, `glossario`, `trilhas`, `timeline`)
+   têm editor dedicado.
