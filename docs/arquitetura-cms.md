@@ -842,6 +842,49 @@ apenas *cita* o MIA era classificável como acervo MIA).
   BY-SA exige crédito e `obra_terceiros: true → tipo: 'guia'`) e, no pacote shared,
   `tests/content-schemas.test.ts` (regras de schema).
 
+### Revisão Editorial (Issue #15 — Fase 3.4)
+
+- **Thread de comentários internos do rascunho.** `review_comments` (já existente)
+  sustenta a thread: `POST /api/drafts/:id/comments` cria um comentário (agora
+  aceitando `parentCommentId` — respostas na thread, validado como pertencente ao
+  MESMO rascunho — e `fieldPath` — ancoragem a um campo); `GET /api/drafts/:id` lista
+  a thread (autor, timestamp, thread e estado de **resolução**) e
+  `POST /api/drafts/:id/comments/:commentId/resolve` fecha o comentário
+  (`resolvedAt`/`resolvedBy`, com auditoria `review_comment.resolved`; idempotente).
+  Permissões: **leitura** para todos os papéis com acesso ao rascunho; **resolver** é
+  de `revisor`/`webmaster` (qualquer comentário) ou do **autor** (os do próprio
+  rascunho). A ação **"Solicitar ajustes"** reusa a máquina de estados única —
+  `POST /api/drafts/:id/status` com `status: changes_requested` (+ `comment`) —,
+  **sem** transição nova (ver `services/editorial-workflow.ts`, #39).
+- **Diff rascunho × versão publicada (`main`).** `GET /api/drafts/:id/diff` devolve o
+  diff **campo-a-campo** (`title`/`summary`/`payload.*`/`bodyMdx`) + **texto por linha**
+  (LCS sobre o corpo MDX: `added`/`removed`/`unchanged`) para a aba "Comparação". A
+  "versão publicada" é o **espelho local de `main`** mantido por
+  `syncSiteCatalogToDatabase`: a base é o `published_revision_id` do item/página (ou,
+  na ausência, a última revisão com `workflow_status = 'published'` do mesmo alvo,
+  sempre ≠ do rascunho) — **não há leitura do clone do site** aqui. Sem versão
+  publicada, `hasBase=false` e o diff é só de adições. Serviço puro/testável:
+  `services/draft-diff.ts` (`computeLineDiff`, `buildDraftDiff`).
+- **Status do PR/CI.** `hydrateContentRevisionsAsDrafts`/`hydrateWebmasterPageRevisionsAsDrafts`
+  passam a devolver **`prStatus`** (`open`/`merged`/`closed`) e **`ciStatus`**
+  (`unknown`/`queued`/`in_progress`/`success`/`failure`) da última `publish_requests`
+  do rascunho — o card do editor exibe o estado da esteira de CI do PR. Hoje o
+  `ciStatus` reflete o estado conhecido pelo CMS (`queued` ao abrir o PR → `success`
+  no merge, webhook `pull_request`); ingestão ao vivo de check-runs é follow-up de
+  infra (evento/permissão do GitHub App).
+- **Pendência de release.** Os campos novos de `ReviewComment` (`parentCommentId`,
+  `fieldPath`, `resolvedAt`/`resolvedBy`/`resolvedByName`), os de `Draft`
+  (`prStatus`/`ciStatus`), o par `parentCommentId`/`fieldPath` de
+  `CreateReviewCommentInputSchema` e o **novo** `DraftDiffSchema` foram adicionados ao
+  pacote `@estudemarxismo/shared` (`estudemarxismo/schemas`, `[Unreleased]`), mas o pin
+  publicado ainda é `1.2.0`; até a release minor sair e o pin ser bumpado, o backend
+  usa **tipos locais** (`ReviewCommentWithThread`, `DraftWithPrIntel`) e valida
+  `parentCommentId`/`fieldPath` inline — trocar pelo contrato do pacote no follow-up da
+  release.
+- **Testes (backend):** `apps/api/tests/editorial-review.test.ts` (thread + resolução
+  com auditoria, diff campo/linha contra a base publicada e exposição de
+  `prStatus`/`ciStatus`).
+
 ---
 
 ## 5. Roadmap de Execução em Fases

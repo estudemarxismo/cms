@@ -26,7 +26,6 @@ import {
   reviewComments,
   revisionEvents,
   users,
-  type ReviewCommentRow,
 } from '../db/schema.js';
 import { generateUuidV7 } from '../db/uuid.js';
 import { parsePagination } from '../http/pagination.js';
@@ -38,6 +37,7 @@ import {
   hydrateWebmasterPageRevisionsAsDrafts,
   isContentType,
   listDraftsFiltered,
+  mapReviewCommentRow,
   mapRevisionEventToHistory,
   normalizeFonteOrigemCms,
   recordRevisionEvent,
@@ -45,7 +45,9 @@ import {
   resolveContentTemplateId,
   resolveOrCreateSourceId,
   syncContentRevisionChildren,
+  type ReviewCommentWithThread,
 } from '../services/content-repository.js';
+import { buildDraftDiff } from '../services/draft-diff.js';
 import type { AppEnv } from '../types.js';
 
 const OPEN_WORKFLOW_STATUSES = ['draft', 'in_review', 'changes_requested', 'pr_open'] as const;
@@ -116,26 +118,11 @@ const ACTIVE_DRAFT_STATUSES = ['draft', 'in_review', 'changes_requested'] as con
 // o padrão `BEGIN IMMEDIATE … COMMIT/ROLLBACK` + fila in-process para TODOS os
 // fluxos multi-escrita. Ver `apps/api/src/db/client.ts`.
 
-function mapCommentRow(
-  row: ReviewCommentRow,
-  draftId: string,
-  authorName?: string | null,
-): ReviewComment {
-  return {
-    id: row.id,
-    draftId,
-    authorId: row.authorId,
-    ...(authorName ? { authorName } : {}),
-    body: row.body,
-    createdAt: row.createdAt,
-  };
-}
-
 async function fetchRevisionComments(
   db: CmsDatabase,
   kind: 'content' | 'page',
   revisionId: string,
-): Promise<ReviewComment[]> {
+): Promise<ReviewCommentWithThread[]> {
   const rows = await db
     .select({
       comment: reviewComments,
@@ -154,15 +141,35 @@ async function fetchRevisionComments(
     .orderBy(asc(reviewComments.createdAt))
     .all();
 
-  return rows.map((entry) => mapCommentRow(entry.comment, revisionId, entry.authorName));
+  // Issue #15: resolve o nome de quem resolveu cada comentário (um SELECT em lote).
+  const resolverIds = [...new Set(rows.map((r) => r.comment.resolvedBy).filter((id): id is string => Boolean(id)))];
+  const resolverNames = new Map<string, string>();
+  if (resolverIds.length > 0) {
+    const resolverRows = await db
+      .select({ id: users.id, name: users.name })
+      .from(users)
+      .where(inArray(users.id, resolverIds))
+      .all();
+    for (const u of resolverRows) resolverNames.set(u.id, u.name);
+  }
+
+  return rows.map((entry) =>
+    mapReviewCommentRow(
+      entry.comment,
+      revisionId,
+      entry.authorName,
+      entry.comment.resolvedBy ? (resolverNames.get(entry.comment.resolvedBy) ?? null) : null,
+    ),
+  );
 }
 
 // Máquina de estados editorial centralizada em `services/editorial-workflow.ts` (Issue #39).
 /**
  * Router de rascunhos montado em `/api/drafts` (autenticado).
  *
- * Rotas: `GET /`, `POST /`, `GET /:id`, `GET /:id/history`, `POST /:id/validate-graph`,
- * `PATCH /:id`, `POST /:id/status`, `DELETE /:id`, `POST /:id/restore`, `POST /:id/comments`.
+ * Rotas: `GET /`, `POST /`, `GET /:id`, `GET /:id/history`, `GET /:id/diff`,
+ * `POST /:id/validate-graph`, `PATCH /:id`, `POST /:id/status`, `DELETE /:id`,
+ * `POST /:id/restore`, `POST /:id/comments`, `POST /:id/comments/:commentId/resolve`.
  * A máquina de estados editorial vive em `services/editorial-workflow.ts`.
  *
  * @param db Banco do CMS.
@@ -1481,8 +1488,49 @@ export function createDraftsRouter(db: CmsDatabase) {
       );
     }
 
+    // Issue #15: `parentCommentId`/`fieldPath` (thread/anchor) são validados aqui,
+    // inline, enquanto o pin de `@estudemarxismo/shared` publicado ainda não traz os
+    // campos no `CreateReviewCommentInputSchema` (adição em [Unreleased]; trocar pela
+    // validação do schema do pacote no follow-up da release).
+    const rawRecord = (raw && typeof raw === 'object' ? raw : {}) as Record<string, unknown>;
+    const parentCommentId =
+      typeof rawRecord.parentCommentId === 'string' && rawRecord.parentCommentId.trim()
+        ? rawRecord.parentCommentId.trim()
+        : undefined;
+    const fieldPath =
+      typeof rawRecord.fieldPath === 'string' && rawRecord.fieldPath.trim()
+        ? rawRecord.fieldPath.trim().slice(0, 200)
+        : undefined;
+
     const commentId = generateUuidV7();
     const now = new Date().toISOString();
+
+    // Issue #15: se for resposta, o comentário-pai precisa existir e pertencer ao
+    // MESMO rascunho (thread intra-rascunho; validação antes de qualquer escrita).
+    if (parentCommentId) {
+      const parent = await db
+        .select({ id: reviewComments.id })
+        .from(reviewComments)
+        .where(
+          and(
+            eq(reviewComments.id, parentCommentId),
+            record.kind === 'content'
+              ? eq(reviewComments.contentRevisionId, id)
+              : eq(reviewComments.pageRevisionId, id),
+            isNull(reviewComments.deletedAt),
+          ),
+        )
+        .get();
+      if (!parent) {
+        return c.json(
+          {
+            error: 'INVALID_PARENT_COMMENT',
+            message: 'O comentário-pai não existe neste rascunho.',
+          },
+          400,
+        );
+      }
+    }
 
     // Etapa 0.3 (#38): comentário + evento de revisão + auditoria em UMA transação.
     await withTransaction(db, async () => {
@@ -1492,6 +1540,8 @@ export function createDraftsRouter(db: CmsDatabase) {
           id: commentId,
           contentRevisionId: record.kind === 'content' ? id : null,
           pageRevisionId: record.kind === 'page' ? id : null,
+          parentCommentId: parentCommentId ?? null,
+          fieldPath: fieldPath ?? null,
           authorId: user.id,
           body: parsed.data.body,
           createdAt: now,
@@ -1516,7 +1566,11 @@ export function createDraftsRouter(db: CmsDatabase) {
         action: 'review_comment.created',
         entityType: 'draft',
         entityId: id,
-        metadata: { commentId },
+        metadata: {
+          commentId,
+          ...(parentCommentId ? { parentCommentId } : {}),
+          ...(fieldPath ? { fieldPath } : {}),
+        },
       });
     });
 
@@ -1525,7 +1579,106 @@ export function createDraftsRouter(db: CmsDatabase) {
       .from(reviewComments)
       .where(eq(reviewComments.id, commentId))
       .get())!;
-    return c.json({ comment: mapCommentRow(created, id, user.name) }, 201);
+    return c.json({ comment: mapReviewCommentRow(created, id, user.name) }, 201);
+  });
+
+  // Issue #15 — resolve (fecha) um comentário da thread interna do rascunho.
+  // Revisor/webmaster resolvem qualquer comentário; o autor resolve os do próprio
+  // rascunho. Idempotente: resolver um comentário já resolvido não altera nada.
+  router.post('/:id/comments/:commentId/resolve', async (c) => {
+    const user = c.get('user');
+    const id = c.req.param('id');
+    const commentId = c.req.param('commentId');
+    const record = await findDraftRecordById(db, id);
+
+    if (!record || record.draft.deletedAt) {
+      return c.json({ error: 'DRAFT_NOT_FOUND', message: 'Rascunho não encontrado.' }, 404);
+    }
+
+    const canResolve =
+      user.role === 'revisor' || user.role === 'webmaster' || record.draft.authorId === user.id;
+    if (!canResolve) {
+      return c.json(
+        {
+          error: 'FORBIDDEN_COMMENT_RESOLVE',
+          message: 'Sem permissão para resolver comentários deste rascunho.',
+        },
+        403,
+      );
+    }
+
+    const existing = await db
+      .select()
+      .from(reviewComments)
+      .where(
+        and(
+          eq(reviewComments.id, commentId),
+          record.kind === 'content'
+            ? eq(reviewComments.contentRevisionId, id)
+            : eq(reviewComments.pageRevisionId, id),
+          isNull(reviewComments.deletedAt),
+        ),
+      )
+      .get();
+    if (!existing) {
+      return c.json(
+        { error: 'COMMENT_NOT_FOUND', message: 'Comentário não encontrado neste rascunho.' },
+        404,
+      );
+    }
+
+    // Idempotência: já resolvido → devolve o estado atual sem nova auditoria.
+    if (existing.resolvedAt) {
+      return c.json({ comment: mapReviewCommentRow(existing, id, user.name, user.name) });
+    }
+
+    const now = new Date().toISOString();
+    await withTransaction(db, async () => {
+      await db
+        .update(reviewComments)
+        .set({ resolvedAt: now, resolvedBy: user.id, updatedAt: now })
+        .where(eq(reviewComments.id, commentId))
+        .run();
+
+      await recordAuditLog(db, {
+        actorId: user.id,
+        actorEmail: user.email,
+        action: 'review_comment.resolved',
+        entityType: 'draft',
+        entityId: id,
+        metadata: { commentId },
+      });
+    });
+
+    const updated = (await db
+      .select()
+      .from(reviewComments)
+      .where(eq(reviewComments.id, commentId))
+      .get())!;
+    return c.json({ comment: mapReviewCommentRow(updated, id, user.name, user.name) });
+  });
+
+  // Issue #15 — diff campo-a-campo + texto do rascunho × versão publicada (`main`).
+  // Usado pela aba "Comparação" da tela de revisão. Somente leitura.
+  router.get('/:id/diff', async (c) => {
+    const user = c.get('user');
+    const id = c.req.param('id');
+    const record = await findDraftRecordById(db, id);
+
+    if (!record || record.draft.deletedAt) {
+      return c.json({ error: 'DRAFT_NOT_FOUND', message: 'Rascunho não encontrado.' }, 404);
+    }
+
+    if (user.role === 'escritor' && record.draft.authorId !== user.id) {
+      return c.json({ error: 'FORBIDDEN_DRAFT', message: 'Acesso negado a este rascunho.' }, 403);
+    }
+
+    const diff = await buildDraftDiff(db, id);
+    if (!diff) {
+      return c.json({ error: 'DRAFT_NOT_FOUND', message: 'Rascunho não encontrado.' }, 404);
+    }
+
+    return c.json(diff);
   });
 
   return router;

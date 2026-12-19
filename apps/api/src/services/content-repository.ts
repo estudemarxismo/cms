@@ -47,6 +47,7 @@ import {
   trackQuizOptions,
   trackStepQuizzes,
   users,
+  type ReviewCommentRow,
 } from '../db/schema.js';
 import { generateUuidV7 } from '../db/uuid.js';
 
@@ -1149,6 +1150,63 @@ type DraftWithCopyrightAudit = Draft & {
 };
 
 /**
+ * `Draft` hidratado acrescido do **status do PR/CI** da última publicação como
+ * Pull Request (Issue #15). Espelha `prStatus`/`ciStatus` do `DraftSchema` de
+ * `@estudemarxismo/shared` — o pin publicado ainda não os traz; trocar por
+ * `Draft` do pacote quando a versão com os campos for publicada e o pin bumpado
+ * (card de release + follow-up, mesmo padrão de `copyrightReviewed*`).
+ */
+type DraftWithPrIntel = DraftWithCopyrightAudit & {
+  prStatus: string | null;
+  ciStatus: string | null;
+};
+
+/**
+ * `ReviewComment` hidratado com **thread/anchor** e **estado de resolução**
+ * (Issue #15). Espelha os campos equivalentes do `ReviewCommentSchema` de
+ * `@estudemarxismo/shared` enquanto o pin publicado não os traz (mesmo padrão de
+ * tipo local + pendência de release).
+ */
+export type ReviewCommentWithThread = ReviewComment & {
+  parentCommentId: string | null;
+  fieldPath: string | null;
+  resolvedAt: string | null;
+  resolvedBy: string | null;
+  resolvedByName: string | null;
+};
+
+/**
+ * Mapeia uma linha de `review_comments` para o contrato `ReviewComment`
+ * (Issue #15: inclui thread/anchor e quem/quando resolveu).
+ *
+ * @param row Linha de `review_comments`.
+ * @param draftId Id da revisão (rascunho) à qual o comentário pertence.
+ * @param authorName Nome do autor (resolvido), quando disponível.
+ * @param resolvedByName Nome de quem resolveu (resolvido), quando resolvido.
+ * @returns Comentário no contrato de resposta da API.
+ */
+export function mapReviewCommentRow(
+  row: ReviewCommentRow,
+  draftId: string,
+  authorName?: string | null,
+  resolvedByName?: string | null,
+): ReviewCommentWithThread {
+  return {
+    id: row.id,
+    draftId,
+    authorId: row.authorId,
+    ...(authorName ? { authorName } : {}),
+    body: row.body,
+    parentCommentId: row.parentCommentId ?? null,
+    fieldPath: row.fieldPath ?? null,
+    createdAt: row.createdAt,
+    resolvedAt: row.resolvedAt ?? null,
+    resolvedBy: row.resolvedBy ?? null,
+    resolvedByName: resolvedByName ?? null,
+  };
+}
+
+/**
  * Hidrata revisões de conteúdo em objetos `Draft` completos (payload, autores,
  * revisão mais recente, PR e último comentário), em lote.
  *
@@ -1338,6 +1396,10 @@ export async function hydrateContentRevisionsAsDrafts(
   for (const r of reviewRows) {
     userIds.add(r.reviewerId);
   }
+  // Issue #15: quem resolveu cada comentário (para `resolvedByName`).
+  for (const c of commentRows) {
+    if (c.comment.resolvedBy) userIds.add(c.comment.resolvedBy);
+  }
   const userNameMap = new Map<string, string>();
   if (userIds.size > 0) {
     const userRows = await db
@@ -1436,17 +1498,18 @@ export async function hydrateContentRevisionsAsDrafts(
       latestReviewByRev.set(r.contentRevisionId, r);
     }
   }
-  const latestCommentByRev = new Map<string, ReviewComment>();
+  const latestCommentByRev = new Map<string, ReviewCommentWithThread>();
   for (const c of commentRows) {
     if (c.comment.contentRevisionId && !latestCommentByRev.has(c.comment.contentRevisionId)) {
-      latestCommentByRev.set(c.comment.contentRevisionId, {
-        id: c.comment.id,
-        draftId: c.comment.contentRevisionId,
-        authorId: c.comment.authorId,
-        ...(c.authorName ? { authorName: c.authorName } : {}),
-        body: c.comment.body,
-        createdAt: c.comment.createdAt,
-      });
+      latestCommentByRev.set(
+        c.comment.contentRevisionId,
+        mapReviewCommentRow(
+          c.comment,
+          c.comment.contentRevisionId,
+          c.authorName,
+          c.comment.resolvedBy ? (userNameMap.get(c.comment.resolvedBy) ?? null) : null,
+        ),
+      );
     }
   }
   const latestPrByRev = new Map<string, (typeof prRows)[number]>();
@@ -1611,7 +1674,7 @@ export async function hydrateContentRevisionsAsDrafts(
         ? 'archived'
         : (rev.workflowStatus as EditorialStatus);
 
-    const draft: DraftWithCopyrightAudit = {
+    const draft: DraftWithPrIntel = {
       id: rev.id,
       contentItemId: item.id,
       pageId: null,
@@ -1641,6 +1704,9 @@ export async function hydrateContentRevisionsAsDrafts(
       copyrightReviewedAt: rev.copyrightReviewedAt ?? null,
       prNumber: latestPr?.prNumber ?? null,
       prUrl: latestPr?.prUrl ?? null,
+      // Issue #15: status do PR e do CI (última publicação como PR) para o card.
+      prStatus: latestPr?.prStatus ?? null,
+      ciStatus: latestPr?.ciStatus ?? null,
       latestReviewComment: latestCommentByRev.get(rev.id) ?? null,
       deletedAt: rev.deletedAt ?? null,
       deletedBy: rev.deletedBy ?? null,
@@ -1771,7 +1837,7 @@ export async function hydrateWebmasterPageRevisionsAsDrafts(
         ? 'archived'
         : (rev.workflowStatus as EditorialStatus);
 
-    result.set(rev.id, {
+    const draft: DraftWithPrIntel = {
       id: rev.id,
       contentItemId: null,
       pageId: page.id,
@@ -1793,14 +1859,22 @@ export async function hydrateWebmasterPageRevisionsAsDrafts(
       reviewerId: latestReview?.reviewerId ?? null,
       reviewerName: latestReview ? (userNameMap.get(latestReview.reviewerId) ?? null) : null,
       lastReviewedAt: latestReview?.createdAt ?? null,
+      // Revisões de página (estrutura do site) não têm auditoria de direitos autorais.
+      copyrightReviewedBy: null,
+      copyrightReviewedByName: null,
+      copyrightReviewedAt: null,
       prNumber: latestPr?.prNumber ?? null,
       prUrl: latestPr?.prUrl ?? null,
+      // Issue #15: status do PR e do CI (última publicação como PR) para o card.
+      prStatus: latestPr?.prStatus ?? null,
+      ciStatus: latestPr?.ciStatus ?? null,
       latestReviewComment: latestCommentByRev.get(rev.id) ?? null,
       deletedAt: rev.deletedAt ?? null,
       deletedBy: rev.deletedBy ?? null,
       createdAt: rev.createdAt,
       updatedAt: rev.updatedAt,
-    });
+    };
+    result.set(rev.id, draft);
   }
 
   return result;
