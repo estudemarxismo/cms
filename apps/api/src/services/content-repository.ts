@@ -1,6 +1,7 @@
 import { and, asc, desc, eq, inArray, isNotNull, isNull, type SQL } from 'drizzle-orm';
 import {
   CONTENT_TYPES,
+  FONTES_ORIGEM,
   formatAuthorsList,
   isMiaSource,
   parseAuthorsFromPayload,
@@ -10,6 +11,7 @@ import {
   type DraftHistoryEventKind,
   type DraftTargetType,
   type EditorialStatus,
+  type FonteOrigem,
   type ReviewComment,
 } from '@estudemarxismo/shared';
 import { withTransaction, type CmsDatabase } from '../db/client.js';
@@ -49,25 +51,18 @@ import {
 import { generateUuidV7 } from '../db/uuid.js';
 
 /**
- * Origens canônicas de proveniência aceitas pelo CMS (Issue #52).
+ * Normaliza o `fonte_origem` cru do payload para o enum canônico de
+ * `@estudemarxismo/shared` (`FONTES_ORIGEM` — **fonte única**, Issue #52).
  *
- * Espelha `FONTES_ORIGEM` de `@estudemarxismo/shared` — **duplicado localmente**
- * enquanto a versão que publica o enum não sai (pendência de release; ver
- * `docs/arquitetura-cms.md`). Trocar pelo import do pacote no follow-up de release.
- */
-export const FONTES_ORIGEM_CMS = ['mia', 'autoral', 'outro'] as const;
-/** Origem de proveniência canônica aceita pelo CMS (Issue #52): `mia` | `autoral` | `outro`. */
-export type FonteOrigemCms = (typeof FONTES_ORIGEM_CMS)[number];
-
-/**
- * Normaliza o `fonte_origem` cru do payload para o enum canônico.
+ * Helper fino sobre o enum do pacote: não duplica a lista nem define um tipo
+ * local — o contrato vive em `estudemarxismo/schemas`.
  *
  * @param raw Valor cru vindo do editor (string ou ausente).
  * @returns A origem válida ou `null` quando ausente/inválida (conteúdo legado).
  */
-export function normalizeFonteOrigemCms(raw: unknown): FonteOrigemCms | null {
-  return typeof raw === 'string' && (FONTES_ORIGEM_CMS as readonly string[]).includes(raw)
-    ? (raw as FonteOrigemCms)
+export function normalizeFonteOrigemCms(raw: unknown): FonteOrigem | null {
+  return typeof raw === 'string' && (FONTES_ORIGEM as readonly string[]).includes(raw)
+    ? (raw as FonteOrigem)
     : null;
 }
 

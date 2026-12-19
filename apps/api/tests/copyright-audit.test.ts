@@ -1,14 +1,14 @@
 import { describe, expect, it } from 'vitest';
 import { and, eq } from 'drizzle-orm';
 import { DatabaseSync } from 'node:sqlite';
-import type { Draft } from '@estudemarxismo/shared';
+import { FONTES_ORIGEM, type Draft } from '@estudemarxismo/shared';
 import { createApp } from '../src/app.js';
 import { createDatabase } from '../src/db/client.js';
 import { migration0011CopyrightAudit } from '../src/db/migrations/0011_copyright_audit.js';
 import { auditLogs, contentRevisions, sources, users } from '../src/db/schema.js';
+import { ContentValidationError, serializeContentEntry } from '../src/git/serializer.js';
 import { COPYRIGHT_REVIEWED_ACTION, resolveCopyrightAuditFields } from '../src/routes/drafts.js';
 import {
-  FONTES_ORIGEM_CMS,
   normalizeFonteOrigemCms,
   resolveOrCreateSourceId,
 } from '../src/services/content-repository.js';
@@ -137,7 +137,7 @@ describe('Issue #52 — migração 0011 (copyright auditável)', () => {
 
 describe('Issue #52 — resolução de fonte dirigida pela origem declarada', () => {
   it('normaliza valores válidos e rejeita inválidos/ausentes', () => {
-    expect(FONTES_ORIGEM_CMS).toEqual(['mia', 'autoral', 'outro']);
+    expect(FONTES_ORIGEM).toEqual(['mia', 'autoral', 'outro']);
     expect(normalizeFonteOrigemCms('mia')).toBe('mia');
     expect(normalizeFonteOrigemCms('autoral')).toBe('autoral');
     expect(normalizeFonteOrigemCms('outro')).toBe('outro');
@@ -348,5 +348,79 @@ describe('Issue #52 — persistência e auditoria da revisão de direitos autora
       copyrightReviewedAt: null,
       transitionedToReviewed: false,
     });
+  });
+});
+
+describe('Issue #52 — regras de contrato aplicadas no publish (serializeContentEntry → validateSiteContentPayload do pacote)', () => {
+  it('o enum do pacote é a fonte única do helper do CMS (sem duplicação)', () => {
+    for (const origem of FONTES_ORIGEM) {
+      expect(normalizeFonteOrigemCms(origem)).toBe(origem);
+    }
+    expect(normalizeFonteOrigemCms('arquivo-marxista')).toBeNull();
+    expect(normalizeFonteOrigemCms(undefined)).toBeNull();
+  });
+
+  it('MIA + CC BY-SA 4.0 sem crédito de tradutor/transcritor é BLOQUEADO no publish', () => {
+    const payload = {
+      termo: 'Mais-valia',
+      definicao_curta: 'Valor excedente apropriado pelo capitalista.',
+      categoria_principal: 'economia-politica',
+      licenca: 'CC BY-SA 4.0',
+      fonte_origem: 'mia',
+      fonte_nome: 'Marxists Internet Archive',
+      fonte_url: 'https://www.marxists.org/portugues/marx/1867/capital/index.htm',
+      tradutores: [],
+      transcritores_mia: [],
+      revisao_direitos_autorais: true,
+    };
+
+    let fieldErrors: Record<string, string[]> | undefined;
+    try {
+      serializeContentEntry('glossario', payload);
+    } catch (error) {
+      expect(error).toBeInstanceOf(ContentValidationError);
+      fieldErrors = (error as ContentValidationError).fieldErrors;
+    }
+    expect(fieldErrors?.tradutores?.[0]).toMatch(/CC BY-SA 4.0 exige crédito/);
+
+    // Com ao menos um crédito, o mesmo payload publica.
+    const { validated } = serializeContentEntry('glossario', {
+      ...payload,
+      tradutores: ['Tradutor do MIA'],
+    });
+    expect(validated.fonte_origem).toBe('mia');
+  });
+
+  it("obra_terceiros: true força tipo: 'guia' no publish (análise)", () => {
+    const payload = {
+      titulo: 'Manifesto do Partido Comunista',
+      tipo: 'dossie',
+      resumo: 'Reprodução comentada de uma obra de terceiros.',
+      autor: 'Karl Marx',
+      autor_slug: 'karl-marx',
+      ano: 1848,
+      categoria_principal: 'historia-movimentos',
+      nivel_leitura: 'intermediario',
+      tempo_leitura_min: 15,
+      licenca: 'CC BY-SA 4.0',
+      fonte_origem: 'autoral',
+      fonte_nome: 'Estude Marxismo',
+      obra_terceiros: true,
+      revisao_direitos_autorais: true,
+    };
+
+    let fieldErrors: Record<string, string[]> | undefined;
+    try {
+      serializeContentEntry('analises', payload);
+    } catch (error) {
+      expect(error).toBeInstanceOf(ContentValidationError);
+      fieldErrors = (error as ContentValidationError).fieldErrors;
+    }
+    expect(fieldErrors?.tipo?.[0]).toMatch(/obra_terceiros: true exige tipo 'guia'/);
+
+    // Como guia de leitura, o mesmo conteúdo é aceito no publish.
+    const { validated } = serializeContentEntry('analises', { ...payload, tipo: 'guia' });
+    expect(validated.tipo).toBe('guia');
+    expect(validated.obra_terceiros).toBe(true);
   });
 });

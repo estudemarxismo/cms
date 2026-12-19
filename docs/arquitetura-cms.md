@@ -806,16 +806,18 @@ apenas *cita* o MIA era classificável como acervo MIA).
 - **Regras de schema (pacote `@estudemarxismo/shared`).** O enum `FONTES_ORIGEM`, o
   campo `fonte_origem`, a exigência de créditos (tradutores/transcritores) quando
   **MIA + CC BY-SA 4.0** e a regra **`obra_terceiros: true → tipo: 'guia'`** vivem no
-  repositório `estudemarxismo/schemas` (fonte única). **Pendência de release:**
-  enquanto a versão que publica esses campos não sair, o CMS **não** importa
-  `FONTES_ORIGEM` do pacote — duplica o enum em `content-repository.ts`
-  (`FONTES_ORIGEM_CMS`, mesma lista) e a validação de regra de negócio continua no
-  servidor de publish (`validateSiteContentPayload` do pacote, que passa a valer
-  automaticamente no publish assim que o pin for bumpado). Follow-up de release:
-  trocar a constante local pelo import do pacote e bump dos pins em CMS + site.
+  repositório `estudemarxismo/schemas` (**fonte única**). O CMS importa o enum
+  diretamente do pacote — `apps/api/src/services/content-repository.ts` consome
+  `FONTES_ORIGEM`/`FonteOrigem` de `@estudemarxismo/shared`, e `normalizeFonteOrigemCms`
+  é apenas um helper fino sobre esse enum (**sem enum duplicado**). A validação de regra
+  de negócio roda no servidor de publish (`validateSiteContentPayload` do pacote, via
+  `serializeContentEntry`), de modo que as duas regras acima bloqueiam o PR
+  automaticamente.
 - **Testes:** `apps/api/tests/copyright-audit.test.ts` (migração + CHECK, resolução
-  de fonte dirigida pela origem, persistência do revisor/data e auditoria) e, no
-  pacote shared, `tests/content-schemas.test.ts` (regras de schema).
+  de fonte dirigida pela origem, persistência do revisor/data, auditoria e as regras de
+  contrato do publish via `serializeContentEntry`: MIA+CC BY-SA exige crédito e
+  `obra_terceiros: true → tipo: 'guia'`) e, no pacote shared,
+  `tests/content-schemas.test.ts` (regras de schema).
 
 ---
 
