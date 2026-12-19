@@ -63,8 +63,59 @@ export interface StructureFieldSpec {
   max?: number;
 }
 
+/**
+ * Descritor do **corpo MDX** do documento (issue #48).
+ *
+ * Nem todo conteúdo estruturado cabe no payload JSON: `glossario` é formato `mdx`
+ * no site (`SITE_CONTENT_FORMAT`) e o *desenvolvimento* do verbete é o corpo do
+ * arquivo, não um campo do frontmatter. O shell de rascunho edita esse corpo
+ * separadamente (`draft.bodyMdx`) e o descritor diz como apresentá-lo.
+ */
+export interface StructureBodySpec {
+  /** Rótulo humano do campo de corpo (ex.: "Desenvolvimento do verbete"). */
+  label: string;
+  /** Texto de ajuda abaixo do rótulo. */
+  hint?: string;
+  /** Placeholder do textarea (exemplos de sintaxe MDX são bem-vindos). */
+  placeholder?: string;
+  /** Torna o corpo obrigatório para salvar/enviar (regra de UX, não do schema). */
+  required?: boolean;
+  /** Mensagem de erro quando obrigatório e vazio. */
+  requiredMessage?: string;
+  /** Altura do textarea em linhas (padrão: 14). */
+  rows?: number;
+  /** Rótulo do botão que abre a pré-visualização renderizada. */
+  previewLabel?: string;
+  /**
+   * Chaves do payload usadas para montar a pré-visualização (`MdxPreview`).
+   * Ausente = o conteúdo não oferece pré-visualização.
+   */
+  preview?: {
+    summaryKey?: string;
+    authorKey?: string;
+    categoryKey?: string;
+    levelKey?: string;
+    readingTimeKey?: string;
+  };
+}
+
 /** Descritor completo de um formulário estruturado. */
 export interface StructureSpec {
+  /**
+   * Nome humano da coleção (ex.: "Glossário", "Trilhas & Quizzes"), usado no
+   * *breadcrumb* do shell — nunca a chave crua do `targetType`.
+   */
+  label: string;
+  /**
+   * Chave do payload que carrega o título exibido do documento (`titulo` para
+   * trilhas, `termo` para o glossário). Alimenta o título do rascunho, o
+   * *breadcrumb* e o autocompletar do slug.
+   */
+  titleKey: string;
+  /** Nome acessível do grupo de campos (padrão: `Campos de <label>`). */
+  ariaLabel?: string;
+  /** Corpo MDX do documento, quando a coleção tiver corpo (glossário). */
+  body?: StructureBodySpec;
   /** Campos, na ordem de renderização. */
   fields: StructureFieldSpec[];
 }
@@ -149,6 +200,28 @@ function comparePaths(a: string, b: string): number {
 }
 
 /**
+ * Mensagens de erro de um campo escalar, incluindo os erros **por item** das
+ * listas de valores (ex.: `relacionados.0` — um slug inválido numa tag).
+ *
+ * Sem isso o erro de um item de `tags` não aparecia nem no resumo de validação
+ * nem ao lado do campo: o save era bloqueado sem nenhuma pista de onde estava o
+ * problema (issue #48).
+ */
+export function fieldMessages(
+  fieldErrors: Record<string, string[]>,
+  fieldKey: string,
+): string[] {
+  const direct = fieldErrors[fieldKey];
+  if (direct && direct.length > 0) return direct;
+
+  const prefix = `${fieldKey}.`;
+  return Object.keys(fieldErrors)
+    .filter((path) => path.startsWith(prefix))
+    .sort(comparePaths)
+    .flatMap((path) => fieldErrors[path] ?? []);
+}
+
+/**
  * Converte os `fieldErrors` (caminho → mensagens) em itens de resumo
  * navegáveis, na ordem do descritor (e, nas listas, na ordem dos itens).
  *
@@ -165,13 +238,13 @@ export function structureValidationItems(
 
   for (const field of spec.fields) {
     if (field.kind !== 'list') {
-      const messages = fieldErrors[field.key];
-      if (messages && messages.length > 0) {
+      const fieldMessagesForField = fieldMessages(fieldErrors, field.key);
+      if (fieldMessagesForField.length > 0) {
         items.push({
           fieldKey: field.key,
           fieldId: `${idPrefix}-${field.key}`,
           label: field.label,
-          message: friendlyStructureMessage(messages[0], field.kind),
+          message: friendlyStructureMessage(fieldMessagesForField[0], field.kind),
         });
       }
       continue;

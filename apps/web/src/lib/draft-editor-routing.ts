@@ -13,8 +13,17 @@ export type DraftEditorKind = 'mdx' | 'structured' | 'unsupported';
 /** `targetType`s atendidos pelo editor MDX (texto rico + preview). */
 export const MDX_EDITOR_TARGET_TYPES: readonly DraftTargetType[] = ['textos', 'analises'];
 
-/** `targetType`s atendidos pelo editor JSON estruturado. */
-export const STRUCTURED_EDITOR_TARGET_TYPES: readonly DraftTargetType[] = ['trilhas'];
+/**
+ * `targetType`s atendidos pelo editor JSON estruturado.
+ *
+ * `glossario` entrou na issue #48 (Fase 2.4.1): o verbete é formato `mdx` no site,
+ * mas o payload/metadados são um objeto tipado — o shell estruturado edita os
+ * campos pelo schema e o corpo MDX pelo descritor `body` (#48).
+ */
+export const STRUCTURED_EDITOR_TARGET_TYPES: readonly DraftTargetType[] = [
+  'trilhas',
+  'glossario',
+];
 
 /**
  * Resolve, de forma pura e testável, qual editor atende o `targetType` do alvo.

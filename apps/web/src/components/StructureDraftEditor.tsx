@@ -1,11 +1,24 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
-import { ArrowLeft, CheckCircle2, AlertCircle, Save, Send, X } from 'lucide-react';
+import { lazy, useEffect, useMemo, useRef, useState } from 'react';
 import {
+  ArrowLeft,
+  CheckCircle2,
+  AlertCircle,
+  Eye,
+  EyeOff,
+  Save,
+  Send,
+  X,
+} from 'lucide-react';
+import {
+  CATEGORIES,
+  NIVEIS_LEITURA,
   getAvailableDraftActions,
   validateSiteContentPayload,
+  type CategoryId,
   type ContentType,
   type Draft,
   type EditorialStatus,
+  type NivelLeitura,
 } from '@estudemarxismo/shared';
 import {
   ApiError,
@@ -24,8 +37,15 @@ import {
   focusFieldById,
   type ValidationSummaryItem,
 } from './forms/index.js';
+import { DeferredBoundary } from './DeferredBoundary.js';
 import { StructureEditor } from './StructureEditor.js';
 import { useToast } from './ToastProvider.js';
+
+// A pré-visualização do corpo é o mesmo renderizador do site usado pelo editor
+// MDX — carregada sob demanda para não entrar no caminho crítico (ADR-0006).
+const MdxPreview = lazy(() =>
+  import('./MdxPreview.js').then((m) => ({ default: m.MdxPreview })),
+);
 
 const SLUG_PATTERN = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 
@@ -48,18 +68,31 @@ function slugify(input: string): string {
     .slice(0, 120);
 }
 
+function countWords(text: string): number {
+  const plain = text
+    .replace(/<[^>]+>/g, ' ')
+    .replace(/[#*_`[\]()>-]/g, ' ')
+    .trim();
+  if (!plain) return 0;
+  return plain.split(/\s+/).filter(Boolean).length;
+}
+
 interface StructureDraftEditorFormProps extends DraftEditorCommonProps {
   spec: StructureSpec;
 }
 
 /**
- * Shell de rascunho do editor estruturado (trilhas — fundação Fase 2.4, #41).
+ * Shell de rascunho do editor estruturado (trilhas — #41; glossário — #48).
  *
  * Reproduz o contrato do `TextAnalysisEditor` para conteúdo JSON: *lazy draft*
  * (nada é criado no servidor antes de "Salvar"), salvamento **manual**,
  * validação pelo schema do shared (`validateSiteContentPayload`), resumo de
  * erros navegável e **guarda de saída** (confirmação de descarte ao fechar com
  * alterações pendentes), inclusive para navegação externa pedida pelo pai.
+ *
+ * O que varia por coleção está no descritor (`StructureSpec`): rótulo do
+ * breadcrumb (`label`), chave do título (`titleKey`) e, quando a coleção tem
+ * corpo MDX no site (glossário), o bloco `body` — editado em `draft.bodyMdx`.
  */
 function StructureDraftEditorForm({
   draft,
@@ -81,8 +114,10 @@ function StructureDraftEditorForm({
   const [slug, setSlug] = useState(draft.slug);
   const [values, setValues] = useState<Record<string, unknown>>(() => ({
     ...initialPayload,
-    titulo: initialPayload.titulo ?? draft.title,
+    [spec.titleKey]: initialPayload[spec.titleKey] ?? draft.title,
   }));
+  const [bodyMdx, setBodyMdx] = useState(draft.bodyMdx ?? '');
+  const [showBodyPreview, setShowBodyPreview] = useState(false);
   const [showErrors, setShowErrors] = useState(false);
   const [touchedFields, setTouchedFields] = useState<Record<string, boolean>>({});
   const [saving, setSaving] = useState(false);
@@ -98,6 +133,7 @@ function StructureDraftEditorForm({
   const validationSummaryRef = useRef<HTMLDivElement | null>(null);
 
   const targetType = draft.targetType as ContentType;
+  const bodySpec = spec.body;
 
   const availableActions = useMemo(
     () =>
@@ -137,6 +173,12 @@ function StructureDraftEditorForm({
     };
   }, [values, initialPayload]);
 
+  /** Erro do corpo MDX (regra de UX declarada no descritor, não do schema). */
+  const bodyError =
+    bodySpec?.required && bodyMdx.trim().length === 0
+      ? (bodySpec.requiredMessage ?? 'Preencha este campo.')
+      : undefined;
+
   const fieldErrors = useMemo<Record<string, string[]>>(() => {
     const merged: Record<string, string[]> = {};
     const result = validateSiteContentPayload(targetType, payload);
@@ -162,7 +204,7 @@ function StructureDraftEditorForm({
     return merged;
   }, [payload, targetType, slug]);
 
-  const isFormValid = Object.keys(fieldErrors).length === 0;
+  const isFormValid = Object.keys(fieldErrors).length === 0 && !bodyError;
 
   const validationSummaryItems = useMemo<ValidationSummaryItem[]>(() => {
     const items: ValidationSummaryItem[] = [];
@@ -174,12 +216,20 @@ function StructureDraftEditorForm({
         message: fieldErrors.slug[0],
       });
     }
+    if (bodyError) {
+      items.push({
+        fieldKey: 'bodyMdx',
+        fieldId: 'ed-structure-body',
+        label: bodySpec?.label ?? 'Corpo do documento',
+        message: bodyError,
+      });
+    }
     return [...items, ...structureValidationItems(spec, fieldErrors, 'structure')];
-  }, [fieldErrors, spec]);
+  }, [bodyError, bodySpec, fieldErrors, spec]);
 
   const currentSnapshot = useMemo(
-    () => JSON.stringify({ slug, payload }),
-    [slug, payload],
+    () => JSON.stringify({ slug, payload, bodyMdx }),
+    [slug, payload, bodyMdx],
   );
   const lastSavedSnapshotRef = useRef<string>(currentSnapshot);
   const isDirty = currentSnapshot !== lastSavedSnapshotRef.current;
@@ -231,8 +281,9 @@ function StructureDraftEditorForm({
     if (isLockedForWriter) return draft;
     if (!isFormValid) {
       setShowErrors(true);
-      const message =
-        'Corrija os campos obrigatórios e a revisão de direitos autorais antes de salvar.';
+      const message = bodyError
+        ? bodyError
+        : 'Corrija os campos obrigatórios e a revisão de direitos autorais antes de salvar.';
       setActionError(message);
       requestAnimationFrame(() => validationSummaryRef.current?.focus());
       if (manual) notify({ message: 'Preencha os campos obrigatórios antes de salvar.', tone: 'error' });
@@ -243,7 +294,8 @@ function StructureDraftEditorForm({
     setActionError(null);
     const snapshotBeingSaved = currentSnapshot;
     try {
-      const title = String(payload.titulo ?? draft.title ?? '').trim() || draft.title;
+      const title =
+        String(values[spec.titleKey] ?? '').trim() || String(draft.title ?? '').trim();
       let persisted: Draft;
       if (isVirtualDraft) {
         const res = await cmsApi.createDraft({
@@ -251,7 +303,7 @@ function StructureDraftEditorForm({
           slug: slug.trim() || draft.slug,
           title,
           payload,
-          bodyMdx: draft.bodyMdx ?? '',
+          bodyMdx,
         });
         persisted = res.draft;
         lastSavedSnapshotRef.current = snapshotBeingSaved;
@@ -263,7 +315,7 @@ function StructureDraftEditorForm({
           slug: slug.trim() || draft.slug,
           title,
           payload,
-          bodyMdx: draft.bodyMdx ?? '',
+          bodyMdx,
         });
         persisted = res.draft;
         lastSavedSnapshotRef.current = snapshotBeingSaved;
@@ -297,8 +349,9 @@ function StructureDraftEditorForm({
     setShowErrors(true);
     setActionError(null);
     if (!isFormValid) {
-      const message =
-        'Corrija os campos obrigatórios e a revisão de direitos autorais antes de enviar para revisão.';
+      const message = bodyError
+        ? bodyError
+        : 'Corrija os campos obrigatórios e a revisão de direitos autorais antes de enviar para revisão.';
       setActionError(message);
       notify({ message, tone: 'error' });
       requestAnimationFrame(() => validationSummaryRef.current?.focus());
@@ -343,6 +396,39 @@ function StructureDraftEditorForm({
     }
   }
 
+  /** Props da pré-visualização do corpo, derivadas das chaves declaradas no descritor. */
+  const bodyPreviewProps = useMemo(() => {
+    const preview = bodySpec?.preview;
+    if (!preview) return null;
+
+    const readText = (key?: string) =>
+      key && typeof values[key] === 'string' ? (values[key] as string).trim() : '';
+    const readNumber = (key?: string) => {
+      const raw = key ? values[key] : undefined;
+      const parsed = Number(raw);
+      return Number.isFinite(parsed) ? parsed : 0;
+    };
+
+    const categoryRaw = readText(preview.categoryKey);
+    const levelRaw = readText(preview.levelKey);
+
+    return {
+      title: readText(spec.titleKey) || draft.title,
+      summary: readText(preview.summaryKey) || undefined,
+      author: readText(preview.authorKey) || undefined,
+      category: (CATEGORIES as readonly string[]).includes(categoryRaw)
+        ? (categoryRaw as CategoryId)
+        : undefined,
+      level: (NIVEIS_LEITURA as readonly string[]).includes(levelRaw)
+        ? (levelRaw as NivelLeitura)
+        : undefined,
+      readingTimeMin: readNumber(preview.readingTimeKey),
+    };
+  }, [bodySpec, draft.title, spec.titleKey, values]);
+
+  const bodyVisibleError = showErrors || touchedFields['bodyMdx'] ? bodyError : undefined;
+  const bodyWordCount = countWords(bodyMdx);
+
   return (
     <div className="space-y-4">
       <div className="border-b border-[var(--border-hairline)] pb-3">
@@ -357,7 +443,7 @@ function StructureDraftEditorForm({
               Voltar
             </button>
             <span aria-hidden="true">/</span>
-            <span>Trilhas &amp; Quizzes</span>
+            <span>{spec.label}</span>
             <span aria-hidden="true">/</span>
             <span className="font-mono font-medium text-[var(--ink)]">{slug || draft.slug}</span>
           </div>
@@ -546,7 +632,7 @@ function StructureDraftEditorForm({
               <button
                 type="button"
                 onClick={() => {
-                  setSlug(slugify(String(values.titulo ?? '')));
+                  setSlug(slugify(String(values[spec.titleKey] ?? '')));
                   setTouchedFields((prev) => ({ ...prev, slug: true }));
                 }}
                 className="shrink-0 rounded-lg border border-[var(--border-control)] bg-[var(--surface-card)] px-3 text-xs font-medium hover:border-[var(--accent)] hover:text-[var(--accent)]"
@@ -564,9 +650,70 @@ function StructureDraftEditorForm({
             showErrors={showErrors}
             disabled={isLockedForWriter}
             idPrefix="structure"
-            ariaLabel="Campos da trilha"
+            ariaLabel={spec.ariaLabel ?? `Campos de ${spec.label}`}
             testId="structure-editor"
           />
+
+          {bodySpec && (
+            <div
+              className="space-y-3 border-t border-[var(--border-hairline)] pt-4"
+              data-testid="structure-body-editor"
+            >
+              <FormField
+                id="ed-structure-body"
+                label={bodySpec.label}
+                required={bodySpec.required}
+                hint={bodySpec.hint}
+                error={bodyVisibleError}
+                counter={{ current: bodyWordCount, unit: 'palavras' }}
+                action={
+                  bodyPreviewProps ? (
+                    <button
+                      type="button"
+                      data-testid="structure-body-preview-toggle"
+                      aria-expanded={showBodyPreview}
+                      aria-controls="structure-body-preview"
+                      onClick={() => setShowBodyPreview((current) => !current)}
+                      className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--border-hairline)] bg-[var(--surface-pure)] px-2.5 py-1 text-xs font-medium text-[var(--ink-secondary)] transition-colors hover:border-[var(--border-strong)] hover:text-[var(--ink)]"
+                    >
+                      {showBodyPreview ? (
+                        <EyeOff className="h-3.5 w-3.5" aria-hidden="true" />
+                      ) : (
+                        <Eye className="h-3.5 w-3.5" aria-hidden="true" />
+                      )}
+                      {showBodyPreview
+                        ? 'Ocultar pré-visualização'
+                        : (bodySpec.previewLabel ?? 'Pré-visualizar')}
+                    </button>
+                  ) : undefined
+                }
+              >
+                <textarea
+                  id="ed-structure-body"
+                  rows={bodySpec.rows ?? 14}
+                  placeholder={bodySpec.placeholder}
+                  value={bodyMdx}
+                  onChange={(e) => setBodyMdx(e.target.value)}
+                  onBlur={() => setTouchedFields((prev) => ({ ...prev, bodyMdx: true }))}
+                  aria-invalid={bodyVisibleError ? 'true' : 'false'}
+                  aria-describedby={buildDescribedBy('ed-structure-body', {
+                    hasHint: Boolean(bodySpec.hint),
+                    hasError: Boolean(bodyVisibleError),
+                  })}
+                  spellCheck
+                  className="cms-input min-h-56 font-mono text-xs leading-relaxed"
+                />
+              </FormField>
+
+              {showBodyPreview && bodyPreviewProps && (
+                <div id="structure-body-preview" data-testid="structure-body-preview">
+                  <DeferredBoundary label="a pré-visualização do verbete">
+                    <MdxPreview {...bodyPreviewProps} bodyMdx={bodyMdx} glossaryItems={[]} />
+                  </DeferredBoundary>
+                </div>
+              )}
+            </div>
+          )}
         </fieldset>
 
         {availableActions.canDelete && (
@@ -587,7 +734,7 @@ function StructureDraftEditorForm({
 }
 
 /**
- * Editor de rascunhos de conteúdo **JSON estruturado** (trilhas).
+ * Editor de rascunhos de conteúdo **JSON estruturado** (trilhas, glossário).
  *
  * Existe para ser escolhido pelo dispatcher `DraftEditor` — não deve ser
  * usado diretamente por telas. Tipos sem descritor caem numa mensagem explícita

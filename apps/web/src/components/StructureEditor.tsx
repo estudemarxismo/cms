@@ -9,6 +9,7 @@ import {
 import {
   asStructureItems,
   asStructureStringArray,
+  fieldMessages,
   friendlyStructureMessage,
   type StructureFieldKind,
   type StructureFieldSpec,
@@ -99,8 +100,10 @@ export function StructureEditor({
 
   function visibleError(path: string, kind: StructureFieldKind): string | undefined {
     if (!showErrors && !touched[path]) return undefined;
-    const messages = fieldErrors[path];
-    if (!messages || messages.length === 0) return undefined;
+    // Listas já mostram cada erro no próprio item; o cabeçalho só exibe o erro do
+    // array em si (`etapas: []`) — nunca os de `etapas.N.*`.
+    const messages = kind === 'list' ? (fieldErrors[path] ?? []) : fieldMessages(fieldErrors, path);
+    if (messages.length === 0) return undefined;
     return friendlyStructureMessage(messages[0], kind);
   }
 
