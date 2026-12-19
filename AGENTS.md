@@ -222,11 +222,14 @@ npm run preview  # pré-visualização do dist/
 
 | Coluna (Status) | `singleSelectOptionId` (Project V2) | `issueStatusId` (Nativo) | Quando usar |
 | :--- | :--- | :--- | :--- |
-| **Backlog** | `c2b24dca` | `IS_kgAC` | Ideias e itens futuros não priorizados |
-| **Todo** | `3ccb9614` | `IS_kgAD` | Issue refinada e pronta para puxar |
-| **In Progress** | `0baad066` | `IS_kgAE` | Em desenvolvimento ativo |
-| **In Review** | `fe16be4b` | `IS_kgAI` | Implementada, testes passando, aguardando QA manual do autor |
-| **Done** | `aa22dbb6` | `IS_kgAF` | Aprovada, commitada, enviada (`push`) e Issue fechada |
+| **Backlog** | `68d1fd97` | `IS_kgAC` | Ainda **não planejada** (fora de fase) |
+| **Todo** | `e9a29436` | `IS_kgAD` | Planejada/faseada/priorizada, com dependências definidas — pronta para puxar |
+| **In Progress** | `1ee9a792` | `IS_kgAE` | Em execução (card rodando) |
+| **Blocked** | `9b771e0c` | — | Parado — aguardando ação/decisão do PO (o comentário na issue diz o quê) |
+| **In Review** | `115bc479` | `IS_kgAI` | Entregue, aguardando revisão |
+| **Done** | `543240f1` | `IS_kgAF` | Aprovada, commitada, com `push` e Issue fechada |
+
+> ⚠️ Os IDs acima são **recriados sempre que o campo Status é editado** (verificado em 19/12/2026). Nunca hard-code um ID antigo: resolva **por nome** na hora (`gh project field-list 1 --owner estudemarxismo --format json`) ou pela UI do Project.
 
 Comandos úteis com GitHub CLI (`gh`):
 ```bash
