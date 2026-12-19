@@ -1,8 +1,8 @@
 # ADR-0012 — `workflow_status` por linha nos itens estruturais (navigation_items, faq_groups, faq_items, site_settings)
 
-- **Status:** Proposto
+- **Status:** Aprovado
 - **Data:** 19/12/2026
-- **Aprovação:** — (pendente de ratificação final do **texto** deste ADR pelo dono; a **direção (a)** já foi ratificada pelo dono em 19/12/2026 — ver §7)
+- **Aprovação:** Aprovada pelo PO em 19/12/2026 (ratificação do texto; direção (a) ratificada antes no card t_d8d784a7).
 - **Card Kanban:** `t_3be3e5a9` (tenant `estudemarxismo`)
 - **Issues relacionadas:** CMS `#51` (Fase 3.0 — CRUD + auditoria + workflow das tabelas normalizadas); CMS `#12`/`#13`/`#14` (Fase 3 — editores do Webmaster; serialização/publish via PR — **fora do escopo deste ADR**); CMS `#39` (máquina de estados inviolável); CMS `#37` (governance/auditoria)
 - **Autores:** `@tl` (Tech Lead), a partir do recon de `@be` no card `t_d8d784a7` (evidências linha-a-linha) e da decisão do dono (19/12/2026)
@@ -147,5 +147,5 @@ O contrato é:
 ## 7. Decisões do dono
 
 - **Direção (a) — RATIFICADA (Pedro, 19/12/2026, registro no card `t_d8d784a7`):** *"workflow_status por linha nas 4 tabelas; publish/PR (serializar p/ site) fica p/ #12–#14"*. Respostas objetivas do dono no mesmo card: migração `0010` + schemas Zod **inline** neste card BE (shared exige release); ADR do @tl corre **em paralelo** (card `t_3be3e5a9`); rotas `/api/webmaster/{navigation,faq,settings}` (escrita `webmaster`, leitura autenticada).
-- **Pendente de ratificação final:** o **texto** deste ADR-0012 entra como **`Proposto`** e só passa a `Aprovado (DD/MM/AAAA)` após o aval explícito do dono (guardrail do `AGENTS.md`: nada de commit/publicação sem aprovação).
+- **Ratificação final:** APROVADA pelo PO em 19/12/2026 — texto ratificado e `Status` promovido a Aprovado (este commit).
 - **Commit/push:** a ser feito no card de ENTREGA do `@pm` (**não** neste card).

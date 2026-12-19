@@ -938,6 +938,8 @@ erDiagram
     users |o--o{ site_settings : "atualiza"
 ```
 
+> **Nota — ADR-0012 (`workflow_status` por linha nos itens estruturais, 19/12/2026, Aprovado):** as tabelas estruturais da Área do Webmaster (`navigation_items`, `faq_groups`, `faq_items`, `site_settings`) ganharam a coluna `workflow_status` (enum editorial canônico) com transições por linha + auditoria em `audit_logs` (migração `0010`; `faq_items.is_published` removida). Detalhamento completo em `docs/adr/adr-0012-workflow-status-por-linha-itens-estruturais.md`.
+
 ---
 
 ## 7. Índices Estratégicos, Triggers e Invariantes de Integridade
@@ -1029,5 +1031,6 @@ erDiagram
 | **3** | Área do Webmaster (Cabeçalho, Rodapé, Categorias, FAQ) com edição direta normalizada + PR | **Aprovado** |
 | **4** | Suporte nativo multi-provedor em `media_assets` (`local`, `cloudflare_r2`, `git_public`, `sha256`) | **Aprovado** |
 | **5** | Domínio do Webmaster no workflow editorial: fluxo de 2 alvos para **todos** os papéis + **autopublicação auditada** do Webmaster (self-review registrado no `audit_log`) | **Aprovado** (ver **ADR-0004**) |
+| **6** | `workflow_status` por linha nos itens estruturais (`navigation_items`, `faq_groups`, `faq_items`, `site_settings`): enum editorial canônico espelhado, transições por linha + auditoria em `audit_logs` | **Aprovado** (ver **ADR-0012**)
 
 > **Nota de decisão — ADR-0004 (domínio Webmaster no workflow editorial, 16/12/2026):** o Webmaster **submete via PR como os demais papéis**; a única exceção é a **autopublicação após revisão própria registrada no `audit_log`** (*4-olhos documentado*). Reflexos nas 4 tabelas do workflow (§6.6): `editorial_reviews` ganha **`is_self_review`** (`CHECK IN (0,1)`; `reviewer_id` = autor **só** quando `roles.code = 'webmaster'`; `summary_note` obrigatório no self-review); `review_comments` admite comentários de self-review; `revision_events.event_type` ganha o valor **`self_reviewed`**; `publish_requests` ganha **`is_self_published`** (torna explícito `publisher == reviewer`). Corolário: `audit_logs` registra `editorial.self_review` e `<entity>.published`. A máquina de estados (`#39`) bloqueia publicar sem revisão registrada. **Detalhamento completo no `docs/adr/adr-0004-dominio-webmaster-workflow-editorial.md`.**
