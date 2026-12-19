@@ -39,6 +39,7 @@ import { createSiteContentRouter } from './routes/site-content.js';
 import { createUsersRouter } from './routes/users.js';
 import { createWebhooksRouter } from './routes/webhooks.js';
 import { createWebmasterRouter } from './routes/webmaster.js';
+import { createWebmasterNavigationRouter } from './routes/webmaster-navigation.js';
 import { createWebmasterStructureRouter } from './routes/webmaster-structure.js';
 import type { AppEnv } from './types.js';
 import { buildVersionInfo } from './version.js';
@@ -314,6 +315,16 @@ export function createApp(options: CreateAppOptions = {}) {
   app.route('/api/pages', createPagesRouter(db));
   app.route('/api/webmaster', createWebmasterRouter({ db, logger }));
   app.route('/api/webmaster', createWebmasterStructureRouter(db));
+  app.route(
+    '/api/webmaster/navigation',
+    createWebmasterNavigationRouter({
+      db,
+      siteRepo: options.siteRepo,
+      githubClient: options.githubClient,
+      runAstroCheck: options.runAstroCheck,
+      logger,
+    }),
+  );
 
   // Webhook GitHub → CMS (Issue #45). PÚBLICO (sem Cloudflare Access): a origem é
   // validada por assinatura HMAC-SHA256 do próprio GitHub.

@@ -84,6 +84,11 @@ const UsersView = lazy(() =>
 const DraftHistoryTimeline = lazy(() =>
   import('./components/DraftHistoryTimeline.js').then((m) => ({ default: m.DraftHistoryTimeline })),
 );
+const WebmasterNavigationPanel = lazy(() =>
+  import('./components/WebmasterNavigationPanel.js').then((m) => ({
+    default: m.WebmasterNavigationPanel,
+  })),
+);
 
 type ActiveSection = 'drafts' | 'catalog' | 'files' | 'review' | 'webmaster' | 'users';
 
@@ -1269,6 +1274,10 @@ function AppShell() {
             </div>
             {/* Issue #30 — toggle de modo manutenção do portal (estado real + confirmação). */}
             <WebmasterMaintenancePanel canManage={permissions.canManageWebmaster} />
+            {/* Issue #12 — editor de Cabeçalho/Menus (navigation.ts + preview + PR). */}
+            <DeferredBoundary label="o editor de cabeçalho">
+              <WebmasterNavigationPanel canManage={permissions.canManageWebmaster} />
+            </DeferredBoundary>
             <ul className="grid gap-3 sm:grid-cols-2">
               {WEBMASTER_AREAS.map((area) => (
                 <li

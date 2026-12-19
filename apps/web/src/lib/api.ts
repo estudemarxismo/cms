@@ -16,6 +16,12 @@ import type {
   User,
 } from '@estudemarxismo/shared';
 import { detectMediaDescriptor } from '@estudemarxismo/shared';
+import type {
+  CreateNavigationItemInput,
+  NavigationItemDto,
+  NavigationMenuDto,
+  UpdateNavigationItemInput,
+} from './navigation-editor.js';
 
 /** Item de rascunho **enxuto** das listagens (`GET /api/drafts`): sem `bodyMdx`. */
 export type DraftListItem = Omit<Draft, 'bodyMdx'>;
@@ -615,6 +621,51 @@ export const cmsApi = {
       '/api/webmaster/maintenance/toggle',
       { method: 'POST', body: JSON.stringify({ enabled, confirm: true }) },
     ),
+
+  /**
+   * Lista os menus de navegação (`GET /api/webmaster/navigation/menus`).
+   */
+  listNavigationMenus: () =>
+    requestJson<{ menus: NavigationMenuDto[] }>('/api/webmaster/navigation/menus'),
+  /** Lista os itens de um menu (`GET /api/webmaster/navigation/items?menuId=`). */
+  listNavigationItems: (menuId: string) =>
+    requestJson<{ items: NavigationItemDto[] }>(
+      `/api/webmaster/navigation/items?menuId=${encodeURIComponent(menuId)}`,
+    ),
+  /** Cria um item (`POST /api/webmaster/navigation/items`, webmaster-only). */
+  createNavigationItem: (input: CreateNavigationItemInput) =>
+    requestJson<{ item: NavigationItemDto }>('/api/webmaster/navigation/items', {
+      method: 'POST',
+      body: JSON.stringify(input),
+    }),
+  /** Atualiza um item (`PATCH /api/webmaster/navigation/items/:id`, webmaster-only). */
+  updateNavigationItem: (id: string, input: UpdateNavigationItemInput) =>
+    requestJson<{ item: NavigationItemDto }>(
+      `/api/webmaster/navigation/items/${encodeURIComponent(id)}`,
+      { method: 'PATCH', body: JSON.stringify(input) },
+    ),
+  /** Remove um item (soft delete, webmaster-only). */
+  deleteNavigationItem: (id: string) =>
+    requestJson<{ deleted: boolean; softDeleted?: boolean; id: string; deletedAt?: string }>(
+      `/api/webmaster/navigation/items/${encodeURIComponent(id)}`,
+      { method: 'DELETE' },
+    ),
+  /**
+   * Publica o cabeçalho/menus via Pull Request (`POST /api/webmaster/navigation/publish`,
+   * webmaster-only): gera `src/data/navigation.ts` e abre o PR no repositório `site`.
+   */
+  publishNavigation: (menuCode: string) =>
+    requestJson<{
+      published: boolean;
+      menuCode: string;
+      branchName: string;
+      relativePath: string;
+      commitSha: string;
+      pr: { number: number; url: string };
+    }>('/api/webmaster/navigation/publish', {
+      method: 'POST',
+      body: JSON.stringify({ menuCode }),
+    }),
 
   listMedia: (params?: {
     kind?: MediaKind | 'all';
