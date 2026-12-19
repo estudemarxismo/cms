@@ -69,8 +69,8 @@ import { isPrimaryActionShortcut } from './lib/shortcuts.js';
 // a ser buscados sob demanda (`import()` dinâmico + `React.lazy`). O comportamento é
 // idêntico: muda apenas o instante em que o módulo é baixado — o editor rico (tiptap)
 // só chega à rede quando o usuário abre um conteúdo.
-const TextAnalysisEditor = lazy(() =>
-  import('./components/TextAnalysisEditor.js').then((m) => ({ default: m.TextAnalysisEditor })),
+const DraftEditor = lazy(() =>
+  import('./components/DraftEditor.js').then((m) => ({ default: m.DraftEditor })),
 );
 const SiteCatalogView = lazy(() =>
   import('./components/SiteCatalogView.js').then((m) => ({ default: m.SiteCatalogView })),
@@ -1158,7 +1158,7 @@ function AppShell() {
       >
         {activeDraft ? (
           <DeferredBoundary label="o editor de conteúdo">
-            <TextAnalysisEditor
+            <DraftEditor
               key={editorSessionKey || activeDraft.id}
               draft={activeDraft}
               currentUser={user}

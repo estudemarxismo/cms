@@ -58,6 +58,7 @@ Toda **decisão global** de arquitetura, modelagem de dados, UX/UI ou padrão de
 | [adr/adr-0006-code-splitting-bundle-budget.md](./adr/adr-0006-code-splitting-bundle-budget.md) | ADR-0006 — Code-splitting e orçamento de bundle do CMS web: `React.lazy` + `DeferredBoundary`, grupos de vendor e gate `npm run check:bundle` (450 kB brutos / 140 kB gzip) no job `quality` (**Proposto**, 16/12/2026, issue #57). |
 | [adr/adr-0008-variantes-de-imagem-sharp.md](./adr/adr-0008-variantes-de-imagem-sharp.md) | ADR-0008 — Variantes de imagem `avif`/`webp` geradas com `sharp` no publish: qualidade 60/80, teto de 1600px sem upscale, não-fatal (fallback no original) e staging descartável (**Proposto**, 16/12/2026, issue #47 parte A). |
 | [adr/adr-0009-feedback-visual-sync-acervo.md](./adr/adr-0009-feedback-visual-sync-acervo.md) | ADR-0009 — Feedback visual de operações assíncronas: spinner inline + `aria-busy`, banner verde **transitório** com a contagem real do sync e banner vermelho **persistente** com "Tentar de novo", skeleton de primeira carga (`SiteCatalogFeedback`) (**Proposto**, 17/12/2026, card `t_5c9487c7`). |
+| [adr/adr-0011-dispatcher-editores-e-estrutura.md](./adr/adr-0011-dispatcher-editores-e-estrutura.md) | ADR-0011 — Dispatcher de editores por `targetType` (`DraftEditor` + `resolveDraftEditorKind`) e editor JSON estruturado reutilizável (`StructureEditor`: descritor de campos para UX, validação Zod do shared, listas com add/remove/reorder) (**Proposto**, 19/12/2026, issue #41, card `t_08e8adc2`). |
 
 ## Política de Changelog e Releases
 
@@ -85,7 +86,7 @@ O histórico curado do CMS vive em [`../CHANGELOG.md`](../CHANGELOG.md), no form
 
 - **Fonte única da verdade:** os campos `version` de [`package.json`](../package.json) (raiz),
   [`apps/api/package.json`](../apps/api/package.json) e [`apps/web/package.json`](../apps/web/package.json)
-  são mantidos **alinhados** (hoje **`0.2.0`**), em sincronia com o `package-lock.json`. O `version`
+  são mantidos **alinhados** (hoje **`0.4.0`**), em sincronia com o `package-lock.json`. O `version`
   do lock acompanha os manifests (`npm version <tipo> --no-git-tag-version` atualiza os três
   `package.json` **e** o lock; se o npm reescrever flags `peer`/`dev` alheias ao nosso diff, edite só
   as linhas de `version` à mão para manter o lock limpo).

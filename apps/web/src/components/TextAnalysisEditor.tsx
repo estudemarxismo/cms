@@ -42,7 +42,6 @@ import {
   type LicencaConteudo,
   type NivelLeitura,
   type ReviewComment,
-  type User,
 } from '@estudemarxismo/shared';
 import {
   ApiError,
@@ -53,6 +52,7 @@ import {
   type PublishConflict,
   type SiteContentSummary,
 } from '../lib/api.js';
+import type { DraftEditorCommonProps } from '../lib/draft-editor-props.js';
 import {
   canPublishDraftViaPr,
   isReadOnlyWorkflowStatus,
@@ -199,7 +199,7 @@ const STATUS_LABELS: Record<EditorialStatus, string> = {
 };
 
 type EditorKind = 'textos' | 'analises';
-type WorkspaceTab = 'editor' | 'metadata' | 'graph' | 'code';
+export type WorkspaceTab = 'editor' | 'metadata' | 'graph' | 'code';
 
 const WORKSPACE_TABS: {
   id: WorkspaceTab;
@@ -212,33 +212,11 @@ const WORKSPACE_TABS: {
   { id: 'code', label: 'Código MDX', Icon: Code2 },
 ];
 
-interface PendingExternalLeave {
-  label: string;
-  onConfirm: () => void;
-  onCancel: () => void;
-}
-
-interface TextAnalysisEditorProps {
-  draft: Draft;
-  currentUser: User;
+interface TextAnalysisEditorProps extends DraftEditorCommonProps {
+  /** Rascunhos existentes, usados para autocomplete de autores/tradutores/fontes. */
   existingDrafts?: Pick<Draft, 'payload'>[];
-  isVirtualDraft?: boolean;
-  virtualOrigin?: 'catalog' | 'new';
+  /** Aba inicial do workspace do documento. */
   initialTab?: WorkspaceTab;
-  onBack: () => void;
-  onDraftUpdated: (draft: Draft) => void;
-  /**
-   * ADR-0010d — recarrega o rascunho do servidor após um `409` do publish
-   * (`STALE_DRAFT`/`PUBLISH_IN_PROGRESS`). O pai deve refazer o `GET` e
-   * **re-montar** o editor (nova `key`) para reidratar o estado local com a
-   * versão atual. Deve lançar em caso de falha (o editor mostra o erro e mantém
-   * o banner).
-   */
-  onReloadDraft?: () => Promise<void> | void;
-  onVirtualDraftPromoted?: (draft: Draft) => void;
-  onDraftDeleted?: (draftId: string) => void;
-  onDirtyChange?: (dirty: boolean) => void;
-  pendingExternalLeave?: PendingExternalLeave | null;
 }
 
 export function TextAnalysisEditor({
