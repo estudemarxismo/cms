@@ -139,6 +139,7 @@ describe('P0 — status do site no publish', () => {
           'fonte_url: https://www.marxists.org/portugues/marx/1867/capital/index.htm',
           'tradutores: []',
           'transcritores_mia: []',
+          'obra_terceiros: false',
           'revisao_direitos_autorais: true',
           '---',
           '',
