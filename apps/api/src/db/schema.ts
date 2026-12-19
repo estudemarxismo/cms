@@ -276,6 +276,14 @@ export const contentRevisions = sqliteTable('content_revisions', {
     .references(() => sources.id),
   sourceUrl: text('source_url'),
   copyrightReviewed: integer('copyright_reviewed', { mode: 'boolean' }).notNull().default(false),
+  /** Origem canônica da proveniência (Issue #52): `mia` | `autoral` | `outro`. */
+  fonteOrigem: text('fonte_origem'),
+  /** Obra de terceiros reproduzida integralmente (Issue #52) → força tipo `guia`. */
+  obraTerceiros: integer('obra_terceiros', { mode: 'boolean' }).notNull().default(false),
+  /** Responsável pela revisão de direitos autorais (Issue #52). */
+  copyrightReviewedBy: text('copyright_reviewed_by').references(() => users.id),
+  /** Data ISO da revisão de direitos autorais (Issue #52). */
+  copyrightReviewedAt: text('copyright_reviewed_at'),
   createdBy: text('created_by')
     .notNull()
     .references(() => users.id),

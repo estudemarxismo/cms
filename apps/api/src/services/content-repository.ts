@@ -49,6 +49,29 @@ import {
 import { generateUuidV7 } from '../db/uuid.js';
 
 /**
+ * Origens canônicas de proveniência aceitas pelo CMS (Issue #52).
+ *
+ * Espelha `FONTES_ORIGEM` de `@estudemarxismo/shared` — **duplicado localmente**
+ * enquanto a versão que publica o enum não sai (pendência de release; ver
+ * `docs/arquitetura-cms.md`). Trocar pelo import do pacote no follow-up de release.
+ */
+export const FONTES_ORIGEM_CMS = ['mia', 'autoral', 'outro'] as const;
+/** Origem de proveniência canônica aceita pelo CMS (Issue #52): `mia` | `autoral` | `outro`. */
+export type FonteOrigemCms = (typeof FONTES_ORIGEM_CMS)[number];
+
+/**
+ * Normaliza o `fonte_origem` cru do payload para o enum canônico.
+ *
+ * @param raw Valor cru vindo do editor (string ou ausente).
+ * @returns A origem válida ou `null` quando ausente/inválida (conteúdo legado).
+ */
+export function normalizeFonteOrigemCms(raw: unknown): FonteOrigemCms | null {
+  return typeof raw === 'string' && (FONTES_ORIGEM_CMS as readonly string[]).includes(raw)
+    ? (raw as FonteOrigemCms)
+    : null;
+}
+
+/**
  * Gera um slug estável a partir de texto livre (sem acentos, minúsculo, hífens).
  *
  * @param raw Texto de entrada.
@@ -124,12 +147,19 @@ export async function resolveOrCreateSourceId(
   db: CmsDatabase,
   rawName: unknown,
   now: string,
+  rawFonteOrigem?: unknown,
 ): Promise<string> {
   const name =
     typeof rawName === 'string' && rawName.trim().length >= 2
       ? rawName.trim()
       : 'Redação Estude Marxismo';
-  const slug = isMiaSource(name) ? 'mia' : slugifyIdentifier(name, 'editorial-proprio');
+  // Issue #52: a origem declarada (`fonte_origem`) manda; a heurística por regex
+  // (`isMiaSource`) só permanece para conteúdo legado (sem o campo). Isso corrige o
+  // falso-positivo em que um nome autoral que apenas CITA o MIA era classificado
+  // como acervo MIA.
+  const origem = normalizeFonteOrigemCms(rawFonteOrigem);
+  const ehMia = origem === 'mia' || (origem === null && isMiaSource(name));
+  const slug = ehMia ? 'mia' : slugifyIdentifier(name, 'editorial-proprio');
 
   const existing = await db
     .select({ id: sources.id })
@@ -145,8 +175,8 @@ export async function resolveOrCreateSourceId(
       id,
       slug,
       name,
-      baseUrl: isMiaSource(name) ? 'https://www.marxists.org/' : null,
-      requiresEntryUrl: isMiaSource(name),
+      baseUrl: ehMia ? 'https://www.marxists.org/' : null,
+      requiresEntryUrl: ehMia,
       createdAt: now,
       updatedAt: now,
     })
@@ -1437,6 +1467,8 @@ export async function hydrateContentRevisionsAsDrafts(
       status: item.lifecycleStatus,
       licenca: rev.licenseCode,
       fonte_nome: sourceName,
+      ...(rev.fonteOrigem ? { fonte_origem: rev.fonteOrigem } : {}),
+      ...(rev.obraTerceiros ? { obra_terceiros: true } : {}),
       ...(rev.sourceUrl ? { fonte_url: rev.sourceUrl } : {}),
       tradutores: revContribs.translator,
       transcritores_mia: revContribs.mia_transcriber,

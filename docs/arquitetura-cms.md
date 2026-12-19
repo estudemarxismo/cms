@@ -780,6 +780,45 @@ anônimo → `401`).
 
 ---
 
+#### Copyright auditável (Fase 3.6 / issue #52)
+
+Fecha o achado **C11** da auditoria Squad Tech: `revisao_direitos_autorais` era um
+**booleano anônimo** e a detecção de MIA era uma **regex sobre texto livre**
+(`isMiaSource("…MIA")`), contornável e com falso-positivo (um conteúdo autoral que
+apenas *cita* o MIA era classificável como acervo MIA).
+
+- **Migração `0011` (`copyright_audit`)** — aditiva e idempotente — acrescenta ao
+  `content_revisions`:
+  - `fonte_origem TEXT CHECK (fonte_origem IN ('mia','autoral','outro'))` — origem
+    canônica (`NULL` = legado ainda não classificado);
+  - `obra_terceiros INTEGER NOT NULL DEFAULT 0`;
+  - `copyright_reviewed_by TEXT REFERENCES users(id)` e `copyright_reviewed_at TEXT`
+    — **responsável** e **data** da revisão de direitos autorais.
+- **Origem declarada manda; regex só para o legado.** `resolveOrCreateSourceId`
+  (`services/content-repository.ts`) usa o `fonte_origem` explícito; a heurística
+  por regex permanece **apenas** quando o campo está ausente (compatibilidade de
+  leitura do acervo — inclusive dos `.mdx` reais de `estudemarxismo/site`).
+- **Persistência + auditoria.** O `POST`/`PATCH /api/drafts` grava `fonte_origem`,
+  `obra_terceiros` e, na transição `false → true` da revisão de direitos, o
+  **responsável + data** (preservados em reconfirmações; limpos ao desmarcar), com
+  `audit_logs` na ação `draft.copyright_reviewed`. Helpers puros:
+  `resolveCopyrightAuditFields` e `normalizeFonteOrigemCms`.
+- **Regras de schema (pacote `@estudemarxismo/shared`).** O enum `FONTES_ORIGEM`, o
+  campo `fonte_origem`, a exigência de créditos (tradutores/transcritores) quando
+  **MIA + CC BY-SA 4.0** e a regra **`obra_terceiros: true → tipo: 'guia'`** vivem no
+  repositório `estudemarxismo/schemas` (fonte única). **Pendência de release:**
+  enquanto a versão que publica esses campos não sair, o CMS **não** importa
+  `FONTES_ORIGEM` do pacote — duplica o enum em `content-repository.ts`
+  (`FONTES_ORIGEM_CMS`, mesma lista) e a validação de regra de negócio continua no
+  servidor de publish (`validateSiteContentPayload` do pacote, que passa a valer
+  automaticamente no publish assim que o pin for bumpado). Follow-up de release:
+  trocar a constante local pelo import do pacote e bump dos pins em CMS + site.
+- **Testes:** `apps/api/tests/copyright-audit.test.ts` (migração + CHECK, resolução
+  de fonte dirigida pela origem, persistência do revisor/data e auditoria) e, no
+  pacote shared, `tests/content-schemas.test.ts` (regras de schema).
+
+---
+
 ## 5. Roadmap de Execução em Fases
 
 1. **Fase 0 — Fundação & Infraestrutura (`estudemarxismo/cms`):**

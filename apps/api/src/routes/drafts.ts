@@ -39,6 +39,7 @@ import {
   isContentType,
   listDraftsFiltered,
   mapRevisionEventToHistory,
+  normalizeFonteOrigemCms,
   recordRevisionEvent,
   resolveCategoryIdBySlug,
   resolveContentTemplateId,
@@ -48,6 +49,59 @@ import {
 import type { AppEnv } from '../types.js';
 
 const OPEN_WORKFLOW_STATUSES = ['draft', 'in_review', 'changes_requested', 'pr_open'] as const;
+
+/** Ação de auditoria registrada quando a revisão de direitos autorais é confirmada (Issue #52). */
+export const COPYRIGHT_REVIEWED_ACTION = 'draft.copyright_reviewed';
+
+/**
+ * Calcula os campos auditáveis da revisão de direitos autorais a partir do payload
+ * (Issue #52). O **responsável** e a **data** são gravados na transição
+ * `false → true` e **preservados** em reconfirmações (auditoria imutável); ao
+ * desmarcar a revisão, ambos são limpos.
+ *
+ * @param payload Payload mesclado do rascunho (ou `undefined` quando não há payload).
+ * @param previous Estado atual dos campos de revisão na revisão.
+ * @param actorId Id de quem está salvando.
+ * @param now Timestamp ISO do save.
+ * @returns Campos a persistir + se houve transição para "revisado".
+ */
+export function resolveCopyrightAuditFields(params: {
+  payload: Record<string, unknown> | undefined;
+  previous: {
+    copyrightReviewed: boolean;
+    copyrightReviewedBy: string | null;
+    copyrightReviewedAt: string | null;
+  };
+  actorId: string;
+  now: string;
+}): {
+  copyrightReviewed: boolean;
+  copyrightReviewedBy: string | null;
+  copyrightReviewedAt: string | null;
+  transitionedToReviewed: boolean;
+} {
+  const { payload, previous, actorId, now } = params;
+  const reviewed = payload
+    ? payload.revisao_direitos_autorais === true
+    : previous.copyrightReviewed;
+
+  if (!reviewed) {
+    return {
+      copyrightReviewed: false,
+      copyrightReviewedBy: null,
+      copyrightReviewedAt: null,
+      transitionedToReviewed: false,
+    };
+  }
+
+  const transitionedToReviewed = !previous.copyrightReviewed;
+  return {
+    copyrightReviewed: true,
+    copyrightReviewedBy: previous.copyrightReviewedBy ?? actorId,
+    copyrightReviewedAt: previous.copyrightReviewedAt ?? now,
+    transitionedToReviewed,
+  };
+}
 
 /**
  * Status "**ativos**" da tela "Meus Rascunhos": rascunhos ainda no estúdio,
@@ -322,7 +376,8 @@ export function createDraftsRouter(db: CmsDatabase) {
           payload.licenca === 'Dominio Publico' || payload.licenca === 'CC BY-SA 4.0'
             ? (payload.licenca as string)
             : 'CC BY-SA 4.0';
-        const sourceId = await resolveOrCreateSourceId(db, payload.fonte_nome, now);
+        const fonteOrigem = normalizeFonteOrigemCms(payload.fonte_origem);
+        const sourceId = await resolveOrCreateSourceId(db, payload.fonte_nome, now, fonteOrigem);
         const summary =
           typeof payload.resumo === 'string'
             ? payload.resumo
@@ -359,6 +414,10 @@ export function createDraftsRouter(db: CmsDatabase) {
             sourceId,
             sourceUrl: typeof payload.fonte_url === 'string' ? payload.fonte_url : null,
             copyrightReviewed: payload.revisao_direitos_autorais === true,
+            fonteOrigem,
+            obraTerceiros: payload.obra_terceiros === true,
+            copyrightReviewedBy: payload.revisao_direitos_autorais === true ? user.id : null,
+            copyrightReviewedAt: payload.revisao_direitos_autorais === true ? now : null,
             createdBy: user.id,
             createdAt: now,
             updatedAt: now,
@@ -397,6 +456,18 @@ export function createDraftsRouter(db: CmsDatabase) {
             revisionNumber: nextRevNumber,
           },
         });
+
+        // Issue #52: registra a revisão de direitos autorais (responsável + data) na criação.
+        if (payload.revisao_direitos_autorais === true) {
+          await recordAuditLog(db, {
+            actorId: user.id,
+            actorEmail: user.email,
+            action: COPYRIGHT_REVIEWED_ACTION,
+            entityType: 'draft',
+            entityId: revisionId,
+            metadata: { reviewedBy: user.id, reviewedAt: now },
+          });
+        }
 
         const hydrated = await hydrateContentRevisionsAsDrafts(db, [revisionId]);
         return c.json({ draft: hydrated.get(revisionId)! }, 201);
@@ -843,7 +914,12 @@ export function createDraftsRouter(db: CmsDatabase) {
             : record.revision.licenseCode
           : record.revision.licenseCode;
         const sourceId = parsed.data.payload
-          ? await resolveOrCreateSourceId(db, mergedPayload.fonte_nome, now)
+          ? await resolveOrCreateSourceId(
+              db,
+              mergedPayload.fonte_nome,
+              now,
+              mergedPayload.fonte_origem,
+            )
           : record.revision.sourceId;
         const summary = parsed.data.payload
           ? typeof mergedPayload.resumo === 'string'
@@ -852,6 +928,25 @@ export function createDraftsRouter(db: CmsDatabase) {
               ? mergedPayload.definicao_curta
               : record.revision.summary
           : record.revision.summary;
+
+        // Issue #52: campos auditáveis de origem e revisão de direitos autorais.
+        const copyrightAudit = parsed.data.payload
+          ? resolveCopyrightAuditFields({
+              payload: mergedPayload,
+              previous: {
+                copyrightReviewed: record.revision.copyrightReviewed,
+                copyrightReviewedBy: record.revision.copyrightReviewedBy,
+                copyrightReviewedAt: record.revision.copyrightReviewedAt,
+              },
+              actorId: user.id,
+              now,
+            })
+          : {
+              copyrightReviewed: record.revision.copyrightReviewed,
+              copyrightReviewedBy: record.revision.copyrightReviewedBy,
+              copyrightReviewedAt: record.revision.copyrightReviewedAt,
+              transitionedToReviewed: false,
+            };
 
         await db
           .update(contentRevisions)
@@ -867,9 +962,15 @@ export function createDraftsRouter(db: CmsDatabase) {
                 ? mergedPayload.fonte_url
                 : null
               : record.revision.sourceUrl,
-            copyrightReviewed: parsed.data.payload
-              ? mergedPayload.revisao_direitos_autorais === true
-              : record.revision.copyrightReviewed,
+            copyrightReviewed: copyrightAudit.copyrightReviewed,
+            fonteOrigem: parsed.data.payload
+              ? normalizeFonteOrigemCms(mergedPayload.fonte_origem)
+              : record.revision.fonteOrigem,
+            obraTerceiros: parsed.data.payload
+              ? mergedPayload.obra_terceiros === true
+              : record.revision.obraTerceiros,
+            copyrightReviewedBy: copyrightAudit.copyrightReviewedBy,
+            copyrightReviewedAt: copyrightAudit.copyrightReviewedAt,
             contentTemplateId: nextTemplateId,
             version: freshRevision.version + 1,
             lastEditedBy: user.id,
@@ -907,6 +1008,22 @@ export function createDraftsRouter(db: CmsDatabase) {
           entityId: id,
           metadata: { fields: Object.keys(parsed.data), version: freshRevision.version + 1 },
         });
+
+        // Issue #52: auditoria da revisão de direitos autorais (transição false → true).
+        if (copyrightAudit.transitionedToReviewed) {
+          await recordAuditLog(db, {
+            actorId: user.id,
+            actorEmail: user.email,
+            action: COPYRIGHT_REVIEWED_ACTION,
+            entityType: 'draft',
+            entityId: id,
+            metadata: {
+              reviewedBy: copyrightAudit.copyrightReviewedBy,
+              reviewedAt: copyrightAudit.copyrightReviewedAt,
+              version: freshRevision.version + 1,
+            },
+          });
+        }
 
         const hydrated = await hydrateContentRevisionsAsDrafts(db, [id]);
         return c.json({ draft: hydrated.get(id)! });

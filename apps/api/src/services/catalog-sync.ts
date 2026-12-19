@@ -5,6 +5,7 @@ import { contentItems, contentRevisions } from '../db/schema.js';
 import { generateUuidV7 } from '../db/uuid.js';
 import type { SiteRepoService } from '../git/site-repo.js';
 import {
+  normalizeFonteOrigemCms,
   resolveCategoryIdBySlug,
   resolveOrCreateSourceId,
   syncContentRevisionChildren,
@@ -129,7 +130,8 @@ export async function syncSiteCatalogToDatabase(
         data.licenca === 'Dominio Publico' || data.licenca === 'CC BY-SA 4.0'
           ? (data.licenca as string)
           : 'CC BY-SA 4.0';
-      const sourceId = await resolveOrCreateSourceId(db, data.fonte_nome, now);
+      const fonteOrigem = normalizeFonteOrigemCms(data.fonte_origem);
+      const sourceId = await resolveOrCreateSourceId(db, data.fonte_nome, now, fonteOrigem);
       const summaryText =
         typeof data.resumo === 'string'
           ? data.resumo
@@ -150,6 +152,8 @@ export async function syncSiteCatalogToDatabase(
             sourceId,
             sourceUrl: typeof data.fonte_url === 'string' ? data.fonte_url : null,
             copyrightReviewed: data.revisao_direitos_autorais === true,
+            fonteOrigem,
+            obraTerceiros: data.obra_terceiros === true,
             updatedAt: now,
           })
           .where(eq(contentRevisions.id, revisionId))
@@ -180,6 +184,8 @@ export async function syncSiteCatalogToDatabase(
             sourceId,
             sourceUrl: typeof data.fonte_url === 'string' ? data.fonte_url : null,
             copyrightReviewed: data.revisao_direitos_autorais === true,
+            fonteOrigem,
+            obraTerceiros: data.obra_terceiros === true,
             createdBy: actorId,
             createdAt: now,
             updatedAt: now,
