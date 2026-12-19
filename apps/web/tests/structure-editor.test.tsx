@@ -11,7 +11,7 @@ import { cleanup, fireEvent, render, screen, within } from '@testing-library/rea
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { validateSiteContentPayload } from '@estudemarxismo/shared';
 import { StructureEditor } from '../src/components/StructureEditor.js';
-import { TRILHA_STRUCTURE_SPEC, GLOSSARIO_STRUCTURE_SPEC, getStructureSpec } from '../src/lib/structure-specs.js';
+import { TRILHA_STRUCTURE_SPEC, GLOSSARIO_STRUCTURE_SPEC, TIMELINE_STRUCTURE_SPEC, getStructureSpec } from '../src/lib/structure-specs.js';
 import { structureValidationItems } from '../src/lib/structure-editor.js';
 import { auditA11y, formatViolations } from './helpers/a11y.js';
 
@@ -219,8 +219,8 @@ describe('getStructureSpec', () => {
   it('só devolve descritor para tipos com editor estrutural publicado', () => {
     expect(getStructureSpec('trilhas')).toBe(TRILHA_STRUCTURE_SPEC);
     expect(getStructureSpec('glossario')).toBe(GLOSSARIO_STRUCTURE_SPEC);
+    expect(getStructureSpec('timeline')).toBe(TIMELINE_STRUCTURE_SPEC);
     expect(getStructureSpec('textos')).toBeNull();
-    expect(getStructureSpec('timeline')).toBeNull();
   });
 });
 

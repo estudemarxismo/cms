@@ -20,6 +20,10 @@
  *   (`pergunta`, `opcoes[2..4]`, `resposta_correta`, `explicacao`) — o único
  *   controle do formulário que representa um **objeto** do payload, não um
  *   escalar nem uma lista de itens.
+ * - `isotype` (issue #50): objeto aninhado opcional do explorador ISOTYPE
+ *   (`variant: workday | polarity | sequence`) — uma **união discriminada** do
+ *   schema, com forma diferente por variante. O controle `IsotypeBuilderField`
+ *   conhece as três formas e devolve sempre o objeto completo.
  */
 export type StructureFieldKind =
   | 'text'
@@ -29,7 +33,8 @@ export type StructureFieldKind =
   | 'enum'
   | 'tags'
   | 'list'
-  | 'quiz';
+  | 'quiz'
+  | 'isotype';
 
 /** Opção de um campo `enum` (select acessível). */
 export interface StructureFieldOption {
@@ -83,6 +88,13 @@ export interface StructureFieldSpec {
   minOptions?: number;
   /** Máximo de alternativas do campo `quiz` (ex.: 4). */
   maxOptions?: number;
+  /**
+   * Limites da lista interna do campo `isotype` (variante `sequence` — 3 a 4
+   * etapas no schema). Guarda de **UX**; a regra continua sendo a do shared.
+   */
+  minItems?: number;
+  /** Máximo de itens da lista interna do campo `isotype`. */
+  maxItems?: number;
 }
 
 /**
@@ -140,7 +152,7 @@ export interface StructurePreviewSpec {
 }
 
 /** Pré-visualizações de payload disponíveis no shell estruturado. */
-export type StructurePreviewKind = 'trilha-player';
+export type StructurePreviewKind = 'trilha-player' | 'timeline-isotype';
 
 /** Descritor completo de um formulário estruturado. */
 export interface StructureSpec {
@@ -347,6 +359,107 @@ function listItemValidationItem(
 }
 
 /**
+ * Rótulos das partes internas do objeto ISOTYPE (`explorador_isotype`), por
+ * chave do schema (issue #50). Erros do schema chegam com o caminho completo
+ * (`explorador_isotype.polo_a.rotulo`, `explorador_isotype.etapas.0.nota`…);
+ * sem isto o resumo mostraria só a linha do bloco inteiro, sem dizer **qual**
+ * parte falhou.
+ */
+const ISOTYPE_SUBFIELD_LABELS: Record<string, string> = {
+  titulo_explorador: 'Título do explorador',
+  total_horas: 'Total de horas',
+  horas_necessarias: 'Horas necessárias',
+  rotulo_necessario: 'Rótulo do trabalho necessário',
+  subrotulo_necessario: 'Sub-rótulo do trabalho necessário',
+  rotulo_excedente: 'Rótulo do trabalho excedente',
+  subrotulo_excedente: 'Sub-rótulo do trabalho excedente',
+  legenda_pago: 'Legenda do trabalho pago',
+  legenda_nao_pago: 'Legenda do trabalho não-pago',
+  relacao: 'Relação entre os polos',
+  polo_a: 'Polo A',
+  polo_b: 'Polo B',
+  rotulo: 'Rótulo',
+  subrotulo: 'Sub-rótulo',
+  quantidade: 'Quantidade',
+  icone: 'Ícone',
+  nota: 'Nota',
+  etapas: 'Etapa',
+  sintese: 'Síntese',
+};
+
+/**
+ * Rótulo humano de um caminho aninhado dentro do ISOTYPE
+ * (`['polo_a','rotulo']` → "Polo A — Rótulo"; `['etapas','0','nota']` →
+ * "Etapa 1 — Nota").
+ */
+function isotypePathLabel(nested: string[]): string {
+  const parts: string[] = [];
+  for (let index = 0; index < nested.length; index += 1) {
+    const key = nested[index];
+    if (/^\d+$/.test(key)) continue;
+    const label = ISOTYPE_SUBFIELD_LABELS[key] ?? key;
+    if (key === 'etapas') {
+      const itemIndex = Number(nested[index + 1]);
+      parts.push(Number.isInteger(itemIndex) ? `Etapa ${itemIndex + 1}` : label);
+      index += 1;
+      continue;
+    }
+    parts.push(label);
+  }
+  return parts.join(' — ');
+}
+
+/** `id`/rótulo de destino, dentro do ISOTYPE, de um caminho aninhado. */
+function isotypeNestedTarget(nested: string[]): { label: string; suffix: string } {
+  return {
+    label: isotypePathLabel(nested),
+    suffix: nested.map((segment) => segment.replace(/_/g, '-')).join('-'),
+  };
+}
+
+/**
+ * Itens de resumo dos erros de um objeto ISOTYPE (não é lista): o erro do
+ * **bloco** (união discriminada inválida) e cada erro **por parte**
+ * (`explorador_isotype.polo_a.rotulo`…), apontando o controle certo.
+ */
+function isotypeValidationItems(
+  field: StructureFieldSpec,
+  fieldErrors: Record<string, string[]>,
+  idPrefix: string,
+): StructureValidationItem[] {
+  const items: StructureValidationItem[] = [];
+  const direct = fieldErrors[field.key];
+  if (direct && direct.length > 0) {
+    items.push({
+      fieldKey: field.key,
+      fieldId: `${idPrefix}-${field.key}`,
+      label: field.label,
+      message: friendlyStructureMessage(direct[0], 'text'),
+    });
+  }
+
+  const prefix = `${field.key}.`;
+  const subPaths = Object.keys(fieldErrors)
+    .filter((path) => path.startsWith(prefix))
+    .sort(comparePaths);
+
+  for (const path of subPaths) {
+    const messages = fieldErrors[path];
+    if (!messages || messages.length === 0) continue;
+    const nested = path.slice(prefix.length).split('.');
+    const target = isotypeNestedTarget(nested);
+    items.push({
+      fieldKey: path,
+      fieldId: `${idPrefix}-${field.key}-${target.suffix}`,
+      label: target.label ? `${field.label} — ${target.label}` : field.label,
+      message: friendlyStructureMessage(messages[0], 'text'),
+    });
+  }
+
+  return items;
+}
+
+/**
  * Converte os `fieldErrors` (caminho → mensagens) em itens de resumo
  * navegáveis, na ordem do descritor (e, nas listas, na ordem dos itens).
  *
@@ -363,6 +476,10 @@ export function structureValidationItems(
 
   for (const field of spec.fields) {
     if (field.kind !== 'list') {
+      if (field.kind === 'isotype') {
+        items.push(...isotypeValidationItems(field, fieldErrors, idPrefix));
+        continue;
+      }
       const fieldMessagesForField = fieldMessages(fieldErrors, field.key);
       if (fieldMessagesForField.length > 0) {
         items.push({

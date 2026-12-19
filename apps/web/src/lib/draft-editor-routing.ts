@@ -19,10 +19,15 @@ export const MDX_EDITOR_TARGET_TYPES: readonly DraftTargetType[] = ['textos', 'a
  * `glossario` entrou na issue #48 (Fase 2.4.1): o verbete é formato `mdx` no site,
  * mas o payload/metadados são um objeto tipado — o shell estruturado edita os
  * campos pelo schema e o corpo MDX pelo descritor `body` (#48).
+ *
+ * `timeline` entrou na issue #50 (Fase 2.4.3): o marco é formato `json` no site e
+ * traz o **explorador ISOTYPE** (união discriminada) editado pelo controle
+ * `IsotypeBuilderField`.
  */
 export const STRUCTURED_EDITOR_TARGET_TYPES: readonly DraftTargetType[] = [
   'trilhas',
   'glossario',
+  'timeline',
 ];
 
 /**

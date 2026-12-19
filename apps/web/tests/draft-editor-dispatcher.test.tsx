@@ -66,10 +66,11 @@ describe('resolveDraftEditorKind', () => {
     expect(resolveDraftEditorKind('analises')).toBe('mdx');
     expect(resolveDraftEditorKind('trilhas')).toBe('structured');
     expect(resolveDraftEditorKind('glossario')).toBe('structured');
+    expect(resolveDraftEditorKind('timeline')).toBe('structured');
   });
 
   it('marca como unsupported os tipos ainda sem editor dedicado', () => {
-    for (const targetType of ['timeline', 'header', 'footer', 'faq'] as const) {
+    for (const targetType of ['header', 'footer', 'faq'] as const) {
       expect(resolveDraftEditorKind(targetType)).toBe('unsupported');
     }
   });
@@ -100,13 +101,18 @@ describe('DraftEditor — dispatcher', () => {
     expect(await screen.findByTestId('structure-editor-stub')).toHaveTextContent('trilhas');
   });
 
+  it('abre o editor estruturado para a linha do tempo', async () => {
+    renderEditor('timeline');
+    expect(await screen.findByTestId('structure-editor-stub')).toHaveTextContent('timeline');
+  });
+
   it('não abre formulário parcial para tipos sem editor: mostra aviso e permite voltar', () => {
-    const onBack = renderEditor('timeline');
+    const onBack = renderEditor('header');
 
     const notice = screen.getByTestId('draft-editor-unsupported');
     expect(notice).toHaveAttribute('role', 'note');
     expect(notice).toHaveTextContent('Editor dedicado em construção');
-    expect(notice).toHaveTextContent('timeline');
+    expect(notice).toHaveTextContent('header');
     expect(screen.queryByTestId('mdx-editor-stub')).not.toBeInTheDocument();
 
     fireEvent.click(screen.getByRole('button', { name: /Voltar para a listagem/i }));

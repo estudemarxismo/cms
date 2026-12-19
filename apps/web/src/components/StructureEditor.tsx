@@ -10,6 +10,9 @@ import {
 // chunk inicial (`App.tsx`, `FormField`/`FilterBar`) e reexportar o quiz traria o
 // controle inteiro para o caminho crítico — o `StructureEditor` é `lazy`.
 import { QuizBuilderField } from './forms/QuizBuilderField.js';
+// Idem para o construtor ISOTYPE (issue #50): controle pesado, usado só pelo
+// editor estruturado (`lazy`) — fora do barrel para não entrar no chunk inicial.
+import { IsotypeBuilderField } from './forms/IsotypeBuilderField.js';
 import {
   asStructureItems,
   asStructureStringArray,
@@ -284,6 +287,47 @@ export function StructureEditor({
       );
     }
 
+    // Objeto aninhado com **discriminador** (`explorador_isotype` do marco):
+    // união discriminada do schema — o controle conhece as três variantes e os
+    // erros internos são resolvidos pelo caminho
+    // (`explorador_isotype.polo_a.rotulo`, `explorador_isotype.etapas.0.nota`).
+    if (field.kind === 'isotype') {
+      const isotypeValue =
+        rawValue && typeof rawValue === 'object' && !Array.isArray(rawValue)
+          ? (rawValue as Record<string, unknown>)
+          : undefined;
+      const errorsVisible = showErrors || Boolean(touched[path]);
+      return (
+        <IsotypeBuilderField
+          key={path}
+          id={id}
+          label={field.label}
+          hint={field.hint}
+          required={field.required}
+          disabled={disabled}
+          value={isotypeValue}
+          onChange={onSet}
+          error={error}
+          resolveError={
+            errorsVisible
+              ? (suffix) => {
+                  const messages = fieldMessages(fieldErrors, `${path}.${suffix}`);
+                  return messages.length > 0
+                    ? friendlyStructureMessage(messages[0], 'text')
+                    : undefined;
+                }
+              : undefined
+          }
+          minItems={field.minItems}
+          maxItems={field.maxItems}
+          onBlur={onBlur}
+          onAnnounce={setAnnouncement}
+          testId={`${testId}-${path.replace(/\./g, '-')}`}
+          className={className}
+        />
+      );
+    }
+
     return (
       <FormField
         key={path}
@@ -500,7 +544,9 @@ export function StructureEditor({
                           );
                         },
                         () => markTouched(path),
-                        sub.kind === 'textarea' || sub.kind === 'quiz' ? 'sm:col-span-2' : '',
+                        sub.kind === 'textarea' || sub.kind === 'quiz' || sub.kind === 'isotype'
+                          ? 'sm:col-span-2'
+                          : '',
                       );
                     })}
                   </div>

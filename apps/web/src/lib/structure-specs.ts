@@ -43,6 +43,12 @@ const NIVEL_OPTIONS: StructureFieldOption[] = NIVEIS_LEITURA.map((nivel) => ({
   label: LEVEL_LABELS[nivel] ?? nivel,
 }));
 
+/** Trilhas temporais do marco na linha do tempo (`timeline.trilha_temporal`). */
+const TRILHA_TEMPORAL_OPTIONS: StructureFieldOption[] = [
+  { value: 'teorico', label: 'Marco Teórico' },
+  { value: 'historico', label: 'Marco Histórico' },
+];
+
 /**
  * Descritor do formulário estruturado de **trilhas** (`content/trilhas/<idioma>/<slug>.json`).
  *
@@ -364,10 +370,183 @@ export const GLOSSARIO_STRUCTURE_SPEC: StructureSpec = {
   ],
 };
 
+/**
+ * Descritor do formulário estruturado da **linha do tempo**
+ * (`content/timeline/<idioma>/<slug>.json`) — issue #50 (Fase 2.4.3).
+ *
+ * Cobre os campos do schema `SITE_CONTENT_SCHEMAS.timeline` que têm decisão de
+ * UX fechada. O marco é formato **`json`** no site (`SITE_CONTENT_FORMAT.timeline`).
+ * O destaque é o **explorador ISOTYPE** (`explorador_isotype`, opcional): uma
+ * **união discriminada** (`variant: workday | polarity | sequence`) editada pelo
+ * controle `IsotypeBuilderField`. Campos do payload fora do descritor são
+ * **preservados intactos** (o editor só mescla o que edita).
+ */
+export const TIMELINE_STRUCTURE_SPEC: StructureSpec = {
+  label: 'Linha do Tempo',
+  titleKey: 'titulo',
+  ariaLabel: 'Campos do marco',
+  preview: {
+    label: 'Pré-visualizar marco',
+    kind: 'timeline-isotype',
+    note: 'Visão do portal: metadados do marco e a síntese visual ISOTYPE como o leitor a vê. Somente leitura — nada é publicado.',
+  },
+  fields: [
+    {
+      key: 'titulo',
+      label: 'Título do marco',
+      kind: 'text',
+      required: true,
+      placeholder: 'Publicação de O Capital, Livro I',
+      hint: 'Nome completo exibido no painel do marco na linha do tempo.',
+    },
+    {
+      key: 'titulo_curto',
+      label: 'Título curto',
+      kind: 'text',
+      placeholder: 'O Capital Vol. I',
+      hint: 'Opcional — versão curta usada no cartão da trilha cronológica.',
+    },
+    {
+      key: 'subtitulo',
+      label: 'Subtítulo (sujeito / autor)',
+      kind: 'text',
+      placeholder: 'Karl Marx',
+      hint: 'Opcional — autor (trilha teórica) ou sujeito histórico (trilha histórica).',
+    },
+    {
+      key: 'ano',
+      label: 'Ano',
+      kind: 'number',
+      required: true,
+      min: 1700,
+      max: 2100,
+    },
+    {
+      key: 'ano_fim',
+      label: 'Ano final',
+      kind: 'number',
+      min: 1700,
+      max: 2100,
+      hint: 'Opcional — preencha quando o marco abranger um período (ex.: 1848–1849).',
+    },
+    {
+      key: 'trilha_temporal',
+      label: 'Trilha temporal',
+      kind: 'enum',
+      required: true,
+      options: TRILHA_TEMPORAL_OPTIONS,
+      hint: 'Marco teórico (obra/autor) ou histórico (acontecimento).',
+    },
+    {
+      key: 'local_publicacao',
+      label: 'Local de publicação / contexto',
+      kind: 'text',
+      placeholder: 'Hamburgo, 1867',
+      hint: 'Opcional — cidade/contexto de publicação (teórico) ou local do fato (histórico).',
+    },
+    {
+      key: 'conceito_destaque',
+      label: 'Conceito em destaque',
+      kind: 'text',
+      placeholder: 'Mais-Valia Absoluta & Relativa',
+      hint: 'Opcional — conceito central apresentado no painel do marco.',
+    },
+    {
+      key: 'impacto',
+      label: 'Impacto',
+      kind: 'text',
+      placeholder: 'Crítica da Economia Política',
+      hint: 'Opcional — legado/impacto do marco.',
+    },
+    {
+      key: 'resumo',
+      label: 'Resumo',
+      kind: 'textarea',
+      required: true,
+      hint: 'Dois a três parágrafos situando o marco na história do pensamento.',
+    },
+    {
+      key: 'idioma',
+      label: 'Idioma',
+      kind: 'enum',
+      required: true,
+      options: IDIOMA_OPTIONS,
+    },
+    {
+      key: 'categoria_principal',
+      label: 'Categoria principal',
+      kind: 'enum',
+      required: true,
+      options: CATEGORIA_OPTIONS,
+    },
+    {
+      key: 'conceitos_chave',
+      label: 'Conceitos-chave',
+      kind: 'tags',
+      hint: 'Slugs de verbetes do glossário ligados a este marco (ex.: mais-valia).',
+    },
+    {
+      key: 'relacionados',
+      label: 'Relacionados',
+      kind: 'tags',
+      hint: 'Slugs de textos/análises/marcos relacionados — viram links e arestas no grafo.',
+    },
+    {
+      key: 'explorador_isotype',
+      label: 'Síntese visual (ISOTYPE)',
+      kind: 'isotype',
+      hint: 'Opcional — diagrama interativo do marco: jornada (workday), polaridade (polarity) ou sequência (sequence).',
+      minItems: 3,
+      maxItems: 4,
+    },
+    {
+      key: 'licenca',
+      label: 'Licença',
+      kind: 'enum',
+      required: true,
+      options: LICENCA_OPTIONS,
+    },
+    {
+      key: 'fonte_nome',
+      label: 'Nome da fonte',
+      kind: 'text',
+      required: true,
+      placeholder: 'Autoral — Estude Marxismo',
+      hint: 'Referência principal do marco (obra, MIA ou redação própria).',
+    },
+    {
+      key: 'fonte_url',
+      label: 'URL da fonte',
+      kind: 'text',
+      hint: 'Obrigatória quando a fonte for o Marxists Internet Archive (MIA).',
+    },
+    {
+      key: 'tradutores',
+      label: 'Tradutores',
+      kind: 'tags',
+      hint: 'Opcional — atribuição do trecho traduzido.',
+    },
+    {
+      key: 'transcritores_mia',
+      label: 'Transcritores (MIA)',
+      kind: 'tags',
+      hint: 'Opcional — quem transcreveu o material no Marxists Internet Archive.',
+    },
+    {
+      key: 'revisao_direitos_autorais',
+      label: 'Direitos autorais e proveniência revisados',
+      kind: 'boolean',
+      required: true,
+      hint: 'Confirmação obrigatória antes de enviar o marco para revisão (Lei nº 9.610/1998).',
+    },
+  ],
+};
+
 /** Descritores disponíveis por `targetType` de conteúdo estruturado. */
 export const STRUCTURE_SPECS: Partial<Record<DraftTargetType, StructureSpec>> = {
   trilhas: TRILHA_STRUCTURE_SPEC,
   glossario: GLOSSARIO_STRUCTURE_SPEC,
+  timeline: TIMELINE_STRUCTURE_SPEC,
 };
 
 /**

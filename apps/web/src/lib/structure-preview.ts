@@ -25,4 +25,9 @@ export const STRUCTURE_PREVIEWS: Record<
       default: module.TrilhaPlayerPreview,
     })),
   ),
+  'timeline-isotype': lazy(() =>
+    import('../components/TimelineIsotypePreview.js').then((module) => ({
+      default: module.TimelineIsotypePreview,
+    })),
+  ),
 };
