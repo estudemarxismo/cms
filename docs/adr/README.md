@@ -37,6 +37,8 @@ Os documentos em `docs/` descrevem o **estado atual** (arquitetura, DER, identid
 | [adr-0008](./adr-0008-variantes-de-imagem-sharp.md) | Variantes de imagem `avif`/`webp` geradas com `sharp` no publish (não-fatal, sem upscale, teto de 1600px) | Proposto | 16/12/2026 |
 | [adr-0009](./adr-0009-feedback-visual-sync-acervo.md) | Feedback visual de operações assíncronas — spinner inline, banner transitório (sucesso) e persistente (erro) + skeleton de primeira carga | Proposto | 17/12/2026 |
 | [adr-0010](./adr-0010-publicacao-concorrencia.md) | Concorrência na publicação (multi-publisher) — concorrência otimista por revisão + single-flight lock + lease explícito | Aprovado (17/12/2026 — decisão do dono) | 17/12/2026 |
+| [adr-0011](./adr-0011-dispatcher-editores-e-estrutura.md) | Dispatcher de editores por `targetType` + editor JSON estruturado reutilizável (descritor de campos × validação Zod do shared) | Proposto | 19/12/2026 |
+| [adr-0012](./adr-0012-workflow-status-por-linha-itens-estruturais.md) | `workflow_status` por linha nos itens estruturais (`navigation_items`, `faq_groups`, `faq_items`, `site_settings`) — enum editorial canônico espelhado, transições por linha + auditoria em `audit_logs`; publish/PR fora do escopo (#12–#14) | Proposto | 19/12/2026 |
 
 ## Como criar um ADR
 
