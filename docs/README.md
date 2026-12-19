@@ -87,7 +87,7 @@ O histórico curado do CMS vive em [`../CHANGELOG.md`](../CHANGELOG.md), no form
 
 - **Fonte única da verdade:** os campos `version` de [`package.json`](../package.json) (raiz),
   [`apps/api/package.json`](../apps/api/package.json) e [`apps/web/package.json`](../apps/web/package.json)
-  são mantidos **alinhados** (hoje **`0.4.0`**), em sincronia com o `package-lock.json`. O `version`
+  são mantidos **alinhados** (hoje **`0.7.0`**), em sincronia com o `package-lock.json`. O `version`
   do lock acompanha os manifests (`npm version <tipo> --no-git-tag-version` atualiza os três
   `package.json` **e** o lock; se o npm reescrever flags `peer`/`dev` alheias ao nosso diff, edite só
   as linhas de `version` à mão para manter o lock limpo).
