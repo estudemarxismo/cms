@@ -813,10 +813,25 @@ apenas *cita* o MIA era classificável como acervo MIA).
   de negócio roda no servidor de publish (`validateSiteContentPayload` do pacote, via
   `serializeContentEntry`), de modo que as duas regras acima bloqueiam o PR
   automaticamente.
-- **Testes:** `apps/api/tests/copyright-audit.test.ts` (migração + CHECK, resolução
-  de fonte dirigida pela origem, persistência do revisor/data, auditoria e as regras de
-  contrato do publish via `serializeContentEntry`: MIA+CC BY-SA exige crédito e
-  `obra_terceiros: true → tipo: 'guia'`) e, no pacote shared,
+- **Editor de proveniência (`apps/web`).** `apps/web/src/components/TextAnalysisEditor.tsx`
+  declara a origem num **select `fonte_origem`** alimentado pelo enum `FONTES_ORIGEM`;
+  a heurística de MIA deixou de governar a UI — a obrigatoriedade da `fonte_url` passa
+  a ser dirigida pela origem declarada (o legado sem o campo é semeado **uma vez** a
+  partir da heurística, para não perder a classificação existente). Com **MIA + CC
+  BY-SA 4.0**, `tradutores`/`transcritores_mia` são destacados como obrigatórios e o
+  erro exibido vem do schema do shared — **nenhuma regra é reimplementada na UI**. No
+  editor de **análises**, o toggle **`obra_terceiros`** trava o `tipo` em `guia`
+  (o schema rejeita outro valor). Testes:
+  `apps/web/tests/copyright-provenance.test.tsx`.
+- **Pendência (FE):** exibir, em modo leitura, o **responsável + data** da revisão de
+  direitos autorais. Hoje `copyright_reviewed_by`/`copyright_reviewed_at` **não** saem
+  no `Draft` hidratado (`hydrateContentRevisionsAsDrafts` só devolve
+  `revisao_direitos_autorais` no payload): é preciso um card de **backend** para expor
+  o par antes de a UI renderizá-lo.
+- **Testes (backend/shared):** `apps/api/tests/copyright-audit.test.ts` (migração +
+  CHECK, resolução de fonte dirigida pela origem, persistência do revisor/data,
+  auditoria e as regras de contrato do publish via `serializeContentEntry`: MIA+CC
+  BY-SA exige crédito e `obra_terceiros: true → tipo: 'guia'`) e, no pacote shared,
   `tests/content-schemas.test.ts` (regras de schema).
 
 ---

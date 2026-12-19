@@ -25,6 +25,7 @@ import {
 } from 'lucide-react';
 import {
   CATEGORY_META,
+  FONTES_ORIGEM,
   IDIOMAS,
   LEVEL_LABELS,
   LICENCAS,
@@ -38,6 +39,7 @@ import {
   type CategoryId,
   type Draft,
   type EditorialStatus,
+  type FonteOrigem,
   type IdiomaConteudo,
   type LicencaConteudo,
   type NivelLeitura,
@@ -147,6 +149,15 @@ const ANALISE_TIPO_OPTIONS: SegmentedOption<'guia' | 'dossie' | 'biografia' | 'e
   { value: 'ensaio', label: 'Ensaio' },
 ];
 
+// Issue #52 — a origem da proveniência é **declarada** (não inferida do texto
+// livre de `fonte_nome`). Os rótulos são humanos; os valores são o enum canônico
+// `FONTES_ORIGEM` do shared.
+const FONTE_ORIGEM_LABELS: Record<FonteOrigem, string> = {
+  mia: 'Marxists Internet Archive (MIA)',
+  autoral: 'Produção própria (Estude Marxismo)',
+  outro: 'Outra fonte de terceiros',
+};
+
 const CONTENT_KIND_OPTIONS: SegmentedOption<EditorKind>[] = [
   { value: 'textos', label: 'Texto Clássico' },
   { value: 'analises', label: 'Análise & Dossiê' },
@@ -172,10 +183,16 @@ const FIELD_META: Record<
   idioma: { id: 'ed-idioma', label: 'Idioma', group: 'identificacao' },
   resumo: { id: 'ed-resumo', label: 'Resumo Editorial', group: 'resumo' },
   licenca: { id: 'ed-licenca', label: 'Licença', group: 'proveniencia' },
+  fonte_origem: { id: 'ed-fonte-origem', label: 'Origem da Fonte', group: 'proveniencia' },
   fonte_nome: { id: 'ed-fonte-nome', label: 'Nome da Fonte', group: 'proveniencia' },
   fonte_url: { id: 'ed-fonte-url', label: 'URL da Fonte', group: 'proveniencia' },
   tradutores: { id: 'ed-tradutores', label: 'Tradutores', group: 'proveniencia' },
   transcritores_mia: { id: 'ed-transcritores', label: 'Transcritores MIA', group: 'proveniencia' },
+  obra_terceiros: {
+    id: 'ed-obra-terceiros',
+    label: 'Obra de terceiros',
+    group: 'identificacao',
+  },
   revisao_direitos_autorais: {
     id: 'ed-direitos',
     label: 'Revisão de direitos autorais',
@@ -280,6 +297,17 @@ export function TextAnalysisEditor({
     String(initial.fonte_nome ?? 'Redação Estude Marxismo'),
   );
   const [fonteUrl, setFonteUrl] = useState(String(initial.fonte_url ?? ''));
+  // Issue #52 — a origem da proveniência passa a ser **declarada** via `fonte_origem`
+  // (enum canônico `FONTES_ORIGEM`), substituindo a heurística por regex do MIA. Para
+  // rascunhos legados sem o campo, semeamos uma única vez a partir da heurística
+  // histórica; a partir daí o valor declarado no select governa.
+  const [fonteOrigem, setFonteOrigem] = useState<FonteOrigem>(() => {
+    const declared = initial.fonte_origem;
+    if (typeof declared === 'string' && (FONTES_ORIGEM as readonly string[]).includes(declared)) {
+      return declared as FonteOrigem;
+    }
+    return checkMiaSource(String(initial.fonte_nome ?? '')) ? 'mia' : 'autoral';
+  });
   const [tradutores, setTradutores] = useState<string[]>(() =>
     Array.isArray(initial.tradutores)
       ? initial.tradutores.map((t) => String(t).trim()).filter(Boolean)
@@ -292,6 +320,12 @@ export function TextAnalysisEditor({
   );
   const [revisaoDireitos, setRevisaoDireitos] = useState<boolean>(
     Boolean(initial.revisao_direitos_autorais),
+  );
+  // Issue #52 — obra que reproduz integralmente uma obra de terceiros: quando
+  // marcada, o schema exige `tipo: 'guia'` (a UI trava o select de tipo). Só é
+  // oferecida no editor de análises.
+  const [obraTerceiros, setObraTerceiros] = useState<boolean>(
+    kind === 'analises' && Boolean(initial.obra_terceiros),
   );
   const [conceitosChave, setConceitosChave] = useState<string[]>(
     Array.isArray(initial.conceitos_chave) ? (initial.conceitos_chave as string[]) : [],
@@ -349,7 +383,11 @@ export function TextAnalysisEditor({
   const parsedTempoLeitura = /^\d+$/.test(tempoLeituraInput.trim())
     ? Number(tempoLeituraInput.trim())
     : NaN;
-  const isMiaSource = checkMiaSource(fonteNome);
+  // Issue #52 — a obrigatoriedade da URL e o crédito de tradução passam a depender
+  // da **origem declarada** (não mais do nome da fonte). A regra em si (o schema do
+  // shared) é a fonte da verdade; aqui refletimos o estado para a UX.
+  const requiresFonteUrl = fonteOrigem === 'mia';
+  const requiresMiaCreditos = fonteOrigem === 'mia' && licenca === 'CC BY-SA 4.0';
   const bodyWordCount = useMemo(() => countBodyWords(editableBody), [editableBody]);
 
   function markTouched(fieldKey: string) {
@@ -566,6 +604,7 @@ export function TextAnalysisEditor({
         ? { deleted_at: initial.deleted_at }
         : {}),
       licenca,
+      fonte_origem: fonteOrigem,
       fonte_nome: fonteNome.trim(),
       ...(fonteUrl.trim() ? { fonte_url: fonteUrl.trim() } : {}),
       tradutores,
@@ -574,7 +613,10 @@ export function TextAnalysisEditor({
     };
 
     if (kind === 'analises') {
-      base.tipo = tipoAnalise;
+      // Issue #52 — obra de terceiros é publicada como guia de leitura (o schema
+      // rejeita outro `tipo`); a UI trava o select, mas garantimos aqui também.
+      base.tipo = obraTerceiros ? 'guia' : tipoAnalise;
+      base.obra_terceiros = obraTerceiros;
     }
 
     return base;
@@ -593,6 +635,7 @@ export function TextAnalysisEditor({
     conceitosChave,
     relacionados,
     licenca,
+    fonteOrigem,
     fonteNome,
     fonteUrl,
     tradutores,
@@ -600,6 +643,7 @@ export function TextAnalysisEditor({
     revisaoDireitos,
     kind,
     tipoAnalise,
+    obraTerceiros,
     initial.status,
     initial.deleted_at,
   ]);
@@ -629,11 +673,16 @@ export function TextAnalysisEditor({
               return 'Informe uma URL válida para a fonte (ex.: https://www.marxists.org/...).';
             }
           }
+          if (key === 'tipo' && /obra_terceiros/i.test(msg)) {
+            return 'Obra de terceiros deve ser publicada como Guia de leitura.';
+          }
           return msg
             .replace(/\s*\(POLITICA_VERSOES_SEGURANCA\.md[^)]*\)/gi, '')
             .replace(/\brevisao_direitos_autorais:\s*true\b/gi, 'confirmação de direitos autorais')
             .replace(/\bfonte_url\b/gi, 'URL da Fonte')
             .replace(/\bfonte_nome\b/gi, 'Nome da Fonte')
+            .replace(/\btranscritores_mia\b/gi, 'Transcritores MIA')
+            .replace(/\btradutores\b/gi, 'Tradutores')
             .replace(/\bautor_slug\b/gi, 'slug do autor')
             .replace(/\bcategoria_principal\b/gi, 'Categoria Principal')
             .replace(/\btempo_leitura_min\b/gi, 'Tempo de leitura')
@@ -1727,9 +1776,12 @@ export function TextAnalysisEditor({
                   legend="Formato da Análise"
                   required
                   value={tipoAnalise}
-                  onChange={setTipoAnalise}
+                  onChange={(next) => {
+                    setTipoAnalise(next);
+                    markTouched('tipo');
+                  }}
                   options={ANALISE_TIPO_OPTIONS}
-                  disabled={isLockedForWriter}
+                  disabled={isLockedForWriter || obraTerceiros}
                 />
               )}
             </div>
@@ -1944,12 +1996,50 @@ export function TextAnalysisEditor({
                     legend="Formato da Análise"
                     required
                     value={tipoAnalise}
-                    onChange={setTipoAnalise}
+                    onChange={(next) => {
+                      setTipoAnalise(next);
+                      markTouched('tipo');
+                    }}
                     options={ANALISE_TIPO_OPTIONS}
-                    disabled={isLockedForWriter}
+                    disabled={isLockedForWriter || obraTerceiros}
+                    hint={
+                      obraTerceiros
+                        ? 'Travado em Guia de leitura: obra de terceiros é publicada como guia (desmarque “Obra de terceiros” para escolher outro formato).'
+                        : undefined
+                    }
                     error={isFieldErrorVisible('tipo') ? fieldErrors.tipo?.[0] : undefined}
                     className="sm:col-span-2"
                   />
+                )}
+
+                {kind === 'analises' && (
+                  <div className="sm:col-span-2">
+                    <label
+                      className={`flex cursor-pointer items-start gap-2.5 rounded-xl border p-3.5 text-sm transition-colors ${
+                        obraTerceiros
+                          ? 'border-[var(--accent)] bg-[var(--accent-soft)]'
+                          : 'border-[var(--border-control)] bg-[var(--surface-card)]'
+                      }`}
+                    >
+                      <input
+                        id="ed-obra-terceiros"
+                        type="checkbox"
+                        checked={obraTerceiros}
+                        onChange={(e) => {
+                          const next = e.target.checked;
+                          setObraTerceiros(next);
+                          if (next) setTipoAnalise('guia');
+                          markTouched('obra_terceiros');
+                        }}
+                        aria-describedby={buildDescribedBy('ed-obra-terceiros', {})}
+                        className="mt-0.5 h-4 w-4 shrink-0"
+                      />
+                      <span>
+                        Esta análise reproduz integralmente uma <strong>obra de terceiros</strong>{' '}
+                        (será publicada como <strong>Guia de leitura</strong>).
+                      </span>
+                    </label>
+                  </div>
                 )}
 
                 <AuthorsListField
@@ -2223,6 +2313,45 @@ export function TextAnalysisEditor({
                   </select>
                 </FormField>
 
+                <FormField
+                  id="ed-fonte-origem"
+                  label="Origem da Fonte"
+                  required
+                  hint="Declare a origem para a auditoria de direitos autorais. O valor pré-selecionado é o padrão da redação — altere quando a obra vier de terceiros."
+                  error={
+                    isFieldErrorVisible('fonte_origem') ? fieldErrors.fonte_origem?.[0] : undefined
+                  }
+                >
+                  <select
+                    id="ed-fonte-origem"
+                    required
+                    value={fonteOrigem}
+                    onChange={(e) => {
+                      setFonteOrigem(e.target.value as FonteOrigem);
+                      markTouched('fonte_origem');
+                    }}
+                    onBlur={() => markTouched('fonte_origem')}
+                    aria-invalid={
+                      isFieldErrorVisible('fonte_origem') && fieldErrors.fonte_origem
+                        ? 'true'
+                        : 'false'
+                    }
+                    aria-describedby={buildDescribedBy('ed-fonte-origem', {
+                      hasHint: true,
+                      hasError: Boolean(
+                        isFieldErrorVisible('fonte_origem') && fieldErrors.fonte_origem,
+                      ),
+                    })}
+                    className="cms-input"
+                  >
+                    {FONTES_ORIGEM.map((fonte) => (
+                      <option key={fonte} value={fonte}>
+                        {FONTE_ORIGEM_LABELS[fonte]}
+                      </option>
+                    ))}
+                  </select>
+                </FormField>
+
                 <AutocompleteInput
                   id="ed-fonte-nome"
                   testId="source-name-autocomplete"
@@ -2243,11 +2372,11 @@ export function TextAnalysisEditor({
                 <FormField
                   id="ed-fonte-url"
                   label="URL da Fonte"
-                  required={isMiaSource}
+                  required={requiresFonteUrl}
                   hint={
-                    isMiaSource
-                      ? 'Obrigatória porque a fonte informada referencia o MIA / Marxists.org.'
-                      : 'Opcional — torna-se obrigatória quando a fonte for MIA / Marxists.org.'
+                    requiresFonteUrl
+                      ? 'Obrigatória porque a Origem da Fonte é o MIA / Marxists.org.'
+                      : 'Opcional — torna-se obrigatória quando a Origem da Fonte for o MIA.'
                   }
                   error={isFieldErrorVisible('fonte_url') ? fieldErrors.fonte_url?.[0] : undefined}
                   className="sm:col-span-2"
@@ -2255,7 +2384,7 @@ export function TextAnalysisEditor({
                   <input
                     id="ed-fonte-url"
                     type="url"
-                    required={isMiaSource}
+                    required={requiresFonteUrl}
                     value={fonteUrl}
                     onChange={(e) => setFonteUrl(e.target.value)}
                     onBlur={() => markTouched('fonte_url')}
@@ -2279,7 +2408,12 @@ export function TextAnalysisEditor({
                   id="ed-tradutores"
                   testId="tradutores-chips-field"
                   label="Tradutores"
-                  hint="Selecione tradutores já cadastrados ou digite e pressione Enter/vírgula."
+                  required={requiresMiaCreditos}
+                  hint={
+                    requiresMiaCreditos
+                      ? 'Obrigatório: conteúdo do MIA sob CC BY-SA 4.0 exige crédito a tradutores e/ou transcritores.'
+                      : 'Selecione tradutores já cadastrados ou digite e pressione Enter/vírgula.'
+                  }
                   placeholder="Ex.: José Barata-Moura..."
                   values={tradutores}
                   onChange={setTradutores}
@@ -2288,13 +2422,21 @@ export function TextAnalysisEditor({
                   emptyMessage="Nenhum tradutor informado."
                   removeAriaPrefix="Remover tradutor"
                   disabled={isLockedForWriter}
+                  error={
+                    isFieldErrorVisible('tradutores') ? fieldErrors.tradutores?.[0] : undefined
+                  }
                 />
 
                 <TagAutocompleteField
                   id="ed-transcritores"
                   testId="transcritores-chips-field"
                   label="Transcritores MIA"
-                  hint="Selecione transcritores já cadastrados ou digite e pressione Enter/vírgula."
+                  required={requiresMiaCreditos}
+                  hint={
+                    requiresMiaCreditos
+                      ? 'Obrigatório: conteúdo do MIA sob CC BY-SA 4.0 exige crédito a tradutores e/ou transcritores.'
+                      : 'Selecione transcritores já cadastrados ou digite e pressione Enter/vírgula.'
+                  }
                   placeholder="Ex.: Nuno Martins..."
                   values={transcritoresMia}
                   onChange={setTranscritoresMia}
@@ -2303,7 +2445,24 @@ export function TextAnalysisEditor({
                   emptyMessage="Nenhum transcritor informado."
                   removeAriaPrefix="Remover transcritor"
                   disabled={isLockedForWriter}
+                  error={
+                    isFieldErrorVisible('transcritores_mia')
+                      ? fieldErrors.transcritores_mia?.[0]
+                      : undefined
+                  }
                 />
+
+                {requiresMiaCreditos && (
+                  <p
+                    data-testid="mia-creditos-notice"
+                    role="note"
+                    className="sm:col-span-2 rounded-xl border border-amber-200 border-l-4 border-l-amber-500 bg-amber-50/80 px-4 py-3 text-xs text-amber-950"
+                  >
+                    Esta obra vem do <strong>MIA</strong> sob <strong>CC BY-SA 4.0</strong>: informe ao
+                    menos um nome em <strong>Tradutores</strong> ou <strong>Transcritores MIA</strong>{' '}
+                    para publicar com o crédito correto.
+                  </p>
+                )}
 
                 <div className="sm:col-span-2">
                   <label

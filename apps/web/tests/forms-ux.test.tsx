@@ -316,13 +316,14 @@ describe('Fase 2.6 (#34) — UX de Formulários, Validação Progressiva e Compo
     expect(
       within(sourceList).getByRole('option', { name: 'Marxists Internet Archive (MIA)' }),
     ).toBeInTheDocument();
+    // Fecha a lista de sugestões da fonte antes de seguir (evita dois listboxes abertos).
+    fireEvent.keyDown(fonteNomeInput, { key: 'Escape' });
 
-    // Fonte MIA torna URL da Fonte obrigatória dinamicamente e exibe erro amigável (sem "fonte_url")
+    // Origem da Fonte é declarada via select (enum FONTES_ORIGEM) e governa a
+    // obrigatoriedade da URL da Fonte — não mais a heurística sobre o nome.
     const urlFonteInput = screen.getByLabelText('URL da Fonte');
     expect(urlFonteInput).not.toBeRequired();
-    fireEvent.mouseDown(
-      within(sourceList).getByRole('button', { name: 'Marxists Internet Archive (MIA)' }),
-    );
+    fireEvent.change(screen.getByLabelText('Origem da Fonte'), { target: { value: 'mia' } });
     expect(urlFonteInput).toBeRequired();
     fireEvent.blur(urlFonteInput);
     expect(
