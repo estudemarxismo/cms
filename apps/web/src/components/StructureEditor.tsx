@@ -6,6 +6,10 @@ import {
   TagAutocompleteField,
   buildDescribedBy,
 } from './forms/index.js';
+// Import direto (e não pelo barrel `forms/index.ts`): o barrel é consumido pelo
+// chunk inicial (`App.tsx`, `FormField`/`FilterBar`) e reexportar o quiz traria o
+// controle inteiro para o caminho crítico — o `StructureEditor` é `lazy`.
+import { QuizBuilderField } from './forms/QuizBuilderField.js';
 import {
   asStructureItems,
   asStructureStringArray,
@@ -240,6 +244,46 @@ export function StructureEditor({
       );
     }
 
+    // Objeto aninhado (`quiz` de uma etapa): o valor é um objeto, não um escalar —
+    // o controle devolve o objeto completo e os erros internos são resolvidos pelo
+    // caminho (`etapas.0.quiz.explicacao`).
+    if (field.kind === 'quiz') {
+      const quizValue =
+        rawValue && typeof rawValue === 'object' && !Array.isArray(rawValue)
+          ? (rawValue as Record<string, unknown>)
+          : undefined;
+      const errorsVisible = showErrors || Boolean(touched[path]);
+      return (
+        <QuizBuilderField
+          key={path}
+          id={id}
+          label={field.label}
+          hint={field.hint}
+          required={field.required}
+          disabled={disabled}
+          value={quizValue}
+          onChange={onSet}
+          error={error}
+          resolveError={
+            errorsVisible
+              ? (suffix) => {
+                  const messages = fieldMessages(fieldErrors, `${path}.${suffix}`);
+                  return messages.length > 0
+                    ? friendlyStructureMessage(messages[0], 'text')
+                    : undefined;
+                }
+              : undefined
+          }
+          minOptions={field.minOptions}
+          maxOptions={field.maxOptions}
+          onBlur={onBlur}
+          onAnnounce={setAnnouncement}
+          testId={`${testId}-${path.replace(/\./g, '-')}`}
+          className={className}
+        />
+      );
+    }
+
     return (
       <FormField
         key={path}
@@ -259,6 +303,23 @@ export function StructureEditor({
     setField(field.key, items);
   }
 
+  /**
+   * Renumera o campo ordinal (`ordem`) para que a **posição na lista** seja a
+   * própria ordem da trilha.
+   *
+   * Sem isto, mover uma etapa com `↑`/`↓` trocava o lugar dos itens mas deixava
+   * `ordem` intacto — o site ordena por `ordem`, então o roteiro publicado sairia
+   * diferente do que o editor mostra (issue #49).
+   */
+  function withRenumberedOrdinals(
+    field: StructureFieldSpec,
+    items: Record<string, unknown>[],
+  ): Record<string, unknown>[] {
+    const ordinalKey = field.ordinalKeys?.[0];
+    if (!ordinalKey) return items;
+    return items.map((item, position) => ({ ...item, [ordinalKey]: position + 1 }));
+  }
+
   function moveItem(field: StructureFieldSpec, index: number, direction: -1 | 1) {
     const items = asStructureItems(value[field.key]);
     const target = index + direction;
@@ -266,7 +327,7 @@ export function StructureEditor({
     const next = [...items];
     const [moved] = next.splice(index, 1);
     next.splice(target, 0, moved);
-    updateItems(field, next);
+    updateItems(field, withRenumberedOrdinals(field, next));
     const noun = field.itemNoun ?? 'item';
     setAnnouncement(
       `${capitalize(noun)} ${index + 1} movida para a posição ${target + 1} de ${next.length}.`,
@@ -276,7 +337,7 @@ export function StructureEditor({
   function removeItem(field: StructureFieldSpec, index: number) {
     const items = asStructureItems(value[field.key]);
     const next = items.filter((_, position) => position !== index);
-    updateItems(field, next);
+    updateItems(field, withRenumberedOrdinals(field, next));
     setConfirmRemove(null);
     const noun = field.itemNoun ?? 'item';
     setAnnouncement(`${capitalize(noun)} ${index + 1} removida. ${next.length} restante(s).`);
@@ -294,11 +355,15 @@ export function StructureEditor({
         item[sub.key] = false;
       } else if (sub.kind === 'number') {
         item[sub.key] = undefined;
+      } else if (sub.kind === 'quiz') {
+        // Objeto aninhado **opcional**: a etapa nasce sem verificação (o usuário
+        // adiciona o quiz pelo próprio controle).
+        continue;
       } else {
         item[sub.key] = '';
       }
     }
-    const next = [...items, item];
+    const next = withRenumberedOrdinals(field, [...items, item]);
     updateItems(field, next);
     const noun = field.itemNoun ?? 'item';
     setAnnouncement(`${capitalize(noun)} ${next.length} adicionada.`);
@@ -435,7 +500,7 @@ export function StructureEditor({
                           );
                         },
                         () => markTouched(path),
-                        sub.kind === 'textarea' ? 'sm:col-span-2' : '',
+                        sub.kind === 'textarea' || sub.kind === 'quiz' ? 'sm:col-span-2' : '',
                       );
                     })}
                   </div>

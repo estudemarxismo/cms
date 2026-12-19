@@ -27,7 +27,11 @@ import {
 import type { DraftEditorCommonProps } from '../lib/draft-editor-props.js';
 import { isReadOnlyWorkflowStatus } from '../lib/editorial-status.js';
 import { getStructureSpec } from '../lib/structure-specs.js';
-import { structureValidationItems, type StructureSpec } from '../lib/structure-editor.js';
+import {
+  structureValidationItems,
+  type StructureSpec,
+} from '../lib/structure-editor.js';
+import { STRUCTURE_PREVIEWS } from '../lib/structure-preview.js';
 import {
   FormField,
   InlineConfirm,
@@ -118,6 +122,7 @@ function StructureDraftEditorForm({
   }));
   const [bodyMdx, setBodyMdx] = useState(draft.bodyMdx ?? '');
   const [showBodyPreview, setShowBodyPreview] = useState(false);
+  const [showStructurePreview, setShowStructurePreview] = useState(false);
   const [showErrors, setShowErrors] = useState(false);
   const [touchedFields, setTouchedFields] = useState<Record<string, boolean>>({});
   const [saving, setSaving] = useState(false);
@@ -134,6 +139,8 @@ function StructureDraftEditorForm({
 
   const targetType = draft.targetType as ContentType;
   const bodySpec = spec.body;
+  const previewSpec = spec.preview;
+  const PreviewComponent = previewSpec ? STRUCTURE_PREVIEWS[previewSpec.kind] : null;
 
   const availableActions = useMemo(
     () =>
@@ -715,6 +722,42 @@ function StructureDraftEditorForm({
             </div>
           )}
         </fieldset>
+
+        {previewSpec && PreviewComponent && (
+          <div
+            className="space-y-3 border-t border-[var(--border-hairline)] pt-4"
+            data-testid="structure-preview-block"
+          >
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <p className="max-w-prose text-[11px] leading-snug text-[var(--ink-muted)]">
+                {previewSpec.note}
+              </p>
+              <button
+                type="button"
+                data-testid="structure-preview-toggle"
+                aria-expanded={showStructurePreview}
+                aria-controls="structure-preview"
+                onClick={() => setShowStructurePreview((current) => !current)}
+                className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--border-hairline)] bg-[var(--surface-pure)] px-2.5 py-1 text-xs font-medium text-[var(--ink-secondary)] transition-colors hover:border-[var(--border-strong)] hover:text-[var(--ink)]"
+              >
+                {showStructurePreview ? (
+                  <EyeOff className="h-3.5 w-3.5" aria-hidden="true" />
+                ) : (
+                  <Eye className="h-3.5 w-3.5" aria-hidden="true" />
+                )}
+                {showStructurePreview ? 'Ocultar pré-visualização' : previewSpec.label}
+              </button>
+            </div>
+
+            {showStructurePreview && (
+              <div id="structure-preview">
+                <DeferredBoundary label={`a pré-visualização de ${spec.label}`}>
+                  <PreviewComponent payload={payload} />
+                </DeferredBoundary>
+              </div>
+            )}
+          </div>
+        )}
 
         {availableActions.canDelete && (
           <div className="flex flex-wrap justify-end gap-2 border-t border-[var(--border-hairline)] pt-3">

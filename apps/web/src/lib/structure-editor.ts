@@ -13,8 +13,23 @@
  * preservados intactos (o editor só faz spread/mescla), nunca removidos.
  */
 
-/** Tipos de controle suportados pelo descritor de campos. */
-export type StructureFieldKind = 'text' | 'textarea' | 'number' | 'boolean' | 'enum' | 'tags' | 'list';
+/**
+ * Tipos de controle suportados pelo descritor de campos.
+ *
+ * - `quiz` (issue #49): objeto aninhado opcional de múltipla escolha
+ *   (`pergunta`, `opcoes[2..4]`, `resposta_correta`, `explicacao`) — o único
+ *   controle do formulário que representa um **objeto** do payload, não um
+ *   escalar nem uma lista de itens.
+ */
+export type StructureFieldKind =
+  | 'text'
+  | 'textarea'
+  | 'number'
+  | 'boolean'
+  | 'enum'
+  | 'tags'
+  | 'list'
+  | 'quiz';
 
 /** Opção de um campo `enum` (select acessível). */
 export interface StructureFieldOption {
@@ -61,6 +76,13 @@ export interface StructureFieldSpec {
   min?: number;
   /** Limite superior do input `number`. */
   max?: number;
+  /**
+   * Limites de alternativas do campo `quiz` (guarda de **UX**; a regra do schema
+   * continua sendo a do shared e é ela que bloqueia o save).
+   */
+  minOptions?: number;
+  /** Máximo de alternativas do campo `quiz` (ex.: 4). */
+  maxOptions?: number;
 }
 
 /**
@@ -99,6 +121,27 @@ export interface StructureBodySpec {
   };
 }
 
+/**
+ * Pré-visualização do **payload** de uma coleção (issue #49).
+ *
+ * Diferente do corpo MDX (`StructureBodySpec.preview`, que renderiza texto), esta
+ * pré-visualização mostra o documento na forma do **site**: para `trilhas`, é o
+ * player como o aluno o vê. O descritor carrega só dados (rótulo/nota/`kind`) e o
+ * componente é resolvido por `lib/structure-preview.ts` — que o carrega por
+ * `lazy` (ADR-0006), evitando um renderizador paralelo no caminho crítico.
+ */
+export interface StructurePreviewSpec {
+  /** Rótulo do botão que abre a pré-visualização (ex.: "Pré-visualizar trilha"). */
+  label: string;
+  /** Identificador do preview — chave no registro `STRUCTURE_PREVIEWS`. */
+  kind: StructurePreviewKind;
+  /** Aviso exibido acima da pré-visualização (somente leitura, nada é publicado). */
+  note?: string;
+}
+
+/** Pré-visualizações de payload disponíveis no shell estruturado. */
+export type StructurePreviewKind = 'trilha-player';
+
 /** Descritor completo de um formulário estruturado. */
 export interface StructureSpec {
   /**
@@ -116,6 +159,8 @@ export interface StructureSpec {
   ariaLabel?: string;
   /** Corpo MDX do documento, quando a coleção tiver corpo (glossário). */
   body?: StructureBodySpec;
+  /** Pré-visualização do payload na forma do site (ex.: player da trilha). */
+  preview?: StructurePreviewSpec;
   /** Campos, na ordem de renderização. */
   fields: StructureFieldSpec[];
 }
@@ -222,6 +267,86 @@ export function fieldMessages(
 }
 
 /**
+ * Sub-rótulos e `id`s dos campos internos do controle `quiz` (issue #49).
+ *
+ * Os erros do schema chegam com o caminho completo (`etapas.0.quiz.opcoes.1`,
+ * `etapas.0.quiz.explicacao`…). Sem isto o resumo mostraria três linhas idênticas
+ * ("Etapa 1 — Verificação rápida") sem dizer **qual** parte do quiz falhou.
+ */
+const QUIZ_SUBFIELD_LABELS: Record<string, string> = {
+  pergunta: 'Pergunta do quiz',
+  opcoes: 'Alternativa',
+  explicacao: 'Explicação do quiz',
+  resposta_correta: 'Resposta correta',
+};
+
+const QUIZ_SUBFIELD_IDS: Record<string, string> = {
+  pergunta: 'pergunta',
+  opcoes: 'opcao',
+  explicacao: 'explicacao',
+  resposta_correta: 'resposta-correta',
+};
+
+/** `id`/rótulo de destino, dentro do quiz, de um caminho aninhado (`opcoes.0`…). */
+function quizNestedTarget(
+  nested: string[],
+): { label: string; suffix: string } | null {
+  const [nestedKey, nestedIndexRaw] = nested;
+  const baseLabel = QUIZ_SUBFIELD_LABELS[nestedKey];
+  const baseSuffix = QUIZ_SUBFIELD_IDS[nestedKey];
+  if (!baseLabel || !baseSuffix) return null;
+
+  if (nestedKey === 'opcoes' && nestedIndexRaw !== undefined) {
+    const optionIndex = Number(nestedIndexRaw);
+    if (!Number.isInteger(optionIndex) || optionIndex < 0) return null;
+    return { label: `${baseLabel} ${optionIndex + 1}`, suffix: `${baseSuffix}-${optionIndex}` };
+  }
+
+  return { label: baseLabel, suffix: baseSuffix };
+}
+
+/**
+ * Item de resumo correspondente a um caminho de erro **dentro de um item** da
+ * lista (`etapas.0.titulo`, `etapas.0.quiz.opcoes.1`…).
+ */
+function listItemValidationItem(
+  field: StructureFieldSpec,
+  path: string,
+  messages: string[],
+  idPrefix: string,
+): StructureValidationItem {
+  const prefix = `${field.key}.`;
+  const [indexRaw, subKey, ...nested] = path.slice(prefix.length).split('.');
+  const index = Number(indexRaw);
+  const subField = field.itemFields?.find((candidate) => candidate.key === subKey);
+  const noun = capitalize(field.itemNoun ?? 'item');
+  const label = `${noun} ${index + 1}`;
+
+  // Objeto aninhado (quiz): o erro aponta a **parte** que falhou, não o quiz
+  // inteiro — `etapas.0.quiz.opcoes.1` → "Alternativa 2".
+  if (subField?.kind === 'quiz' && nested.length > 0) {
+    const target = quizNestedTarget(nested);
+    return {
+      fieldKey: path,
+      fieldId: target
+        ? `${idPrefix}-${field.key}-${index}-quiz-${target.suffix}`
+        : `${idPrefix}-${field.key}-${index}-quiz`,
+      label: `${label} — ${target?.label ?? subField.label}`,
+      message: friendlyStructureMessage(messages[0], 'text'),
+    };
+  }
+
+  return {
+    fieldKey: path,
+    fieldId: subField
+      ? `${idPrefix}-${field.key}-${index}-${subField.key}`
+      : `${idPrefix}-${field.key}-${index}`,
+    label: subField ? `${label} — ${subField.label}` : label,
+    message: friendlyStructureMessage(messages[0], subField?.kind ?? 'text'),
+  };
+}
+
+/**
  * Converte os `fieldErrors` (caminho → mensagens) em itens de resumo
  * navegáveis, na ordem do descritor (e, nas listas, na ordem dos itens).
  *
@@ -268,18 +393,7 @@ export function structureValidationItems(
     for (const path of itemPaths) {
       const messages = fieldErrors[path];
       if (!messages || messages.length === 0) continue;
-      const [indexRaw, subKey] = path.slice(prefix.length).split('.');
-      const index = Number(indexRaw);
-      const subField = field.itemFields?.find((candidate) => candidate.key === subKey);
-      const noun = capitalize(field.itemNoun ?? 'item');
-      items.push({
-        fieldKey: path,
-        fieldId: subField
-          ? `${idPrefix}-${field.key}-${index}-${subField.key}`
-          : `${idPrefix}-${field.key}-${index}`,
-        label: subField ? `${noun} ${index + 1} — ${subField.label}` : `${noun} ${index + 1}`,
-        message: friendlyStructureMessage(messages[0], subField?.kind ?? 'text'),
-      });
+      items.push(listItemValidationItem(field, path, messages, idPrefix));
     }
   }
 

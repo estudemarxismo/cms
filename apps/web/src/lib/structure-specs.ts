@@ -55,6 +55,11 @@ export const TRILHA_STRUCTURE_SPEC: StructureSpec = {
   label: 'Trilhas & Quizzes',
   titleKey: 'titulo',
   ariaLabel: 'Campos da trilha',
+  preview: {
+    label: 'Pré-visualizar trilha',
+    kind: 'trilha-player',
+    note: 'Visão do aluno: roteiro das etapas e verificação rápida como aparecem no portal. Somente leitura — nada é publicado.',
+  },
   fields: [
     {
       key: 'titulo',
@@ -161,6 +166,14 @@ export const TRILHA_STRUCTURE_SPEC: StructureSpec = {
           label: 'Pergunta de reflexão',
           kind: 'text',
           hint: 'Opcional — abre a etapa com uma pergunta provocativa.',
+        },
+        {
+          key: 'quiz',
+          label: 'Verificação rápida (quiz)',
+          kind: 'quiz',
+          hint: 'Opcional — de 2 a 4 alternativas com exatamente uma correta e a explicação da resposta.',
+          minOptions: 2,
+          maxOptions: 4,
         },
       ],
     },
