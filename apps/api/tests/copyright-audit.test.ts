@@ -15,6 +15,17 @@ import {
 
 const WEBMASTER = 'webmaster@estudemarxismo.test';
 
+/**
+ * `Draft` hidratado + campos de auditoria da revisão de direitos autorais
+ * (Issue #52). O pin publicado (`@estudemarxismo/shared@1.2.0`) ainda não tipa o
+ * trio — trocar por `Draft` do pacote quando o pin for bumpado.
+ */
+type DraftWithCopyrightAudit = Draft & {
+  copyrightReviewedBy: string | null;
+  copyrightReviewedByName: string | null;
+  copyrightReviewedAt: string | null;
+};
+
 function setupApp() {
   const { db, sqlite, close } = createDatabase(':memory:', {
     initialWebmasterEmail: WEBMASTER,
@@ -219,9 +230,17 @@ describe('Issue #52 — persistência e auditoria da revisão de direitos autora
       expect(row.copyrightReviewedAt).toBeTruthy();
 
       // Payload hidratado devolve a origem declarada (auditável de ponta a ponta).
-      const detail = (await (await req(`/api/drafts/${draft.id}`)).json()) as { draft: Draft };
+      const detail = (await (await req(`/api/drafts/${draft.id}`)).json()) as {
+        draft: DraftWithCopyrightAudit;
+      };
       expect(detail.draft.payload.fonte_origem).toBe('autoral');
       expect(detail.draft.payload.revisao_direitos_autorais).toBe(true);
+
+      // O `Draft` hidratado expõe revisor + nome + data (Issue #52, follow-up BE).
+      expect(detail.draft.copyrightReviewedBy).toBe(actor.id);
+      expect(detail.draft.copyrightReviewedByName).toBe('Webmaster');
+      expect(detail.draft.copyrightReviewedAt).toBeTruthy();
+      expect(detail.draft.copyrightReviewedAt).toBe(row.copyrightReviewedAt);
 
       const logs = await db
         .select()
@@ -244,12 +263,24 @@ describe('Issue #52 — persistência e auditoria da revisão de direitos autora
         fonte_origem: 'autoral',
         revisao_direitos_autorais: false,
       });
+      const getDraft = async (): Promise<DraftWithCopyrightAudit> =>
+        (
+          (await (await req(`/api/drafts/${draft.id}`)).json()) as {
+            draft: DraftWithCopyrightAudit;
+          }
+        ).draft;
       let row = (
         await db.select().from(contentRevisions).where(eq(contentRevisions.id, draft.id)).get()
       )!;
       expect(row.copyrightReviewed).toBe(false);
       expect(row.copyrightReviewedBy).toBeNull();
       expect(row.copyrightReviewedAt).toBeNull();
+
+      // GET antes da revisão: o par sai nulo no Draft hidratado.
+      let hydrated = await getDraft();
+      expect(hydrated.copyrightReviewedBy).toBeNull();
+      expect(hydrated.copyrightReviewedByName).toBeNull();
+      expect(hydrated.copyrightReviewedAt).toBeNull();
 
       // PATCH: marca revisados → carimba responsável+data
       const patchOn = await req(`/api/drafts/${draft.id}`, {
@@ -270,6 +301,12 @@ describe('Issue #52 — persistência e auditoria da revisão de direitos autora
       expect(row.copyrightReviewed).toBe(true);
       expect(row.copyrightReviewedBy).toBeTruthy();
       expect(row.copyrightReviewedAt).toBeTruthy();
+
+      // GET após a transição false→true: revisor + nome + data no Draft hidratado.
+      hydrated = await getDraft();
+      expect(hydrated.copyrightReviewedBy).toBe(row.copyrightReviewedBy);
+      expect(hydrated.copyrightReviewedByName).toBe('Webmaster');
+      expect(hydrated.copyrightReviewedAt).toBe(row.copyrightReviewedAt);
 
       const logs = await db
         .select()
@@ -297,6 +334,12 @@ describe('Issue #52 — persistência e auditoria da revisão de direitos autora
       expect(row.copyrightReviewed).toBe(false);
       expect(row.copyrightReviewedBy).toBeNull();
       expect(row.copyrightReviewedAt).toBeNull();
+
+      // GET após desmarcar: o par volta a nulo no Draft hidratado.
+      hydrated = await getDraft();
+      expect(hydrated.copyrightReviewedBy).toBeNull();
+      expect(hydrated.copyrightReviewedByName).toBeNull();
+      expect(hydrated.copyrightReviewedAt).toBeNull();
     } finally {
       close();
     }

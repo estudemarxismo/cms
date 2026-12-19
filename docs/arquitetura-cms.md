@@ -823,11 +823,19 @@ apenas *cita* o MIA era classificável como acervo MIA).
   editor de **análises**, o toggle **`obra_terceiros`** trava o `tipo` em `guia`
   (o schema rejeita outro valor). Testes:
   `apps/web/tests/copyright-provenance.test.tsx`.
-- **Pendência (FE):** exibir, em modo leitura, o **responsável + data** da revisão de
-  direitos autorais. Hoje `copyright_reviewed_by`/`copyright_reviewed_at` **não** saem
-  no `Draft` hidratado (`hydrateContentRevisionsAsDrafts` só devolve
-  `revisao_direitos_autorais` no payload): é preciso um card de **backend** para expor
-  o par antes de a UI renderizá-lo.
+- **Exposição no `Draft` hidratado (backend).** `hydrateContentRevisionsAsDrafts`
+  (`services/content-repository.ts`) passou a devolver, além de
+  `revisao_direitos_autorais` no payload, os campos `copyrightReviewedBy` (id em
+  `users`), `copyrightReviewedByName` (resolvido no `userNameMap` já montado, que
+  passou a somar os ids de `copyrightReviewedBy`) e `copyrightReviewedAt` (ISO) —
+  todos `null` quando o conteúdo não foi revisado. É o contrato que o editor em
+  **modo leitura** consome para exibir **responsável + data**.
+- **Pendência de release.** Os três campos foram adicionados ao `DraftSchema` do
+  pacote `@estudemarxismo/shared` (`estudemarxismo/schemas`, em `[Unreleased]`), mas
+  o pin publicado ainda é `1.2.0`; até a release minor sair (tag aprovada →
+  `release.yml`) e o pin ser bumpado em **CMS e site**, o backend e o FE usam um
+  **tipo local estendido** (`DraftWithCopyrightAudit`) espelhando o contrato —
+  trocar pelo `Draft` do pacote no follow-up da release.
 - **Testes (backend/shared):** `apps/api/tests/copyright-audit.test.ts` (migração +
   CHECK, resolução de fonte dirigida pela origem, persistência do revisor/data,
   auditoria e as regras de contrato do publish via `serializeContentEntry`: MIA+CC

@@ -1136,6 +1136,19 @@ export function mapRevisionEventToHistory(
 }
 
 /**
+ * `Draft` hidratado acrescido dos campos de auditoria da revisão de direitos
+ * autorais (Issue #52). Espelha `copyrightReviewed*` do `DraftSchema` de
+ * `@estudemarxismo/shared` — o pin publicado ainda não os traz; trocar por
+ * `Draft` do pacote quando a versão com os campos for publicada e o pin
+ * bumpado (card de release + follow-up).
+ */
+type DraftWithCopyrightAudit = Draft & {
+  copyrightReviewedBy: string | null;
+  copyrightReviewedByName: string | null;
+  copyrightReviewedAt: string | null;
+};
+
+/**
  * Hidrata revisões de conteúdo em objetos `Draft` completos (payload, autores,
  * revisão mais recente, PR e último comentário), em lote.
  *
@@ -1315,11 +1328,12 @@ export async function hydrateContentRevisionsAsDrafts(
           .all()
       : [];
 
-  // Resolve nomes de usuários (criador, último editor, último revisor)
+  // Resolve nomes de usuários (criador, último editor, último revisor, revisor de direitos)
   const userIds = new Set<string>();
   for (const row of revRows) {
     userIds.add(row.rev.createdBy);
     if (row.rev.lastEditedBy) userIds.add(row.rev.lastEditedBy);
+    if (row.rev.copyrightReviewedBy) userIds.add(row.rev.copyrightReviewedBy);
   }
   for (const r of reviewRows) {
     userIds.add(r.reviewerId);
@@ -1597,7 +1611,7 @@ export async function hydrateContentRevisionsAsDrafts(
         ? 'archived'
         : (rev.workflowStatus as EditorialStatus);
 
-    result.set(rev.id, {
+    const draft: DraftWithCopyrightAudit = {
       id: rev.id,
       contentItemId: item.id,
       pageId: null,
@@ -1619,6 +1633,12 @@ export async function hydrateContentRevisionsAsDrafts(
       reviewerId: latestReview?.reviewerId ?? null,
       reviewerName: latestReview ? (userNameMap.get(latestReview.reviewerId) ?? null) : null,
       lastReviewedAt: latestReview?.createdAt ?? null,
+      // Auditoria da revisão de direitos autorais (Issue #52): responsável + data.
+      copyrightReviewedBy: rev.copyrightReviewedBy ?? null,
+      copyrightReviewedByName: rev.copyrightReviewedBy
+        ? (userNameMap.get(rev.copyrightReviewedBy) ?? null)
+        : null,
+      copyrightReviewedAt: rev.copyrightReviewedAt ?? null,
       prNumber: latestPr?.prNumber ?? null,
       prUrl: latestPr?.prUrl ?? null,
       latestReviewComment: latestCommentByRev.get(rev.id) ?? null,
@@ -1626,7 +1646,8 @@ export async function hydrateContentRevisionsAsDrafts(
       deletedBy: rev.deletedBy ?? null,
       createdAt: rev.createdAt,
       updatedAt: rev.updatedAt,
-    });
+    };
+    result.set(rev.id, draft);
   }
 
   return result;
