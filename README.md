@@ -1,6 +1,21 @@
-# Estude Marxismo — CMS (Atlas Dialético)
+# Estude Marxismo — CMS
 
-Painel editorial e administrativo sob medida para o portal [`estudemarxismo/site`](https://github.com/estudemarxismo/site).
+**Painel editorial e administrativo sob medida** para o portal [`estudemarxismo/site`](https://github.com/estudemarxismo/site). Centraliza rascunhos, fila de revisão, RBAC e publicação no acervo via **Git + Pull Requests**, atrás de **Cloudflare Access (Zero Trust)**.
+
+<p align="center">
+  <a href="https://github.com/estudemarxismo/cms/actions/workflows/ci.yml"><img src="https://img.shields.io/badge/CI-GitHub%20Actions-2088FF?style=flat-square&logo=githubactions&logoColor=white" alt="CI — GitHub Actions"></a>
+  <a href="CHANGELOG.md"><img src="https://img.shields.io/badge/vers%C3%A3o-0.2.0-6E6E6E?style=flat-square" alt="Versão"></a>
+  <a href="https://github.com/estudemarxismo/cms"><img src="https://img.shields.io/badge/licen%C3%A7a-Interno%20(privado)-6E6E6E?style=flat-square" alt="Licença"></a>
+  <a href="https://nodejs.org"><img src="https://img.shields.io/badge/Node.js-24-339933?style=flat-square&logo=nodedotjs&logoColor=white" alt="Node.js"></a>
+  <a href="https://hono.dev"><img src="https://img.shields.io/badge/Hono-4-E36002?style=flat-square&logo=hono&logoColor=white" alt="Hono"></a>
+  <a href="https://react.dev"><img src="https://img.shields.io/badge/React-19-61DAFB?style=flat-square&logo=react&logoColor=black" alt="React"></a>
+  <a href="https://vite.dev"><img src="https://img.shields.io/badge/Vite-8-646CFF?style=flat-square&logo=vite&logoColor=white" alt="Vite"></a>
+  <a href="https://tailwindcss.com"><img src="https://img.shields.io/badge/Tailwind%20CSS-4-06B6D4?style=flat-square&logo=tailwindcss&logoColor=white" alt="Tailwind CSS"></a>
+  <a href="https://orm.drizzle.team"><img src="https://img.shields.io/badge/SQLite-Drizzle-003B57?style=flat-square&logo=sqlite&logoColor=white" alt="SQLite"></a>
+  <a href="https://zod.dev"><img src="https://img.shields.io/badge/Zod-3E67B1?style=flat-square&logo=zod&logoColor=white" alt="Zod"></a>
+  <a href="https://coolify.io"><img src="https://img.shields.io/badge/Docker-Coolify-2496ED?style=flat-square&logo=docker&logoColor=white" alt="Docker"></a>
+  <a href="https://www.cloudflare.com/zero-trust/products/access/"><img src="https://img.shields.io/badge/Cloudflare%20Access-Zero%20Trust-F38020?style=flat-square&logo=cloudflare&logoColor=white" alt="Cloudflare Access"></a>
+</p>
 
 ## Arquitetura
 
