@@ -11,6 +11,7 @@ import type { GitHubPublisherClient } from '../src/git/github-app.js';
 import { SiteRepoService } from '../src/git/site-repo.js';
 import {
   applySiteLifecycleStatus,
+  parseMdxDocument,
   serializeContentEntry,
   SITE_PUBLISHED_STATUS,
 } from '../src/git/serializer.js';
@@ -150,6 +151,53 @@ describe('P0 — status do site no publish', () => {
       const validation = validateSiteContentPayload('textos', data);
       expect(validation.success).toBe(true);
     });
+
+    // Issue #48 — o verbete do glossário é formato `mdx`: frontmatter validado pelo
+    // schema + *desenvolvimento* no corpo. Round-trip: o que é gravado, lido de
+    // volta e revalidado gera exatamente o mesmo arquivo.
+    it('serializa o verbete do glossário (frontmatter + desenvolvimento) sem perder dados', () => {
+      const payload = {
+        termo: 'Alienação (Estranhamento)',
+        definicao_curta:
+          'Condição histórica sob o trabalho assalariado em que o produtor perde o controle sobre o produto e sobre a própria atividade.',
+        idioma: 'pt-br',
+        categoria_principal: 'filosofia-dialetica',
+        nivel_leitura: 'iniciante',
+        tempo_leitura_min: 4,
+        pre_requisitos: [],
+        conceitos_chave: ['praxis'],
+        relacionados: ['fetichismo'],
+        proximo_topico: 'luta-de-classes',
+        status: 'rascunho',
+        licenca: 'CC BY-SA 4.0',
+        fonte_nome: 'Autoral — Estude Marxismo',
+        tradutores: [],
+        transcritores_mia: [],
+        revisao_direitos_autorais: true,
+      };
+      const bodyMdx = '## Desenvolvimento\n\nEm *O Capital*, a crítica se aprofunda.';
+
+      const { content, format, validated } = serializeContentEntry(
+        'glossario',
+        applySiteLifecycleStatus('glossario', payload),
+        bodyMdx,
+      );
+
+      expect(format).toBe('mdx');
+      expect(validated.status).toBe(SITE_PUBLISHED_STATUS);
+      expect(validated.relacionados).toEqual(['fetichismo']);
+      expect(content).toContain('termo: Alienação (Estranhamento)');
+      expect(content).toContain('status: publicado');
+      expect(content.endsWith(`${bodyMdx}\n`)).toBe(true);
+
+      // Round-trip: frontmatter + corpo relidos validam e re-serializam idêntico.
+      const parsed = parseMdxDocument(content);
+      // `parseMdxDocument` preserva o `\n` final do arquivo; o serializador normaliza.
+      expect(parsed.body.trimEnd()).toBe(bodyMdx);
+      const validation = validateSiteContentPayload('glossario', parsed.data);
+      expect(validation.success).toBe(true);
+      expect(serializeContentEntry('glossario', parsed.data, parsed.body).content).toBe(content);
+    });
   });
 
   describe('POST /api/drafts/:id/publish (rota)', () => {
@@ -253,6 +301,133 @@ describe('P0 — status do site no publish', () => {
         if (validation.success) {
           expect(validation.data.status).toBe(SITE_PUBLISHED_STATUS);
         }
+      } finally {
+        close();
+        fixture.cleanup();
+      }
+    });
+
+    // Issue #48 — ponta a ponta do tipo `glossario`: rascunho criado pelo editor
+    // estruturado (payload do schema + `bodyMdx`) vira o arquivo `.md` da coleção
+    // no site, com o *desenvolvimento* no corpo e frontmatter válido.
+    it('publica o verbete do glossário em `src/content/glossario/...md` com o corpo MDX', async () => {
+      const fixture = createBareSiteRepoFixture();
+      resetFactories();
+      const { db, close } = createDatabase(':memory:', {
+        initialWebmasterEmail: TEST_EMAILS.webmaster,
+        initialWebmasterName: 'Pedro Webmaster',
+      });
+
+      const githubClient: GitHubPublisherClient = {
+        getInstallationToken: vi.fn().mockResolvedValue('mock-token'),
+        createPullRequest: vi.fn().mockResolvedValue({
+          number: 89,
+          url: 'https://github.com/estudemarxismo/site/pull/89',
+          state: 'open',
+        }),
+        getPullRequest: vi.fn().mockResolvedValue({
+          number: 89,
+          url: 'https://github.com/estudemarxismo/site/pull/89',
+          state: 'closed',
+          merged: true,
+        }),
+        closePullRequest: vi.fn().mockResolvedValue({
+          number: 89,
+          url: 'https://github.com/estudemarxismo/site/pull/89',
+          state: 'closed',
+        }),
+      };
+
+      const app = createApp({
+        db,
+        nodeEnv: 'production',
+        verifier: async (token) => ({ email: token, sub: token }),
+        siteRepo: new SiteRepoService({ repoPath: fixture.cloneDir, remoteUrl: fixture.bareDir }),
+        githubClient,
+        runAstroCheck: false,
+      });
+
+      const req = (path: string, method = 'GET', body?: unknown) =>
+        app.request(path, {
+          method,
+          headers: {
+            'Cf-Access-Jwt-Assertion': TEST_EMAILS.webmaster,
+            ...(body !== undefined ? { 'Content-Type': 'application/json' } : {}),
+          },
+          body: body !== undefined ? JSON.stringify(body) : undefined,
+        });
+
+      const bodyMdx =
+        '## Desenvolvimento\n\nA mais-valia é a diferença entre o valor criado e o salário pago.';
+
+      try {
+        const createRes = await req('/api/drafts', 'POST', {
+          targetType: 'glossario',
+          slug: 'mais-valia',
+          title: 'Mais-valia',
+          payload: {
+            termo: 'Mais-valia',
+            definicao_curta:
+              'Valor excedente produzido pelo trabalho não pago e apropriado pelo capital.',
+            idioma: 'pt-br',
+            categoria_principal: 'economia-politica',
+            nivel_leitura: 'intermediario',
+            tempo_leitura_min: 5,
+            pre_requisitos: [],
+            // Sem referências ao grafo: o repositório do teste não tem catálogo
+            // sincronizado, e qualquer slug seria acusado de referência quebrada.
+            conceitos_chave: [],
+            relacionados: [],
+            status: 'rascunho',
+            licenca: 'CC BY-SA 4.0',
+            fonte_nome: 'Autoral — Estude Marxismo',
+            tradutores: [],
+            transcritores_mia: [],
+            revisao_direitos_autorais: true,
+          },
+          bodyMdx,
+        });
+        expect(createRes.status).toBe(201);
+        const { draft } = (await createRes.json()) as { draft: { id: string } };
+
+        expect(
+          (await req(`/api/drafts/${draft.id}/status`, 'POST', { status: 'in_review' })).status,
+        ).toBe(200);
+
+        const pubRes = await req(`/api/drafts/${draft.id}/publish`, 'POST', {
+          expectedVersion: 1,
+        });
+        const pubText = await pubRes.text();
+        expect(pubRes.status, pubText).toBe(200);
+        const pubJson = JSON.parse(pubText) as { relativePath: string };
+
+        // A extensão vem de `SITE_CONTENT_FORMAT.glossario` no shared (`mdx`) — o
+        // loader do site aceita `**/*.{md,mdx}` para a coleção. Ver nota no
+        // relatório da #48: verbetes legados são `.md`, então atualizar um verbete
+        // existente pelo CMS escreve um `.mdx` irmão (mesmo id canônico) — decisão
+        // de unificar a extensão é do pacote shared, fora do escopo desta issue.
+        expect(pubJson.relativePath).toBe('src/content/glossario/pt-br/mais-valia.mdx');
+
+        const pushedFile = execFileSync(
+          'git',
+          [
+            '--git-dir',
+            fixture.bareDir,
+            'show',
+            `refs/heads/editorial/glossario-mais-valia:${pubJson.relativePath}`,
+          ],
+          { encoding: 'utf-8' },
+        );
+
+        // Corpo = desenvolvimento do verbete; frontmatter = metadados do schema.
+        expect(pushedFile.endsWith(`${bodyMdx}\n`)).toBe(true);
+        expect(pushedFile).toContain('termo: Mais-valia');
+        expect(pushedFile).toContain('status: publicado');
+
+        const parsed = parseMdxDocument(pushedFile);
+        expect(parsed.data.relacionados).toEqual([]);
+        const validation = validateSiteContentPayload('glossario', parsed.data);
+        expect(validation.success).toBe(true);
       } finally {
         close();
         fixture.cleanup();
