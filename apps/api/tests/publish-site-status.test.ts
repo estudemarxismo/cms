@@ -3,12 +3,15 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
+import { eq } from 'drizzle-orm';
 import { parse as parseYaml } from 'yaml';
 import { validateSiteContentPayload, type SiteContentType } from '@estudemarxismo/shared';
 import { createApp } from '../src/app.js';
 import { createDatabase } from '../src/db/client.js';
+import { users } from '../src/db/schema.js';
 import type { GitHubPublisherClient } from '../src/git/github-app.js';
 import { SiteRepoService } from '../src/git/site-repo.js';
+import { syncSiteCatalogToDatabase } from '../src/services/catalog-sync.js';
 import {
   applySiteLifecycleStatus,
   parseMdxDocument,
@@ -197,6 +200,64 @@ describe('P0 — status do site no publish', () => {
       const validation = validateSiteContentPayload('glossario', parsed.data);
       expect(validation.success).toBe(true);
       expect(serializeContentEntry('glossario', parsed.data, parsed.body).content).toBe(content);
+    });
+
+    // Issue #49 — a trilha é formato **`json`** no site (`SITE_CONTENT_FORMAT`), com
+    // o quiz aninhado na etapa. Round-trip: o JSON gravado, relido e revalidado
+    // re-serializa idêntico (nenhum campo — `etapas`, `ritmo_sugerido`, `quiz` — se perde).
+    it('serializa a trilha como JSON (etapas + quiz + ritmo) sem perder dados', () => {
+      const payload = {
+        titulo: 'Introdução ao Materialismo Histórico',
+        resumo: 'Trilha introdutória com leituras comentadas sobre o método de Marx.',
+        perfil: 'total-iniciante',
+        ritmo_sugerido: '2 encontros de 40 minutos por semana',
+        tempo_total_min: 120,
+        idioma: 'pt-br',
+        categoria_principal: 'materialismo-historico',
+        pre_requisitos: [],
+        etapas: [
+          {
+            ordem: 1,
+            titulo: 'O que é materialismo histórico',
+            ref: 'manifesto-comunista',
+            tempo_min: 40,
+            objetivo: 'Situar a leitura no método dialético.',
+            pergunta_reflexao: 'O que muda quando partimos das condições materiais?',
+            quiz: {
+              pergunta: 'Qual é a base material da história?',
+              opcoes: ['As condições materiais de produção', 'As ideias dominantes'],
+              resposta_correta: 0,
+              explicacao: 'A produção material antecede as formas de consciência.',
+            },
+          },
+        ],
+        status: 'rascunho',
+        licenca: 'CC BY-SA 4.0',
+        fonte_nome: 'Redação Estude Marxismo',
+        tradutores: [],
+        transcritores_mia: [],
+        revisao_direitos_autorais: true,
+      };
+
+      const { content, format, validated } = serializeContentEntry(
+        'trilhas',
+        applySiteLifecycleStatus('trilhas', payload),
+      );
+
+      expect(format).toBe('json');
+      expect(validated.status).toBe(SITE_PUBLISHED_STATUS);
+
+      const written = JSON.parse(content) as Record<string, unknown>;
+      expect(written.status).toBe(SITE_PUBLISHED_STATUS);
+      expect(written.ritmo_sugerido).toBe('2 encontros de 40 minutos por semana');
+      const etapas = written.etapas as Record<string, unknown>[];
+      expect(etapas).toHaveLength(1);
+      expect(etapas[0].quiz).toEqual((payload.etapas[0] as Record<string, unknown>).quiz);
+
+      // Round-trip: o arquivo JSON relido valida e re-serializa idêntico.
+      const validation = validateSiteContentPayload('trilhas', written);
+      expect(validation.success).toBe(true);
+      expect(serializeContentEntry('trilhas', written).content).toBe(content);
     });
   });
 
@@ -427,6 +488,165 @@ describe('P0 — status do site no publish', () => {
         const parsed = parseMdxDocument(pushedFile);
         expect(parsed.data.relacionados).toEqual([]);
         const validation = validateSiteContentPayload('glossario', parsed.data);
+        expect(validation.success).toBe(true);
+      } finally {
+        close();
+        fixture.cleanup();
+      }
+    });
+
+    // Issue #49 — ponta a ponta do tipo `trilhas`: o rascunho criado pelo editor
+    // estruturado (etapas + quiz + ritmo, validados pelo schema) vira o arquivo
+    // **`.json`** da coleção no site, com `status: publicado`.
+    it('publica a trilha em `src/content/trilhas/...json` com etapas, quiz e ritmo', async () => {
+      const fixture = createBareSiteRepoFixture();
+      resetFactories();
+      const { db, close } = createDatabase(':memory:', {
+        initialWebmasterEmail: TEST_EMAILS.webmaster,
+        initialWebmasterName: 'Pedro Webmaster',
+      });
+
+      const githubClient: GitHubPublisherClient = {
+        getInstallationToken: vi.fn().mockResolvedValue('mock-token'),
+        createPullRequest: vi.fn().mockResolvedValue({
+          number: 90,
+          url: 'https://github.com/estudemarxismo/site/pull/90',
+          state: 'open',
+        }),
+        getPullRequest: vi.fn().mockResolvedValue({
+          number: 90,
+          url: 'https://github.com/estudemarxismo/site/pull/90',
+          state: 'closed',
+          merged: true,
+        }),
+        closePullRequest: vi.fn().mockResolvedValue({
+          number: 90,
+          url: 'https://github.com/estudemarxismo/site/pull/90',
+          state: 'closed',
+        }),
+      };
+
+      const app = createApp({
+        db,
+        nodeEnv: 'production',
+        verifier: async (token) => ({ email: token, sub: token }),
+        siteRepo: new SiteRepoService({ repoPath: fixture.cloneDir, remoteUrl: fixture.bareDir }),
+        githubClient,
+        runAstroCheck: false,
+      });
+
+      const req = (path: string, method = 'GET', body?: unknown) =>
+        app.request(path, {
+          method,
+          headers: {
+            'Cf-Access-Jwt-Assertion': TEST_EMAILS.webmaster,
+            ...(body !== undefined ? { 'Content-Type': 'application/json' } : {}),
+          },
+          body: body !== undefined ? JSON.stringify(body) : undefined,
+        });
+
+      try {
+        // O `ref` da etapa precisa existir no Grafo de Conhecimento do site
+        // (gate `GRAPH_INTEGRITY` do publish). Clona o acervo de fixture e
+        // sincroniza o catálogo antes de publicar — assim o testo `manifesto`
+        // vira um nó do grafo.
+        const siteRepo = new SiteRepoService({
+          repoPath: fixture.cloneDir,
+          remoteUrl: fixture.bareDir,
+        });
+        await siteRepo.sync();
+        const webmaster = (
+          await db
+            .select({ id: users.id })
+            .from(users)
+            .where(eq(users.email, TEST_EMAILS.webmaster))
+            .get()
+        )!;
+        await syncSiteCatalogToDatabase(db, siteRepo, webmaster.id);
+
+        const createRes = await req('/api/drafts', 'POST', {
+          targetType: 'trilhas',
+          slug: 'trilha-materialismo-historico',
+          title: 'Introdução ao Materialismo Histórico',
+          payload: {
+            titulo: 'Introdução ao Materialismo Histórico',
+            resumo: 'Trilha introdutória com leituras comentadas sobre o método de Marx.',
+            perfil: 'total-iniciante',
+            ritmo_sugerido: '2 encontros de 40 minutos por semana',
+            tempo_total_min: 120,
+            idioma: 'pt-br',
+            categoria_principal: 'materialismo-historico',
+            // Sem referências ao grafo: o repositório do teste não tem catálogo
+            // sincronizado e qualquer slug seria acusado de referência quebrada.
+            pre_requisitos: [],
+            etapas: [
+              {
+                ordem: 1,
+                titulo: 'O que é materialismo histórico',
+                // O repositório do teste tem um texto publicado: `manifesto`
+                // (`src/content/textos/pt-br/manifesto.mdx`) — a referência da etapa
+                // precisa existir no Grafo de Conhecimento para o publish passar.
+                ref: 'manifesto',
+                tempo_min: 40,
+                objetivo: 'Situar a leitura no método dialético.',
+                pergunta_reflexao: 'O que muda quando partimos das condições materiais?',
+                quiz: {
+                  pergunta: 'Qual é a base material da história?',
+                  opcoes: ['As condições materiais de produção', 'As ideias dominantes'],
+                  resposta_correta: 0,
+                  explicacao: 'A produção material antecede as formas de consciência.',
+                },
+              },
+            ],
+            // O editor deixa o status cru como `rascunho`.
+            status: 'rascunho',
+            licenca: 'CC BY-SA 4.0',
+            fonte_nome: 'Redação Estude Marxismo',
+            tradutores: [],
+            transcritores_mia: [],
+            revisao_direitos_autorais: true,
+          },
+        });
+        expect(createRes.status).toBe(201);
+        const { draft } = (await createRes.json()) as { draft: { id: string } };
+
+        expect(
+          (await req(`/api/drafts/${draft.id}/status`, 'POST', { status: 'in_review' })).status,
+        ).toBe(200);
+
+        const pubRes = await req(`/api/drafts/${draft.id}/publish`, 'POST', {
+          expectedVersion: 1,
+        });
+        const pubText = await pubRes.text();
+        expect(pubRes.status, pubText).toBe(200);
+        const pubJson = JSON.parse(pubText) as { relativePath: string };
+
+        // A extensão vem de `SITE_CONTENT_FORMAT.trilhas` no shared (`json`).
+        expect(pubJson.relativePath).toBe('src/content/trilhas/pt-br/trilha-materialismo-historico.json');
+
+        const pushedFile = execFileSync(
+          'git',
+          [
+            '--git-dir',
+            fixture.bareDir,
+            'show',
+            `refs/heads/editorial/trilhas-trilha-materialismo-historico:${pubJson.relativePath}`,
+          ],
+          { encoding: 'utf-8' },
+        );
+
+        const written = JSON.parse(pushedFile) as Record<string, unknown>;
+        expect(written.status).toBe(SITE_PUBLISHED_STATUS);
+        expect(written.ritmo_sugerido).toBe('2 encontros de 40 minutos por semana');
+        const etapas = written.etapas as Record<string, unknown>[];
+        expect(etapas).toHaveLength(1);
+        expect((etapas[0].quiz as Record<string, unknown>).resposta_correta).toBe(0);
+        expect(etapas[0].pergunta_reflexao).toBe(
+          'O que muda quando partimos das condições materiais?',
+        );
+
+        // O arquivo gerado passa no schema do site (é isto que gera a rota).
+        const validation = validateSiteContentPayload('trilhas', written);
         expect(validation.success).toBe(true);
       } finally {
         close();
