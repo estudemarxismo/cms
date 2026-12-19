@@ -114,15 +114,15 @@ describe('StructureEditor — lista de itens (trilhas)', () => {
     expect(screen.getByRole('button', { name: 'Mover etapa 2 para baixo' })).toBeDisabled();
   });
 
-  it('preserva campos do payload ausentes do descritor (ex.: quiz da etapa)', () => {
+  it('preserva campos do payload ausentes do descritor (ex.: template da trilha)', () => {
     const onChangeSpy = vi.fn();
     render(
       <Harness
         initial={{
           etapas: [
             {
-              ...etapa('Com quiz', 1),
-              quiz: { pergunta: 'Pergunta?', opcoes: ['a', 'b'], resposta_correta: 0, explicacao: 'x' },
+              ...etapa('Com template', 1),
+              template: { destaque: true },
             },
           ],
         }}
@@ -134,12 +134,7 @@ describe('StructureEditor — lista de itens (trilhas)', () => {
 
     const next = onChangeSpy.mock.calls.at(-1)?.[0] as Record<string, unknown>;
     const etapas = next.etapas as Record<string, unknown>[];
-    expect(etapas[0].quiz).toEqual({
-      pergunta: 'Pergunta?',
-      opcoes: ['a', 'b'],
-      resposta_correta: 0,
-      explicacao: 'x',
-    });
+    expect(etapas[0].template).toEqual({ destaque: true });
     expect(etapas[1].titulo).toBe('');
   });
 });
