@@ -89,6 +89,11 @@ const WebmasterNavigationPanel = lazy(() =>
     default: m.WebmasterNavigationPanel,
   })),
 );
+const WebmasterFooterPanel = lazy(() =>
+  import('./components/WebmasterFooterPanel.js').then((m) => ({
+    default: m.WebmasterFooterPanel,
+  })),
+);
 
 type ActiveSection = 'drafts' | 'catalog' | 'files' | 'review' | 'webmaster' | 'users';
 
@@ -1277,6 +1282,10 @@ function AppShell() {
             {/* Issue #12 — editor de Cabeçalho/Menus (navigation.ts + preview + PR). */}
             <DeferredBoundary label="o editor de cabeçalho">
               <WebmasterNavigationPanel canManage={permissions.canManageWebmaster} />
+            </DeferredBoundary>
+            {/* Issue #13 — editor de Rodapé (footer.ts + preview + PR). */}
+            <DeferredBoundary label="o editor de rodapé">
+              <WebmasterFooterPanel canManage={permissions.canManageWebmaster} />
             </DeferredBoundary>
             <ul className="grid gap-3 sm:grid-cols-2">
               {WEBMASTER_AREAS.map((area) => (

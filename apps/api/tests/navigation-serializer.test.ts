@@ -113,6 +113,9 @@ describe('Issue #12 — espelho de rotas do site (anti-drift)', () => {
     for (const route of ['/', '/textos/', '/textos/autores/', '/linha-do-tempo/', '/sobre/', '/trilhas/']) {
       expect(STATIC_SITE_ROUTES).toContain(route);
     }
-    expect(STATIC_SITE_ROUTES).toHaveLength(22);
+    // `/rss.xml` entrou pela #13 (link "Feed RSS" do rodapé é uma rota de build
+    // pública, validada como interna mas sem barra final).
+    expect(STATIC_SITE_ROUTES).toHaveLength(23);
+    expect(STATIC_SITE_ROUTES).toContain('/rss.xml');
   });
 });

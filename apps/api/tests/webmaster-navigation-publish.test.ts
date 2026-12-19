@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { eq } from 'drizzle-orm';
 import { createApp } from '../src/app.js';
 import { createDatabase } from '../src/db/client.js';
-import { navigationItems, publishRequests } from '../src/db/schema.js';
+import { navigationItems, navigationMenus, publishRequests } from '../src/db/schema.js';
 import type { GitHubPublisherClient } from '../src/git/github-app.js';
 import type { SiteRepoService } from '../src/git/site-repo.js';
 
@@ -160,7 +160,16 @@ describe('Issue #12 — publish estrutural da navegação', () => {
       expect(prs[0].prNumber).toBe(12);
       expect(prs[0].prStatus).toBe('open');
 
-      const items = await h.db.select().from(navigationItems).all();
+      const headerMenu = (await h.db
+        .select()
+        .from(navigationMenus)
+        .where(eq(navigationMenus.code, 'header_main'))
+        .get())!;
+      const items = await h.db
+        .select()
+        .from(navigationItems)
+        .where(eq(navigationItems.menuId, headerMenu.id))
+        .all();
       expect(items.length).toBeGreaterThan(0);
       expect(items.every((item) => item.workflowStatus === 'pr_open')).toBe(true);
     } finally {

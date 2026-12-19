@@ -40,6 +40,7 @@ import { createUsersRouter } from './routes/users.js';
 import { createWebhooksRouter } from './routes/webhooks.js';
 import { createWebmasterRouter } from './routes/webmaster.js';
 import { createWebmasterNavigationRouter } from './routes/webmaster-navigation.js';
+import { createWebmasterFooterRouter } from './routes/webmaster-footer.js';
 import { createWebmasterStructureRouter } from './routes/webmaster-structure.js';
 import type { AppEnv } from './types.js';
 import { buildVersionInfo } from './version.js';
@@ -318,6 +319,17 @@ export function createApp(options: CreateAppOptions = {}) {
   app.route(
     '/api/webmaster/navigation',
     createWebmasterNavigationRouter({
+      db,
+      siteRepo: options.siteRepo,
+      githubClient: options.githubClient,
+      runAstroCheck: options.runAstroCheck,
+      logger,
+    }),
+  );
+
+  app.route(
+    '/api/webmaster/footer',
+    createWebmasterFooterRouter({
       db,
       siteRepo: options.siteRepo,
       githubClient: options.githubClient,

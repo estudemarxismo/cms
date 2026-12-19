@@ -9,6 +9,7 @@ import { migration0007DropDeadUsersLastLoginAt } from './0007_drop_dead_users_la
 import { migration0008PerfIndexes } from './0008_perf_indexes.js';
 import { migration0009PublishRequestsCommitShaObjectFormat } from './0009_publish_requests_commit_sha_object_format.js';
 import { migration0010StructureWorkflowStatus } from './0010_structure_workflow_status.js';
+import { migration0012FooterStructureSeed } from './0012_footer_structure_seed.js';
 import {
   computeLegacyMigrationChecksum,
   computeMigrationChecksum,
@@ -27,6 +28,7 @@ export const ALL_MIGRATIONS: readonly MigrationDefinition[] = [
   migration0008PerfIndexes,
   migration0009PublishRequestsCommitShaObjectFormat,
   migration0010StructureWorkflowStatus,
+  migration0012FooterStructureSeed,
 ];
 
 function hasTable(sqlite: DatabaseSync, tableName: string): boolean {

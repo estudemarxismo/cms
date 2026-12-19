@@ -29,6 +29,8 @@ export const STATIC_SITE_ROUTES: readonly string[] = [
   '/mapa-do-conhecimento/',
   '/offline/',
   '/privacidade/',
+  // Feed público (rota de build, não uma página) — usado no rodapé (issue #13).
+  '/rss.xml',
   '/sobre/',
   '/textos/',
   '/textos/autores/',
@@ -63,6 +65,9 @@ export function normalizeInternalPath(href: string): string {
   const withoutSuffix = href.split(/[?#]/, 1)[0] ?? '';
   const trimmed = withoutSuffix.trim();
   if (trimmed === '' || trimmed === '/') return '/';
+  // Arquivos com extensão (ex.: `/rss.xml`) não recebem barra final.
+  const lastSegment = trimmed.split('/').pop() ?? '';
+  if (lastSegment.includes('.')) return trimmed;
   return trimmed.endsWith('/') ? trimmed : `${trimmed}/`;
 }
 

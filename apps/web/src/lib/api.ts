@@ -22,6 +22,7 @@ import type {
   NavigationMenuDto,
   UpdateNavigationItemInput,
 } from './navigation-editor.js';
+import type { SiteSettingDto } from './footer-editor.js';
 
 /** Item de rascunho **enxuto** das listagens (`GET /api/drafts`): sem `bodyMdx`. */
 export type DraftListItem = Omit<Draft, 'bodyMdx'>;
@@ -666,6 +667,39 @@ export const cmsApi = {
       method: 'POST',
       body: JSON.stringify({ menuCode }),
     }),
+
+  /**
+   * Lista configurações institucionais (`GET /api/webmaster/settings?group=`).
+   * Usado pelo editor de Rodapé (#13) para os textos de licença/avisos.
+   */
+  listSiteSettings: (group?: string) =>
+    requestJson<{ settings: SiteSettingDto[] }>(
+      `/api/webmaster/settings${group ? `?group=${encodeURIComponent(group)}` : ''}`,
+    ),
+  /**
+   * Cria/atualiza uma configuração (`PUT /api/webmaster/settings/:key`, webmaster-only).
+   */
+  upsertSiteSetting: (
+    key: string,
+    input: { groupCode: string; valueType: string; valueText: string; description?: string },
+  ) =>
+    requestJson<{ setting: SiteSettingDto }>(
+      `/api/webmaster/settings/${encodeURIComponent(key)}`,
+      { method: 'PUT', body: JSON.stringify(input) },
+    ),
+  /**
+   * Publica o rodapé via Pull Request (`POST /api/webmaster/footer/publish`,
+   * webmaster-only): gera `src/data/footer.ts` e abre o PR no repositório `site`.
+   */
+  publishFooter: () =>
+    requestJson<{
+      published: boolean;
+      menuCode: string;
+      branchName: string;
+      relativePath: string;
+      commitSha: string;
+      pr: { number: number; url: string };
+    }>('/api/webmaster/footer/publish', { method: 'POST', body: JSON.stringify({}) }),
 
   listMedia: (params?: {
     kind?: MediaKind | 'all';
