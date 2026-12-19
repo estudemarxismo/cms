@@ -11,7 +11,7 @@ import { cleanup, fireEvent, render, screen, within } from '@testing-library/rea
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { validateSiteContentPayload } from '@estudemarxismo/shared';
 import { StructureEditor } from '../src/components/StructureEditor.js';
-import { TRILHA_STRUCTURE_SPEC, getStructureSpec } from '../src/lib/structure-specs.js';
+import { TRILHA_STRUCTURE_SPEC, GLOSSARIO_STRUCTURE_SPEC, getStructureSpec } from '../src/lib/structure-specs.js';
 import { structureValidationItems } from '../src/lib/structure-editor.js';
 import { auditA11y, formatViolations } from './helpers/a11y.js';
 
@@ -199,11 +199,31 @@ describe('StructureEditor — validação pelo schema', () => {
       },
     ]);
   });
+
+  it('expõe o erro de um item de tags (slug inválido) no resumo, apontando o campo', () => {
+    const items = structureValidationItems(
+      GLOSSARIO_STRUCTURE_SPEC,
+      {
+        'relacionados.0': ['Use apenas slug em minúsculas com hífens (ex.: o-capital).'],
+      },
+      'structure',
+    );
+
+    expect(items).toEqual([
+      {
+        fieldKey: 'relacionados',
+        fieldId: 'structure-relacionados',
+        label: 'Termos relacionados',
+        message: 'Use apenas slug em minúsculas com hífens (ex.: o-capital).',
+      },
+    ]);
+  });
 });
 
 describe('getStructureSpec', () => {
   it('só devolve descritor para tipos com editor estrutural publicado', () => {
     expect(getStructureSpec('trilhas')).toBe(TRILHA_STRUCTURE_SPEC);
+    expect(getStructureSpec('glossario')).toBe(GLOSSARIO_STRUCTURE_SPEC);
     expect(getStructureSpec('textos')).toBeNull();
     expect(getStructureSpec('timeline')).toBeNull();
   });

@@ -65,10 +65,11 @@ describe('resolveDraftEditorKind', () => {
     expect(resolveDraftEditorKind('textos')).toBe('mdx');
     expect(resolveDraftEditorKind('analises')).toBe('mdx');
     expect(resolveDraftEditorKind('trilhas')).toBe('structured');
+    expect(resolveDraftEditorKind('glossario')).toBe('structured');
   });
 
   it('marca como unsupported os tipos ainda sem editor dedicado', () => {
-    for (const targetType of ['glossario', 'timeline', 'header', 'footer', 'faq'] as const) {
+    for (const targetType of ['timeline', 'header', 'footer', 'faq'] as const) {
       expect(resolveDraftEditorKind(targetType)).toBe('unsupported');
     }
   });
