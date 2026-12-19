@@ -40,6 +40,7 @@ describe('Fase 2.5.2 (#29) — Modelagem Relacional BCNF/4FN (47 tabelas), Templ
         '0009',
         '0010',
         '0012',
+        '0013',
       ]);
       expect(ctx1.migrationResult.migratedFromLegacy).toBe(false);
 
@@ -65,6 +66,7 @@ describe('Fase 2.5.2 (#29) — Modelagem Relacional BCNF/4FN (47 tabelas), Templ
         '0009',
         '0010',
         '0012',
+        '0013',
       ]);
       for (const m of migrations) {
         expect(m.checksum).toHaveLength(64);
@@ -503,6 +505,7 @@ describe('Fase 2.5.2 (#29) — Modelagem Relacional BCNF/4FN (47 tabelas), Templ
         '0009',
         '0010',
         '0012',
+        '0013',
       ]);
 
       // Nenhum vestígio das tabelas _legacy_* deve restar

@@ -23,6 +23,18 @@ import type {
   UpdateNavigationItemInput,
 } from './navigation-editor.js';
 import type { SiteSettingDto } from './footer-editor.js';
+import type {
+  CategoryDto,
+  UpdateCategoryInput,
+} from './category-meta-editor.js';
+import type {
+  CreateFaqGroupInput,
+  CreateFaqItemInput,
+  FaqGroupDto,
+  FaqItemDto,
+  UpdateFaqGroupInput,
+  UpdateFaqItemInput,
+} from './faq-editor.js';
 
 /** Item de rascunho **enxuto** das listagens (`GET /api/drafts`): sem `bodyMdx`. */
 export type DraftListItem = Omit<Draft, 'bodyMdx'>;
@@ -700,6 +712,93 @@ export const cmsApi = {
       commitSha: string;
       pr: { number: number; url: string };
     }>('/api/webmaster/footer/publish', { method: 'POST', body: JSON.stringify({}) }),
+
+  /**
+   * Lista as categorias do catálogo (`GET /api/catalog/categories`). Usado pelo
+   * editor de Categorias do Atlas (#14).
+   */
+  listCategories: () => requestJson<{ categories: CategoryDto[] }>('/api/catalog/categories'),
+  /** Atualiza uma categoria (`PATCH /api/catalog/categories/:id`, webmaster-only). */
+  updateCategory: (id: string, input: UpdateCategoryInput) =>
+    requestJson<{ category: CategoryDto }>(`/api/catalog/categories/${encodeURIComponent(id)}`, {
+      method: 'PATCH',
+      body: JSON.stringify(input),
+    }),
+  /** Arquiva uma categoria (soft delete, webmaster-only; 409 se referenciada). */
+  deleteCategory: (id: string) =>
+    requestJson<{ deleted: boolean; softDeleted?: boolean; id: string; deletedAt?: string }>(
+      `/api/catalog/categories/${encodeURIComponent(id)}`,
+      { method: 'DELETE' },
+    ),
+  /**
+   * Publica os metadados das categorias via Pull Request
+   * (`POST /api/webmaster/categories/publish`, webmaster-only): gera
+   * `src/data/category-meta.ts` e abre o PR no repositório `site`.
+   */
+  publishCategories: () =>
+    requestJson<{
+      published: boolean;
+      branchName: string;
+      relativePath: string;
+      commitSha: string;
+      pr: { number: number; url: string };
+    }>('/api/webmaster/categories/publish', { method: 'POST', body: JSON.stringify({}) }),
+
+  /** Lista os grupos de FAQ (`GET /api/webmaster/faq/groups`). */
+  listFaqGroups: () => requestJson<{ groups: FaqGroupDto[] }>('/api/webmaster/faq/groups'),
+  /** Cria um grupo de FAQ (`POST /api/webmaster/faq/groups`, webmaster-only). */
+  createFaqGroup: (input: CreateFaqGroupInput) =>
+    requestJson<{ group: FaqGroupDto }>('/api/webmaster/faq/groups', {
+      method: 'POST',
+      body: JSON.stringify(input),
+    }),
+  /** Atualiza um grupo de FAQ (`PATCH /api/webmaster/faq/groups/:id`, webmaster-only). */
+  updateFaqGroup: (id: string, input: UpdateFaqGroupInput) =>
+    requestJson<{ group: FaqGroupDto }>(`/api/webmaster/faq/groups/${encodeURIComponent(id)}`, {
+      method: 'PATCH',
+      body: JSON.stringify(input),
+    }),
+  /** Arquiva um grupo de FAQ (soft delete, webmaster-only; 409 se tiver perguntas). */
+  deleteFaqGroup: (id: string) =>
+    requestJson<{ deleted: boolean; softDeleted?: boolean; id: string; deletedAt?: string }>(
+      `/api/webmaster/faq/groups/${encodeURIComponent(id)}`,
+      { method: 'DELETE' },
+    ),
+  /** Lista as perguntas de FAQ (`GET /api/webmaster/faq/items?groupId=`). */
+  listFaqItems: (groupId?: string) =>
+    requestJson<{ items: FaqItemDto[] }>(
+      `/api/webmaster/faq/items${groupId ? `?groupId=${encodeURIComponent(groupId)}` : ''}`,
+    ),
+  /** Cria uma pergunta (`POST /api/webmaster/faq/items`, webmaster-only). */
+  createFaqItem: (input: CreateFaqItemInput) =>
+    requestJson<{ item: FaqItemDto }>('/api/webmaster/faq/items', {
+      method: 'POST',
+      body: JSON.stringify(input),
+    }),
+  /** Atualiza uma pergunta (`PATCH /api/webmaster/faq/items/:id`, webmaster-only). */
+  updateFaqItem: (id: string, input: UpdateFaqItemInput) =>
+    requestJson<{ item: FaqItemDto }>(`/api/webmaster/faq/items/${encodeURIComponent(id)}`, {
+      method: 'PATCH',
+      body: JSON.stringify(input),
+    }),
+  /** Arquiva uma pergunta (soft delete, webmaster-only). */
+  deleteFaqItem: (id: string) =>
+    requestJson<{ deleted: boolean; softDeleted?: boolean; id: string; deletedAt?: string }>(
+      `/api/webmaster/faq/items/${encodeURIComponent(id)}`,
+      { method: 'DELETE' },
+    ),
+  /**
+   * Publica o FAQ via Pull Request (`POST /api/webmaster/faq/publish`,
+   * webmaster-only): gera `src/data/faq.ts` e abre o PR no repositório `site`.
+   */
+  publishFaq: () =>
+    requestJson<{
+      published: boolean;
+      branchName: string;
+      relativePath: string;
+      commitSha: string;
+      pr: { number: number; url: string };
+    }>('/api/webmaster/faq/publish', { method: 'POST', body: JSON.stringify({}) }),
 
   listMedia: (params?: {
     kind?: MediaKind | 'all';

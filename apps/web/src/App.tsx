@@ -94,6 +94,16 @@ const WebmasterFooterPanel = lazy(() =>
     default: m.WebmasterFooterPanel,
   })),
 );
+const WebmasterFaqPanel = lazy(() =>
+  import('./components/WebmasterFaqPanel.js').then((m) => ({
+    default: m.WebmasterFaqPanel,
+  })),
+);
+const WebmasterCategoriesPanel = lazy(() =>
+  import('./components/WebmasterCategoriesPanel.js').then((m) => ({
+    default: m.WebmasterCategoriesPanel,
+  })),
+);
 
 type ActiveSection = 'drafts' | 'catalog' | 'files' | 'review' | 'webmaster' | 'users';
 
@@ -1286,6 +1296,14 @@ function AppShell() {
             {/* Issue #13 — editor de Rodapé (footer.ts + preview + PR). */}
             <DeferredBoundary label="o editor de rodapé">
               <WebmasterFooterPanel canManage={permissions.canManageWebmaster} />
+            </DeferredBoundary>
+            {/* Issue #14 — editor de Categorias do Atlas (category-meta.ts + preview + PR). */}
+            <DeferredBoundary label="o editor de categorias">
+              <WebmasterCategoriesPanel canManage={permissions.canManageWebmaster} />
+            </DeferredBoundary>
+            {/* Issue #14 — editor de FAQ (faq.ts + preview + PR). */}
+            <DeferredBoundary label="o editor de FAQ">
+              <WebmasterFaqPanel canManage={permissions.canManageWebmaster} />
             </DeferredBoundary>
             <ul className="grid gap-3 sm:grid-cols-2">
               {WEBMASTER_AREAS.map((area) => (

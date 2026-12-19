@@ -28,9 +28,9 @@ describe('Issue #64 — resolução dos metadados de versão', () => {
   it('usa APP_VERSION quando presente e cai no package.json quando ausente', () => {
     expect(resolveVersion('2.3.4')).toBe('2.3.4');
     expect(resolveVersion('  2.3.4  ')).toBe('2.3.4');
-    // Sem env → versão do package.json do pacote da API (0.9.0).
-    expect(resolveVersion(undefined)).toBe('0.9.0');
-    expect(resolveVersion('')).toBe('0.9.0');
+    // Sem env → versão do package.json do pacote da API (0.10.0).
+    expect(resolveVersion(undefined)).toBe('0.10.0');
+    expect(resolveVersion('')).toBe('0.10.0');
   });
 
   it('recorta o SHA para 7 hex e rejeita valores inválidos com null', () => {
@@ -64,13 +64,13 @@ describe('Issue #64 — resolução dos metadados de versão', () => {
   it('buildVersionInfo monta os quatro campos a partir da fonte injetada', () => {
     expect(
       buildVersionInfo({
-        APP_VERSION: '0.9.0',
+        APP_VERSION: '0.10.0',
         APP_COMMIT_SHA: 'abcdef1234567890abcdef1234567890abcdef12',
         APP_BUILT_AT: '2026-12-16T15:42:00Z',
         NODE_ENV: 'production',
       }),
     ).toEqual({
-      version: '0.9.0',
+      version: '0.10.0',
       commit: 'abcdef1',
       builtAt: '2026-12-16T15:42:00.000Z',
       env: 'production',
@@ -82,7 +82,7 @@ describe('Issue #64 — resolução dos metadados de versão', () => {
     expect(info.commit).toBeNull();
     expect(info.builtAt).toBeNull();
     expect(info.env).toBe('development');
-    expect(info.version).toBe('0.9.0');
+    expect(info.version).toBe('0.10.0');
   });
 });
 
@@ -117,7 +117,7 @@ describe('Issue #64 — rota GET /api/version', () => {
 
     expect(res.status).toBe(200);
     expect(await res.json()).toEqual({
-      version: '0.9.0',
+      version: '0.10.0',
       commit: null,
       builtAt: null,
       env: 'development',

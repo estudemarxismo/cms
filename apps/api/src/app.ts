@@ -41,6 +41,8 @@ import { createWebhooksRouter } from './routes/webhooks.js';
 import { createWebmasterRouter } from './routes/webmaster.js';
 import { createWebmasterNavigationRouter } from './routes/webmaster-navigation.js';
 import { createWebmasterFooterRouter } from './routes/webmaster-footer.js';
+import { createWebmasterFaqRouter } from './routes/webmaster-faq.js';
+import { createWebmasterCategoriesRouter } from './routes/webmaster-categories.js';
 import { createWebmasterStructureRouter } from './routes/webmaster-structure.js';
 import type { AppEnv } from './types.js';
 import { buildVersionInfo } from './version.js';
@@ -330,6 +332,28 @@ export function createApp(options: CreateAppOptions = {}) {
   app.route(
     '/api/webmaster/footer',
     createWebmasterFooterRouter({
+      db,
+      siteRepo: options.siteRepo,
+      githubClient: options.githubClient,
+      runAstroCheck: options.runAstroCheck,
+      logger,
+    }),
+  );
+
+  app.route(
+    '/api/webmaster/faq',
+    createWebmasterFaqRouter({
+      db,
+      siteRepo: options.siteRepo,
+      githubClient: options.githubClient,
+      runAstroCheck: options.runAstroCheck,
+      logger,
+    }),
+  );
+
+  app.route(
+    '/api/webmaster/categories',
+    createWebmasterCategoriesRouter({
       db,
       siteRepo: options.siteRepo,
       githubClient: options.githubClient,

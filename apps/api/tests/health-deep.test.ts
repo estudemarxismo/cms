@@ -102,8 +102,8 @@ describe('Fase 4.6 (#56) — /api/health profundo', () => {
   it('responde 503 `degraded` quando há migração pendente', async () => {
     const ctx = createDatabase(join(newTempDir('cms-health-mig-'), 'cms.db'));
     try {
-      // Simula um banco que não recebeu a última migração.
-      ctx.sqlite.exec(`DELETE FROM schema_migrations WHERE version IN ('0010', '0012');`);
+      // Simula um banco que não recebeu as últimas migrações.
+      ctx.sqlite.exec(`DELETE FROM schema_migrations WHERE version IN ('0010', '0012', '0013');`);
       const app = quietApp({ db: ctx.db });
 
       const { res, body } = await fetchHealth(app);
@@ -113,7 +113,7 @@ describe('Fase 4.6 (#56) — /api/health profundo', () => {
       expect(body.checks.db.ok).toBe(true);
       expect(body.checks.migrations).toMatchObject({
         ok: false,
-        pending: ['0010', '0012'],
+        pending: ['0010', '0012', '0013'],
         lastApplied: '0009',
       });
     } finally {
