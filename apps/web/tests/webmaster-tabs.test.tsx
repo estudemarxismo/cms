@@ -167,7 +167,10 @@ describe('Issue #153 — Área do Webmaster em abas', () => {
       failFooterChunk = false;
       fireEvent.click(retry);
       await within(footerTabpanel).findByTestId('webmaster-footer-panel', {}, { timeout: 5000 });
-      expect(within(footerTabpanel).queryByRole('alert')).not.toBeInTheDocument();
+      // O alerta do boundary é provado pelo testid dele: o painel do rodapé monta o próprio
+      // `role=alert` (ValidationSummary) em microtasks, então assert por role colidia com a
+      // corrida entre o lazy e o GET (flake observado ao rodar em paralelo com outro arquivo).
+      expect(within(footerTabpanel).queryByTestId('wm-tab-load-error')).not.toBeInTheDocument();
       // R2-1: o botão sai do DOM no retry; o foco não pode cair em body — vai para o tabpanel.
       expect(footerTabpanel).toHaveFocus();
     } finally {
