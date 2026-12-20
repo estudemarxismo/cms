@@ -91,7 +91,9 @@ function LazyTabPanel({
   const [Panel, setPanel] = useState(() => lazy(load));
   return (
     <TabErrorBoundary
-      message={`Falha ao carregar ${label}.`}
+      tabLabel={TAB_LABELS[slug]}
+      chunkMessage={`Falha ao carregar ${label}.`}
+      renderMessage={`Falha ao exibir ${label}.`}
       onRetry={() => setPanel(() => lazy(load))}
     >
       <DeferredBoundary label={label}>
