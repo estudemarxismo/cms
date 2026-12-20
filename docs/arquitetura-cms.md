@@ -643,8 +643,9 @@ reportado pelo script, mas não entra no gate (segue o pipeline do Tailwind).
     não tem regra para o critério; o CSS mitiga com `scroll-mt-20` no `<h2>`, nos botões
     de aba e nos `tabpanel`s (compensa o header sticky de 56 px), conferido em navegador
     real na revisão de 20/12/2026.
-  - **2.5.7 — Movimento por Arrasto:** **N/A** — nenhum fluxo do CMS exige arrastar
-    (ordenação é por botões; não há `draggable`/`onDragStart` em `apps/web/src`).
+  - **2.5.7 — Movimento por Arrasto:** **conforme (alternativa sem arrastar)** — o upload
+    aceita arrastar-e-soltar (`FilesView.tsx:226-231`), mas a mesma ação é feita pelo botão
+    `Enviar arquivo` (`input type=file`).
   - **2.5.8 — Tamanho do Alvo (Mínimo):** **manual + e2e em navegador real, mobile e
     desktop** — o e2e `e2e/editorial-flow.spec.ts` audita a Área do Webmaster (5 abas)
     com a tag `wcag22aa` em Chromium real, onde `target-size` mede pixels, **e também o
