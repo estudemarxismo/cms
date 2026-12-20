@@ -7,13 +7,18 @@ on:
   workflow_dispatch:
     inputs:
       bump:
-        description: 'Tipo de incremento semver (v0.y.z)'
-        required: true
+        description: 'Incremento semver a partir da última tag (ignorado quando `version` é informado)'
+        required: false
         default: minor
         type: choice
         options:
           - minor
           - patch
+      version:
+        description: 'Tag exata a cortar (retro/backfill), ex.: v0.11.0. Vazio = calcula por `bump`.'
+        required: false
+        default: ''
+        type: string
 
 permissions:
   contents: write
@@ -48,6 +53,7 @@ jobs:
         id: version
         env:
           BUMP: ${{ inputs.bump }}
+          EXPLICIT: ${{ inputs.version }}
         run: |
           set -euo pipefail
 
@@ -55,17 +61,29 @@ jobs:
           last_tag="$(git describe --tags --abbrev=0 --match 'v*' 2>/dev/null || echo 'v0.0.0')"
           echo "Último tag: ${last_tag}"
 
-          version="${last_tag#v}"
-          IFS='.' read -r major minor patch <<< "${version}"
-          major="${major:-0}"; minor="${minor:-0}"; patch="${patch:-0}"
+          if [ -n "${EXPLICIT}" ]; then
+            # Retro/backfill: a tag vem do input (útil quando as tags pararam de
+            # ser cortadas e a versão do produto já avançou além da última tag).
+            # Não deriva da última tag — por isso o formato é validado aqui.
+            if ! printf '%s' "${EXPLICIT}" | grep -Eq '^v[0-9]+\.[0-9]+\.[0-9]+$'; then
+              echo "::error::Formato de 'version' inválido: '${EXPLICIT}' (esperado: vX.Y.Z)."
+              exit 1
+            fi
+            next="${EXPLICIT}"
+          else
+            version="${last_tag#v}"
+            IFS='.' read -r major minor patch <<< "${version}"
+            major="${major:-0}"; minor="${minor:-0}"; patch="${patch:-0}"
 
-          case "${BUMP}" in
-            minor) minor=$((minor + 1)); patch=0 ;;
-            patch) patch=$((patch + 1)) ;;
-            *) echo "::error::Valor de bump inválido: '${BUMP}' (esperado: minor | patch)."; exit 1 ;;
-          esac
+            case "${BUMP}" in
+              minor) minor=$((minor + 1)); patch=0 ;;
+              patch) patch=$((patch + 1)) ;;
+              *) echo "::error::Valor de bump inválido: '${BUMP}' (esperado: minor | patch)."; exit 1 ;;
+            esac
 
-          next="v${major}.${minor}.${patch}"
+            next="v${major}.${minor}.${patch}"
+          fi
+
           echo "Próxima versão: ${next}"
           echo "last=${last_tag}" >> "$GITHUB_OUTPUT"
           echo "next=${next}" >> "$GITHUB_OUTPUT"
