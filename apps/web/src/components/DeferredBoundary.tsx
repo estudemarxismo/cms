@@ -36,7 +36,7 @@ export function DeferredBoundary({ label, fallbackClassName = '', children }: De
         >
           <span
             aria-hidden="true"
-            className="h-4 w-4 animate-spin rounded-full border-2 border-[var(--border-hairline)] border-t-[var(--accent)]"
+            className="h-4 w-4 animate-spin rounded-full border-2 border-[var(--border-hairline)] border-t-[var(--accent)] motion-reduce:animate-none"
           />
           <span>Carregando {label}…</span>
         </div>

@@ -67,7 +67,7 @@ export function ValidationSummary({
                         focusFieldById(item.fieldId);
                       }
                     }}
-                    className="inline-flex flex-wrap items-baseline gap-1 font-medium text-red-900 underline decoration-red-400 underline-offset-2 hover:text-red-950 hover:decoration-red-700"
+                    className="inline-flex min-h-6 flex-wrap items-center gap-1 py-1 font-medium text-red-900 underline decoration-red-400 underline-offset-2 hover:text-red-950 hover:decoration-red-700"
                   >
                     <strong>{item.label}:</strong>
                     <span>{item.message}</span>

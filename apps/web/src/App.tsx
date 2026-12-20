@@ -1,4 +1,4 @@
-import { lazy, useCallback, useEffect, useState } from 'react';
+import { lazy, useCallback, useEffect, useRef, useState } from 'react';
 import {
   Archive,
   ArchiveRestore,
@@ -30,7 +30,6 @@ import {
   CATEGORY_META,
   CONTENT_TYPES,
   EDITORIAL_STATUSES,
-  WEBMASTER_AREAS,
   formatAuthorsList,
   getAvailableDraftActions,
   parseAuthorsFromPayload,
@@ -53,7 +52,8 @@ import {
   buildDescribedBy,
 } from './components/forms/index.js';
 import { ToastProvider, useToast } from './components/ToastProvider.js';
-import { WebmasterMaintenancePanel } from './components/WebmasterMaintenancePanel.js';
+import { WebmasterTabs } from './components/WebmasterTabs.js';
+import { useWebmasterDeepLink } from './components/useWebmasterDeepLink.js';
 import { PublishFeedbackBanner, PublishProgressBanner } from './components/SiteCatalogFeedback.js';
 import { ApiError, DRAFTS_PAGE_SIZE, cmsApi, describePublishError, onAuthFailure, resolvePublishExpectedVersion, type DraftListItem } from './lib/api.js';
 import {
@@ -86,26 +86,6 @@ const UsersView = lazy(() =>
 );
 const DraftHistoryTimeline = lazy(() =>
   import('./components/DraftHistoryTimeline.js').then((m) => ({ default: m.DraftHistoryTimeline })),
-);
-const WebmasterNavigationPanel = lazy(() =>
-  import('./components/WebmasterNavigationPanel.js').then((m) => ({
-    default: m.WebmasterNavigationPanel,
-  })),
-);
-const WebmasterFooterPanel = lazy(() =>
-  import('./components/WebmasterFooterPanel.js').then((m) => ({
-    default: m.WebmasterFooterPanel,
-  })),
-);
-const WebmasterFaqPanel = lazy(() =>
-  import('./components/WebmasterFaqPanel.js').then((m) => ({
-    default: m.WebmasterFaqPanel,
-  })),
-);
-const WebmasterCategoriesPanel = lazy(() =>
-  import('./components/WebmasterCategoriesPanel.js').then((m) => ({
-    default: m.WebmasterCategoriesPanel,
-  })),
 );
 // Issue #15 — tela de Revisão Editorial (abas + thread + aprovação). Fica no
 // chunk sob demanda, como os demais workspaces pesados.
@@ -150,14 +130,6 @@ const CONTENT_LABELS: Record<ContentType, string> = {
   glossario: 'Glossário',
   trilhas: 'Trilhas & Quizzes',
   timeline: 'Linha do Tempo',
-};
-
-const WEBMASTER_LABELS: Record<(typeof WEBMASTER_AREAS)[number], string> = {
-  header: 'Cabeçalho (SiteHeader)',
-  footer: 'Rodapé (SiteFooter)',
-  navigation: 'Menus & Navegação',
-  categories: 'Categorias & Cores',
-  faq: 'FAQ & Institucionais',
 };
 
 // Issue #15 — os mapas de rótulo/cor do status editorial saíram para
@@ -205,6 +177,8 @@ function AppShell() {
   const [signingInEmail, setSigningInEmail] = useState<string | null>(null);
   const [activeSection, setActiveSection] = useState<ActiveSection>('drafts');
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+  // Issue #153 — `<h2>Área do Webmaster</h2>` recebe o foco ao ENTRAR na seção.
+  const webmasterTitleRef = useRef<HTMLHeadingElement | null>(null);
 
   // Estado do dashboard editorial
   const [drafts, setDrafts] = useState<DraftListItem[]>([]);
@@ -247,6 +221,8 @@ function AppShell() {
   // banner (link do PR no sucesso; mensagem + detalhes + retry no erro).
   const [publishingDraftId, setPublishingDraftId] = useState<string | null>(null);
   const [publishAttempt, setPublishAttempt] = useState<PublishAttempt | null>(null);
+  // Issue #153 — abrir a Área do Webmaster (deep-link `?wm=`); callback estável para o hook.
+  const openWebmasterSection = useCallback(() => setActiveSection('webmaster'), []);
 
   const loadAuthConfig = useCallback(async () => {
     try {
@@ -313,6 +289,16 @@ function AppShell() {
       window.history.replaceState(null, '', '/');
     }
   }, [session, sessionChecked]);
+
+  // Issue #153 — deep-link `?wm=<slug>` (gate RBAC antes do parse) e foco no `<h2>` ao
+  // entrar na Área do Webmaster; os efeitos vivem em `useWebmasterDeepLink`.
+  useWebmasterDeepLink({
+    sessionChecked,
+    session,
+    activeSection,
+    titleRef: webmasterTitleRef,
+    onOpenWebmaster: openWebmasterSection,
+  });
 
   useEffect(() => {
     fetch('/api/health')
@@ -1294,50 +1280,26 @@ function AppShell() {
             />
           </DeferredBoundary>
         ) : activeSection === 'webmaster' && permissions.canManageWebmaster ? (
-          <section className="cms-card space-y-5 p-6">
+          <section className="cms-card space-y-5 p-4 sm:p-6" data-testid="webmaster-section">
             <div className="border-b border-[var(--border-hairline)] pb-4">
               <p className="font-mono text-xs uppercase tracking-wider text-[var(--accent)]">
                 Estrutura do Portal
               </p>
-              <h2 className="mt-1 font-display text-2xl font-semibold">Área do Webmaster</h2>
+              <h2
+                ref={webmasterTitleRef}
+                tabIndex={-1}
+                className="mt-1 scroll-mt-20 font-display text-2xl font-semibold outline-none focus-visible:outline-2 focus-visible:outline-[var(--accent)]"
+              >
+                Área do Webmaster
+              </h2>
               <p className="mt-1 text-sm text-[var(--ink-muted)]">
-                Módulos estruturais planejados para a Fase 3: gestão visual do cabeçalho, rodapé,
-                menus de navegação, categorias e FAQ.
+                Edite a operação e a estrutura do portal — manutenção, cabeçalho, rodapé, categorias
+                e FAQ. Cada publicação abre um Pull Request no repositório do site.
               </p>
             </div>
-            {/* Issue #30 — toggle de modo manutenção do portal (estado real + confirmação). */}
-            <WebmasterMaintenancePanel canManage={permissions.canManageWebmaster} />
-            {/* Issue #12 — editor de Cabeçalho/Menus (navigation.ts + preview + PR). */}
-            <DeferredBoundary label="o editor de cabeçalho">
-              <WebmasterNavigationPanel canManage={permissions.canManageWebmaster} />
-            </DeferredBoundary>
-            {/* Issue #13 — editor de Rodapé (footer.ts + preview + PR). */}
-            <DeferredBoundary label="o editor de rodapé">
-              <WebmasterFooterPanel canManage={permissions.canManageWebmaster} />
-            </DeferredBoundary>
-            {/* Issue #14 — editor de Categorias do Atlas (category-meta.ts + preview + PR). */}
-            <DeferredBoundary label="o editor de categorias">
-              <WebmasterCategoriesPanel canManage={permissions.canManageWebmaster} />
-            </DeferredBoundary>
-            {/* Issue #14 — editor de FAQ (faq.ts + preview + PR). */}
-            <DeferredBoundary label="o editor de FAQ">
-              <WebmasterFaqPanel canManage={permissions.canManageWebmaster} />
-            </DeferredBoundary>
-            <ul className="grid gap-3 sm:grid-cols-2">
-              {WEBMASTER_AREAS.map((area) => (
-                <li
-                  key={area}
-                  className="flex items-center justify-between rounded-xl border border-[var(--border-hairline)] bg-[var(--surface-card)] px-4 py-3.5"
-                >
-                  <span className="text-sm font-medium text-[var(--ink)]">
-                    {WEBMASTER_LABELS[area]}
-                  </span>
-                  <span className="rounded-full border border-[var(--border-hairline)] bg-[var(--surface-pure)] px-2.5 py-0.5 font-mono text-[11px] text-[var(--ink-muted)]">
-                    {area}
-                  </span>
-                </li>
-              ))}
-            </ul>
+            {/* Issue #153 — 5 módulos em abas (Operação × Conteúdo do site), deep-link ?wm= e
+                keep-alive; a lista estática WEBMASTER_AREAS foi dobrada no tablist (P1). */}
+            <WebmasterTabs canManage={permissions.canManageWebmaster} />
           </section>
         ) : (
           <div className="space-y-5">

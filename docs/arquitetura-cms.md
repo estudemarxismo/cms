@@ -594,20 +594,31 @@ caminho crítico da primeira pintura, mesmo para quem só ia abrir a lista de ra
 | Após `React.lazy` das telas/editor (passo 1) | 403,64 kB | 119,37 kB | 554,67 kB (`TextAnalysisEditor`) |
 | Após lazy interno + `codeSplitting` (passos 1+2) | **411,91 kB** | **121,41 kB** | 417,81 kB (`tiptap`) |
 | Após a tela de Revisão Editorial (#15, 20/12) | 451,40 kB | 130,86 kB | 417,81 kB (`tiptap`) |
+| Após a Área do Webmaster em abas (#153, 20/12) | 455,49 kB | 131,98 kB | 417,81 kB (`tiptap`) |
+| Após os follow-ups R2-1/R2-3/N-1 da #153 (20/12) | 456,52 kB | 132,31 kB | 417,81 kB (`tiptap`) |
 
 **Limites (contrato de time).** Definidos a partir do medido pós-split, arredondados
 para cima com ~10% de margem (tolera ruído de minificador/dependência menor, mas pega
 regressão estrutural — ex.: alguém voltar a importar o tiptap estaticamente):
 
-| Métrica do payload inicial | Medido | Limite |
+| Métrica do payload inicial | Medido (20/12, follow-ups #153) | Limite |
 | :--- | :--- | :--- |
-| JS bruto | 451,40 kB | **456 kB** |
-| JS gzip | 130,86 kB | **140 kB** |
+| JS bruto | 456,52 kB | **460 kB** |
+| JS gzip | 132,31 kB | **140 kB** |
 
 A revisão de 20/12/2026 (issue #15) subiu o bruto de 448,01 kB para 451,40 kB porque a
 **porta de entrada** da revisão — o botão "Revisar" e a linha de PR/CI de cada rascunho —
 vive na listagem, que é o chunk inicial por desenho. O resto da tela (workspace, abas,
 thread) vem por `React.lazy` (`ReviewWorkspace`, ≈35,5 kB). O gzip segue com folga.
+
+Os follow-ups da #153 (R2-1/R2-3/N-1, 20/12) levaram o bruto de 455,49 kB a 456,52 kB
+(+1,03 kB): o `TabErrorBoundary` — retry com foco, "Recarregar a página", mensagem de
+erro de render e `componentDidCatch` — vive no chunk inicial por desenho, porque envolve
+as abas lazy do `WebmasterTabs`. O limite bruto foi revisto de **456 → 460 kB** (folga
+3,48 kB); o gzip ficou em 132,31 / 140 kB. **Plano de orçamento (N-5):** a folga é curta;
+qualquer mudança nova no chunk inicial exige plano ANTES de consumi-la — mover código para
+chunk lazy (`import()` + `DeferredBoundary`) ou rever o limite com justificativa neste
+cabeçalho, nesta seção e no `CHANGELOG.md`.
 
 Alterar os limites exige atualizar o cabeçalho de `scripts/check-bundle-budget.mjs`,
 esta seção e a linha do `CHANGELOG.md`, com justificativa. O CSS (`60,56 kB`) é
@@ -620,8 +631,42 @@ reportado pelo script, mas não entra no gate (segue o pipeline do Tailwind).
 `apps/web/tests/helpers/a11y.ts` (`auditA11y`). **Não** se usa `vitest-axe`/`jest-axe`
 (dependentes de matchers do jest — o projeto é Vitest, nunca jest).
 
-- **Regras:** `runOnly` nas tags **WCAG 2.1 A/AA** (`wcag2a`, `wcag2aa`, `wcag21a`,
-  `wcag21aa`). Nível AAA e regras de *best-practice* ficam fora.
+- **Regras:** `runOnly` nas tags **WCAG 2.1 A/AA + WCAG 2.2 AA** (`wcag2a`, `wcag2aa`,
+  `wcag21a`, `wcag21aa`, `wcag22aa`; no axe-core 4.14.1 a tag `wcag22aa` mapeia só
+  `target-size`/2.5.8). Nível AAA e regras de *best-practice* ficam fora.
+- **Fora da automação (verificação manual/Playwright, registrada no review da feature):**
+  2.4.11 (foco não obscurecido) e a medição real de 2.5.8 (tamanho do alvo depende de
+  layout — no jsdom não há layout nem pintura, então o `target-size` ali não mede pixels:
+  passa até para um alvo de 4 px).
+- **WCAG 2.2 AA sem regra automatizada com poder de detecção (registro por critério, R2-2):**
+  - **2.4.11 — Foco Não Obscurecido (Mínimo):** **manual/Playwright** — o axe-core 4.14.1
+    não tem regra para o critério; o CSS mitiga com `scroll-mt-20` no `<h2>`, nos botões
+    de aba e nos `tabpanel`s (compensa o header sticky de 56 px), conferido em navegador
+    real na revisão de 20/12/2026.
+  - **2.5.7 — Movimento por Arrasto:** **conforme (alternativa sem arrastar)** — o upload
+    aceita arrastar-e-soltar (`FilesView.tsx:226-231`), mas a mesma ação é feita pelo botão
+    `Enviar arquivo` (`input type=file`).
+  - **2.5.8 — Tamanho do Alvo (Mínimo):** **manual + e2e em navegador real, mobile e
+    desktop** — o e2e `e2e/editorial-flow.spec.ts` audita a Área do Webmaster (5 abas)
+    com a tag `wcag22aa` em Chromium real, onde `target-size` mede pixels, **e também o
+    estado de erro do `ValidationSummary` com ≥2 itens** (aba Categorias com o catálogo
+    vazio → 7 itens; os links do summary têm alvo ≥ 24×24 px via `min-h-6 py-1` —
+    achado O6 da rodada 3). O helper `expectNoBlockingViolations` asserta que
+    `target-size` aparece em `results.passes` — prova de que a regra rodou; se o
+    `axe-core` remapear a tag `wcag22aa`, o e2e falha em vez de virar auditoria vácua
+    (achado N-7 da rodada 3). Mobile 320 px (alvos ≥ 44 px nas abas) e desktop 1280 px
+    medidos na revisão. No jsdom o `target-size` não tem poder de detecção. Dívida
+    registrada: botões internos `h-7 w-7` (28 px) dos editores (`U7` de
+    `docs/ux/area-webmaster.md`).
+  - **3.2.6 — Ajuda Consistente:** **N/A** — a única ajuda é o link estático do shell
+    (`Sugerir melhoria / contribuir (GitHub)`), na mesma posição em todas as telas; não
+    há conjunto de mecanismos de ajuda por página.
+  - **3.3.7 — Entrada Redundante:** **manual** — o editor mantém título e demais campos
+    da ficha num estado único (não pede o mesmo dado duas vezes) e o login é um clique
+    (`dev-login`, só em desenvolvimento) ou vem do JWT do Cloudflare Access.
+  - **3.3.8 — Autenticação Acessível (Mínimo):** **N/A** — não há formulário de senha,
+    CAPTCHA nem teste de função cognitiva: a autenticação é o JWT do Cloudflare Access
+    (IdP) ou o botão de `dev-login` (apenas com `NODE_ENV=development`).
 - **Critério de aceite:** **zero violações `critical`/`serious`** (o helper expõe `blocking`;
   violações moderadas/leves aparecem no relatório mas não reprovam).
 - **Cobertura:** os fluxos de maior complexidade — Estúdio 50/50 (editor rico + preview +

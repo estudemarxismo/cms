@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { Loader2, ShieldAlert, ShieldCheck, TriangleAlert, Wrench } from 'lucide-react';
 import { ApiError, cmsApi } from '../lib/api.js';
 import { InlineConfirm } from './forms/index.js';
+import { useResetWhenHidden, whenActiveTab } from './useResetWhenHidden.js';
 import { useToast } from './ToastProvider.js';
 
 /** Estado do modo manutenção devolvido por `GET /api/webmaster/maintenance`. */
@@ -231,10 +232,21 @@ function MaintenanceConfirmBanner({
  * - Feedback por Toast (sucesso/erro) + banner de erro persistente e acionável em 502/503.
  * - Só renderiza para quem pode gerenciar o webmaster (o backend também bloqueia por papel).
  *
- * @param props.canManage Quando falso, o painel não é renderizado (RBAC defensivo na UI).
+ * @param props.canManage Quando falso (default, fail-closed), o painel não é renderizado (RBAC defensivo na UI).
+ * @param props.isActive Quando falso (aba oculta no keep-alive), fecha as confirmações
+ *   pendentes para o `InlineConfirm` não capturar `Esc` fora da aba ativa (UX U2).
  * @returns O painel de manutenção, ou `null` sem permissão.
  */
-export function WebmasterMaintenancePanel({ canManage = true }: { canManage?: boolean }) {
+export function WebmasterMaintenancePanel({
+  canManage = false,
+  isActive,
+}: {
+  canManage?: boolean;
+  isActive?: boolean;
+}) {
+  // Default `true` sem parâmetro default na desestruturação (que somaria +1 no ESLint
+  // `complexity`); `!== false` mantém o painel utilizável sem a prop.
+  const tabActive = isActive !== false;
   const { notify } = useToast();
   const [state, setState] = useState<MaintenanceState | null>(null);
   const [phase, setPhase] = useState<'loading' | 'ready' | 'error'>('loading');
@@ -262,8 +274,14 @@ export function WebmasterMaintenancePanel({ canManage = true }: { canManage?: bo
   }, []);
 
   useEffect(() => {
+    // Default fail-closed (N-2): sem permissão o painel não renderiza e não faz GET.
+    if (!canManage) return;
     void load();
-  }, [load]);
+  }, [canManage, load]);
+
+  // U2 (keep-alive, issue #153): aba oculta fecha a confirmação pendente — o
+  // `InlineConfirm` ouve `keydown` no `document` e capturaria `Esc` à distância.
+  useResetWhenHidden<boolean>(tabActive, false, setConfirming);
 
   if (!canManage) return null;
 
@@ -360,7 +378,7 @@ export function WebmasterMaintenancePanel({ canManage = true }: { canManage?: bo
           </div>
         )}
 
-        {confirming && state && (
+        {whenActiveTab(tabActive, confirming && state) && (
           <MaintenanceConfirmBanner
             enabled={enabled}
             busy={busy}

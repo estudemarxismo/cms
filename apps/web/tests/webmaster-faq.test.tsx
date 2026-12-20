@@ -88,7 +88,7 @@ function stubApi(state: ApiState) {
 function renderPanel() {
   return render(
     <ToastProvider>
-      <WebmasterFaqPanel />
+      <WebmasterFaqPanel canManage />
     </ToastProvider>,
   );
 }
@@ -161,5 +161,17 @@ describe('Issue #14 — painel do editor de FAQ', () => {
     expect(outcome).toHaveTextContent(/Pull Request #14/i);
     const link = within(outcome).getByRole('link', { name: /Ver Pull Request/i });
     expect(link).toHaveAttribute('href', 'https://github.com/estudemarxismo/site/pull/14');
+  });
+
+  it('N-2: sem a prop canManage não renderiza nada (default fail-closed) e não dispara GET', () => {
+    const state: ApiState = { groups: [...BASE_GROUPS], items: [...BASE_ITEMS], calls: [] };
+    stubApi(state);
+    render(
+      <ToastProvider>
+        <WebmasterFaqPanel />
+      </ToastProvider>,
+    );
+    expect(screen.queryByTestId('webmaster-faq-panel')).not.toBeInTheDocument();
+    expect(state.calls).toEqual([]);
   });
 });
