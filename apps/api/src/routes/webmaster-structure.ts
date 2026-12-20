@@ -44,9 +44,27 @@ type SiteSettingRow = typeof siteSettings.$inferSelect;
 /** Kinds válidos de item de navegação (espelha o `CHECK` da migração 0001). */
 export const NavigationItemKindSchema = z.enum(['link', 'group', 'cta']);
 
+/**
+ * Charset aceito para `navigation_menus.code`.
+ *
+ * O código vira sufixo do nome da branch de publicação
+ * (`editorial/navigation-<code>`, `editorial/footer-<code>`), então precisa ser
+ * um ref válido no Git: minúsculas, dígitos, hífen e underscore, começando por
+ * letra ou dígito (sem espaço, `..`, `/`, maiúscula nem hífen inicial).
+ */
+export const NAVIGATION_MENU_CODE_PATTERN = /^[a-z0-9][a-z0-9_-]{0,63}$/;
+
 /** Corpo de `POST /api/webmaster/navigation/menus`. */
 export const CreateNavigationMenuInputSchema = z.object({
-  code: z.string().trim().min(1).max(64),
+  code: z
+    .string()
+    .trim()
+    .min(1)
+    .max(64)
+    .regex(
+      NAVIGATION_MENU_CODE_PATTERN,
+      'Use minúsculas, números, hífen ou underscore (ex.: header_main), começando por letra ou número.',
+    ),
   title: z.string().trim().min(1).max(160),
   description: z.string().trim().max(1000).nullish(),
 });
@@ -311,6 +329,56 @@ async function handleStatusTransition(
   return c.json({ [options.resultKey]: await options.reload() });
 }
 
+/**
+ * Valida o `parentId` pretendido de um item contra a hierarquia do menu (spec
+ * `estrutura-webmaster-workflow` R8): o pai precisa existir (fora do
+ * soft-delete), pertencer ao **mesmo menu** do item e não criar ciclo (auto-pai
+ * ou descendente como pai). Lê os itens do menu numa única consulta e caminha
+ * com um `Map` id → `parentId`, sem N+1 (o serializer, sem esta checagem,
+ * promove o item cross-menu ao topo e faz o auto-pai desaparecer do
+ * `navigation.ts` publicado).
+ *
+ * @param c Contexto Hono (para montar a resposta de erro no contrato da API).
+ * @param db Banco do CMS.
+ * @param item Item que receberá o `parentId` (`id` + `menuId` de origem).
+ * @param parentId Id do pai pretendido (já não nulo).
+ * @returns `null` quando o pai é válido; `404 NAVIGATION_ITEM_NOT_FOUND` para pai
+ * inexistente/soft-deletado/de outro menu; `400 VALIDATION_ERROR` para ciclo.
+ * @example
+ * ```ts
+ * const parentError = await validateNavigationParent(c, db, existing, data.parentId);
+ * if (parentError) return parentError;
+ * ```
+ */
+async function validateNavigationParent(
+  c: Context<AppEnv>,
+  db: CmsDatabase,
+  item: { id: string; menuId: string },
+  parentId: string,
+): Promise<Response | null> {
+  const rows = await db
+    .select({ id: navigationItems.id, parentId: navigationItems.parentId })
+    .from(navigationItems)
+    .where(and(eq(navigationItems.menuId, item.menuId), isNull(navigationItems.deletedAt)))
+    .all();
+  const parents = new Map(rows.map((row) => [row.id, row.parentId ?? null]));
+  if (!parents.has(parentId)) {
+    return notFound(c, 'NAVIGATION_ITEM_NOT_FOUND', 'Item pai não encontrado neste menu.');
+  }
+
+  const cycleMessage =
+    'Hierarquia inválida: um item não pode ser subitem de si mesmo nem de um descendente.';
+  const seen = new Set<string>();
+  let cursor: string | null = parentId;
+  while (cursor !== null) {
+    if (cursor === item.id) return validationError(c, { parentId: [cycleMessage] });
+    if (seen.has(cursor)) break;
+    seen.add(cursor);
+    cursor = parents.get(cursor) ?? null;
+  }
+  return null;
+}
+
 // ---------------------------------------------------------------------------
 // Router
 // ---------------------------------------------------------------------------
@@ -541,20 +609,19 @@ export function createWebmasterStructureRouter(db: CmsDatabase) {
       .get();
     if (!menu) return notFound(c, 'NAVIGATION_MENU_NOT_FOUND', 'Menu de navegação não encontrado.');
 
+    const id = generateUuidV7();
     if (data.parentId) {
-      const parent = await db
-        .select({ id: navigationItems.id, menuId: navigationItems.menuId })
-        .from(navigationItems)
-        .where(and(eq(navigationItems.id, data.parentId), isNull(navigationItems.deletedAt)))
-        .get();
-      if (!parent || parent.menuId !== data.menuId) {
-        return notFound(c, 'NAVIGATION_ITEM_NOT_FOUND', 'Item pai não encontrado neste menu.');
-      }
+      const parentError = await validateNavigationParent(
+        c,
+        db,
+        { id, menuId: data.menuId },
+        data.parentId,
+      );
+      if (parentError) return parentError;
     }
 
     const actor = c.get('user');
     const now = new Date().toISOString();
-    const id = generateUuidV7();
     await withTransaction(db, async () => {
       await db
         .insert(navigationItems)
@@ -610,13 +677,19 @@ export function createWebmasterStructureRouter(db: CmsDatabase) {
       });
     }
 
+    const nextParentId = data.parentId !== undefined ? data.parentId : existing.parentId;
+    if (nextParentId) {
+      const parentError = await validateNavigationParent(c, db, existing, nextParentId);
+      if (parentError) return parentError;
+    }
+
     const actor = c.get('user');
     const now = new Date().toISOString();
     await withTransaction(db, async () => {
       await db
         .update(navigationItems)
         .set({
-          parentId: data.parentId !== undefined ? data.parentId : existing.parentId,
+          parentId: nextParentId,
           itemKind: data.itemKind ?? existing.itemKind,
           label: data.label ?? existing.label,
           href: data.href !== undefined ? data.href : existing.href,
