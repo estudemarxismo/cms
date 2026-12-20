@@ -142,3 +142,50 @@ describe('TabErrorBoundary — follow-ups R2-1/R2-3/N-1', () => {
     expect(logged).not.toContain('central.estudemarxismo');
   });
 });
+
+describe('TabErrorBoundary — N-10: cadeia `cause` de isChunkLoadError', () => {
+  const props = {
+    tabLabel: 'Rodapé',
+    chunkMessage: 'Falha ao carregar o editor de rodapé.',
+    renderMessage: 'Falha ao exibir o editor de rodapé.',
+    onRetry: vi.fn(),
+  };
+
+  it('N-10: erro embrulhado com `cause` de import dinâmico mostra a mensagem de chunk', () => {
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    renderInPanel(
+      <TabErrorBoundary {...props}>
+        <Boom
+          error={
+            new Error('wrapper', {
+              cause: new Error('Failed to fetch dynamically imported module'),
+            })
+          }
+        />
+      </TabErrorBoundary>,
+    );
+
+    const alert = screen.getByRole('alert');
+    expect(alert).toHaveTextContent('Falha ao carregar o editor de rodapé.');
+    expect(alert).not.toHaveTextContent('Falha ao exibir o editor de rodapé.');
+  });
+
+  it('N-10: erro embrulhado com `cause` que não é de chunk (TypeError) mostra a mensagem de render', () => {
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    renderInPanel(
+      <TabErrorBoundary {...props}>
+        <Boom
+          error={
+            new Error('wrapper', {
+              cause: new TypeError('Cannot read properties of undefined'),
+            })
+          }
+        />
+      </TabErrorBoundary>,
+    );
+
+    const alert = screen.getByRole('alert');
+    expect(alert).toHaveTextContent('Falha ao exibir o editor de rodapé.');
+    expect(alert).not.toHaveTextContent('Falha ao carregar o editor de rodapé.');
+  });
+});
