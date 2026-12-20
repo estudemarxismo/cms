@@ -453,7 +453,10 @@ deixaria o túnel subir com o SQLite inacessível.
 `sync`/publish, então exigi-lo no boot deixaria o container "doente" para sempre num
 deploy limpo (impasse com o `depends_on`). O payload do health raso anterior
 (`status`/`service`/`version`/`timestamp`) foi preservado, então o app web e o
-`ApiHealthSchema` do `@estudemarxismo/shared` seguem válidos. Efeito observável na UI:
+`ApiHealthSchema` do `@estudemarxismo/shared` seguem válidos. O check `repo` expõe só
+**estado** (`configured`/`cloneExists`), nunca o caminho do clone: a rota é pública e o
+caminho absoluto é layout interno do container (achado A5 do review de autenticação/RBAC,
+`t_6f88eba1`). Efeito observável na UI:
 com a API degradada (503) o indicador do painel passa a "offline" — comportamento
 desejado, já que o CMS está de fato indisponível.
 
