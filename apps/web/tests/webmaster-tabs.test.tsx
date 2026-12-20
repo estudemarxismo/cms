@@ -118,6 +118,57 @@ function getTablist() {
 const TAB_SLUGS = ['maintenance', 'header', 'footer', 'categories', 'faq'] as const;
 
 describe('Issue #153 — Área do Webmaster em abas', () => {
+  it('B3 (A1) — falha de chunk de uma aba lazy fica isolada na aba: role="alert" + "Tentar de novo", nav/tablist intactos e as outras abas seguem clicáveis', async () => {
+    const calls: ApiCall[] = [];
+    stubApi(calls);
+    await openWebmaster();
+
+    // Cenário real (deploy novo com a aba aberta): o import() do chunk do Rodapé rejeita
+    // na 1ª tentativa (ChunkLoadError) e volta a resolver quando o usuário tenta de novo.
+    let failFooterChunk = true;
+    vi.doMock('../src/components/WebmasterFooterPanel.js', async () => {
+      if (failFooterChunk) {
+        throw new Error('ChunkLoadError (teste): Loading chunk WebmasterFooterPanel failed');
+      }
+      return vi.importActual<typeof import('../src/components/WebmasterFooterPanel.js')>(
+        '../src/components/WebmasterFooterPanel.js',
+      );
+    });
+
+    try {
+      fireEvent.click(screen.getByRole('tab', { name: 'Rodapé' }));
+      const footerTabpanel = document.getElementById('wm-panel-footer')!;
+      const alert = await within(footerTabpanel).findByRole('alert', {}, { timeout: 5000 });
+      expect(alert).toHaveTextContent('Falha ao carregar o editor de rodapé.');
+
+      // A falha fica isolada: nav, tablist e o painel da aba de origem (keep-alive) intactos.
+      expect(screen.getByRole('navigation', { name: 'Navegação do CMS' })).toBeInTheDocument();
+      const { tabs } = getTablist();
+      expect(tabs).toHaveLength(5);
+      expect(screen.getByTestId('webmaster-maintenance-panel')).toBeInTheDocument();
+      expect(footerTabpanel.hidden).toBe(false);
+      expect(within(footerTabpanel).queryByTestId('webmaster-footer-panel')).not.toBeInTheDocument();
+
+      // Outra aba continua saudável e abre normalmente.
+      fireEvent.click(screen.getByRole('tab', { name: 'Cabeçalho e menus' }));
+      await screen.findByTestId('webmaster-navigation-panel', {}, { timeout: 5000 });
+      expect(footerTabpanel.hidden).toBe(true);
+      expect(screen.getByTestId('webmaster-maintenance-panel')).toBeInTheDocument();
+
+      // Voltando ao Rodapé o alerta continua lá; "Tentar de novo" recria o lazy e monta o painel.
+      fireEvent.click(screen.getByRole('tab', { name: 'Rodapé' }));
+      expect(footerTabpanel.hidden).toBe(false);
+      const retry = within(footerTabpanel).getByRole('button', { name: 'Tentar de novo' });
+      failFooterChunk = false;
+      fireEvent.click(retry);
+      await within(footerTabpanel).findByTestId('webmaster-footer-panel', {}, { timeout: 5000 });
+      expect(within(footerTabpanel).queryByRole('alert')).not.toBeInTheDocument();
+    } finally {
+      // Mesmo se o caso falhar, os demais testes do arquivo voltam a carregar o painel real.
+      failFooterChunk = false;
+    }
+  });
+
   it('abre com 5 abas (Operação × Conteúdo do site), ARIA Tabs completa e só a aba padrão montada (1/5)', async () => {
     const calls: ApiCall[] = [];
     stubApi(calls);
@@ -458,6 +509,7 @@ describe('Issue #153 — Área do Webmaster em abas', () => {
     );
   });
 
+
   it('sair da seção Webmaster remove ?wm= da URL via replaceState preservando os demais parâmetros', async () => {
     window.history.replaceState(null, '', '/?wm=footer&aba=2');
     const calls: ApiCall[] = [];
@@ -472,6 +524,7 @@ describe('Issue #153 — Área do Webmaster em abas', () => {
     expect(window.location.pathname).toBe('/');
     expect(screen.queryByRole('tablist')).not.toBeInTheDocument();
   });
+
 
   it('U7 — axe (WCAG A/AA): abas + painel ativo sem violações críticas/sérias', async () => {
     const calls: ApiCall[] = [];
