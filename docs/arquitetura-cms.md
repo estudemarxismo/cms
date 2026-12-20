@@ -806,6 +806,15 @@ anônimo → `401`).
   estado editorial + auditoria. A estrutura hoje ainda é roteada como payload de
   `page_revision` por `/api/drafts`; a reconciliação dos dois caminhos é dívida
   declarada de #12–#14.
+- **Edição depois de publicar (achado W2 do review `webmaster-endpoints-review.md`).** Em
+  `pr_open`/`published` a linha já foi enviada ao repositório do site: `PATCH`/`PUT`/`DELETE`
+  de `navigation_items`, `faq_groups`/`faq_items` e do valor de `site_settings` respondem
+  **`409 REVISION_LOCKED_STRUCTURE`** — sem escrever nada e com o caminho de reabertura na
+  mensagem. O estado é revalidado **dentro** da transação de escrita (ADR-0010 Errata 2),
+  fechando a ordem publish→save. Para voltar a editar, reabra o item pela rota de status
+  (`pr_open → changes_requested`; de `published`, `archived → draft`) e publique novamente —
+  o publish reusa a branch editorial e atualiza o PR. O `DELETE /settings/:key` **não** entra
+  no lock: ele é a transição para `archived`, a única saída de `published` na máquina.
 - **Contrato de erro:** `400 VALIDATION_ERROR` (Zod inline, `{ issues }`), `403`
   (`FORBIDDEN_ROLE` / `FORBIDDEN_TRANSITION`), `404` (`*_NOT_FOUND`), `409`
   (`*_ALREADY_EXISTS` / `*_IN_USE` / `SETTING_MANAGED_ELSEWHERE` / `SETTING_ALREADY_ARCHIVED`).

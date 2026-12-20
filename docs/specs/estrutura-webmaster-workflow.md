@@ -58,6 +58,17 @@ data: 20/12/2026
 | `PUT /api/webmaster/settings/:key` | `UpsertSiteSettingInputSchema` = `{ groupCode, valueType, valueText, description? }` (`apps/api/src/routes/webmaster-structure.ts:106-111`) | chave `^[a-z0-9][a-z0-9._-]{0,63}$` (`:114`); coerência `valueText`×`valueType` (`apps/api/src/services/structure-workflow.ts:87-115`); grupo `maintenance` bloqueado (`:1083`) | `requireRole('webmaster')` (`:340`) |
 | `POST /api/webmaster/maintenance/toggle` | `{ enabled: boolean, confirm: true }` (`apps/api/src/routes/webmaster.ts:38-51`) | parser inline; `confirm: true` obrigatório | `requireRole('webmaster')` (`apps/api/src/routes/webmaster.ts:141`) |
 
+**Edição depois de publicar (`pr_open`/`published`) — achado W2 do review.** As rotas de
+mutação acima só valem para estados editorialmente abertos. Com a linha em `pr_open` (PR
+aberto) ou `published` (merge feito), `PATCH`/`DELETE` de `navigation_items`/`faq_groups`/
+`faq_items` e `PUT /settings/:key` respondem **`409 REVISION_LOCKED_STRUCTURE`** sem escrever
+(nem auditar update): editar o banco ali faria o CMS divergir do arquivo já enviado e o PR
+seguiria com o valor antigo até o merge. O estado é revalidado **dentro** da transação de
+escrita (ADR-0010 Errata 2), fechando a corrida publish→save. Caminho de reabertura: rota de
+status (`pr_open → changes_requested`; de `published`, `archived → draft`) e **nova
+publicação** — o publish reusa a mesma branch editorial e atualiza o PR. `DELETE
+/settings/:key` é a exceção: é a transição para `archived`, não uma edição de conteúdo.
+
 ### 2.2 Saída
 
 | Saída | Contrato | Campos-chave | Observações |
@@ -85,6 +96,7 @@ Formato do corpo: `{ "error": "<CODE>", "message": "<pt-BR amigável>", "details
 | 403 | `FORBIDDEN_ROLE` | papel ≠ `webmaster` em rota de escrita | `Apenas webmasters podem …` |
 | 404 | `NAVIGATION_MENU_NOT_FOUND` · `NAVIGATION_ITEM_NOT_FOUND` · `FAQ_GROUP_NOT_FOUND` · `FAQ_ITEM_NOT_FOUND` · `SETTING_NOT_FOUND` | id/chave inexistente ou fora do escopo | mensagem específica (`notFound`, `:229`) |
 | 409 | `NAVIGATION_MENU_ALREADY_EXISTS` | `code` de menu já ativo (`apps/api/src/routes/webmaster-structure.ts:370`) | `Já existe um menu ativo com este código.` |
+| 409 | `REVISION_LOCKED_STRUCTURE` | mutação de linha estrutural em `pr_open`/`published` (`revisionLocked` em `apps/api/src/routes/webmaster-structure.ts`) | diz o estado e o caminho de reabertura (status + nova publicação) |
 | 409 | `NAVIGATION_MENU_IN_USE` · `NAVIGATION_ITEM_HAS_CHILDREN` | exclusão com dependências ativas (`:478`, `:660`) | remover dependências antes |
 | 409 | `FAQ_GROUP_ALREADY_EXISTS` · `FAQ_GROUP_IN_USE` | slug repetido / grupo com perguntas (`:742`, `:836`) | mensagem específica |
 | 409 | `SETTING_MANAGED_ELSEWHERE` | `site_settings` do grupo `maintenance` (`:1083`, `:1145`, `:1183`) | use o toggle de manutenção |
@@ -117,6 +129,7 @@ Formato do corpo: `{ "error": "<CODE>", "message": "<pt-BR amigável>", "details
 | R13 | `astro check` roda no worktree quando configurado; falha ⇒ `422` e **nenhum** PR. | não quebrar o build do site. | `apps/api/src/routes/webmaster-navigation.ts:176-189` |
 | R14 | Leitura exige sessão autenticada (qualquer papel); escrita exige `webmaster`. | menor privilégio. | `apps/api/src/app.ts:287-288`; `apps/api/src/routes/webmaster-structure.ts:340` |
 | R15 | O toggle de manutenção lê o estado **real** da Cloudflare e persiste apenas o espelho local + auditoria. | a fonte de verdade não é o CMS. | `apps/api/src/routes/webmaster.ts:127-139`, `:159-174` |
+| R16 | Linha estrutural em `pr_open`/`published` é **somente-leitura**: `PATCH`/`DELETE` (navegação, FAQ) e `PUT` (`site_settings`, quando a chave já existe) recusam com `409 REVISION_LOCKED_STRUCTURE` sem escrever nem auditar, e o estado é revalidado **dentro** da transação de escrita. `DELETE /settings/:key` (arquivar) é a exceção — é a transição para `archived`. | impede CMS ≠ arquivo versionado (o PR ficaria com o valor antigo e o site o receberia no merge); mesmo princípio do `REVISION_LOCKED` dos drafts. | `apps/api/src/services/structure-workflow.ts` (`canEditStructureRow`); `apps/api/src/routes/webmaster-structure.ts` (`revisionLocked`); teste `apps/api/tests/structure-revision-lock.test.ts` |
 
 ### 3.2 Performance
 
@@ -150,6 +163,7 @@ Formato do corpo: `{ "error": "<CODE>", "message": "<pt-BR amigável>", "details
 | B17 | `astro check` falha | `422 ASTRO_CHECK_FAILED`, worktree limpo e sem push | `apps/api/src/routes/webmaster-navigation.ts:82-90` |
 | B18 | PR mesclado depois da publicação estrutural | `publish_requests.pr_status` permanece `open`: o webhook só reconhece revisões de conteúdo (202 `publish_request_not_found`) | `apps/api/src/routes/webhooks.ts:283-296`; decisão D1 |
 | B19 | Publicar FAQ/navegação com itens `archived` | a publicação marca **todos** os itens não deletados como `pr_open` (inclusive arquivados), sobrescrevendo o estado anterior | `apps/api/src/routes/webmaster-faq.ts:219-228`; decisão D2 |
+| B20 | Editar/remover linha estrutural em `pr_open`/`published` | `409 REVISION_LOCKED_STRUCTURE` (sem escrita nem auditoria); reabrir pela rota de status (`changes_requested`/`archived → draft`) e republicar atualiza o PR | `apps/api/tests/structure-revision-lock.test.ts`; R16 |
 
 ## 5. Modelagem de ameaças (STRIDE)
 
@@ -183,6 +197,8 @@ stateDiagram-v2
     archived --> draft
     note right of pr_open
         A rota /status recusa pr_open/published.
+        Editar DADOS nesse estado: 409 REVISION_LOCKED_STRUCTURE (R16).
+        Reabrir (changes_requested) e republicar atualiza o PR.
         Após o merge, nada no CMS marca published
         (webhook só trata revisão de conteúdo, D1).
     end note
@@ -231,6 +247,7 @@ sequenceDiagram
 - [ ] `escritor`/`revisor` recebem `403` em toda escrita estrutural; anônimo recebe `401`; `webmaster` escreve (`apps/api/tests/webmaster-structure.test.ts:123`).
 - [ ] Workflow percorre `draft → in_review → changes_requested → in_review → archived → draft` e grava 1 auditoria por transição (`apps/api/tests/webmaster-structure.test.ts:266`).
 - [ ] `pr_open`/`published` pela rota de status ⇒ `403 FORBIDDEN_TRANSITION` com motivo (ADR-0012 §2.1.2).
+- [ ] Linha estrutural em `pr_open`/`published` recusa `PATCH`/`DELETE`/`PUT` com `409 REVISION_LOCKED_STRUCTURE` (sem escrever); `draft`/`in_review`/`changes_requested` continuam editáveis e reabrir + republicar atualiza o PR (`apps/api/tests/structure-revision-lock.test.ts`).
 - [ ] Migração `0010` adiciona `workflow_status` com default `draft`, remove `faq_items.is_published` e é idempotente (`apps/api/tests/webmaster-structure.test.ts:82-120`).
 - [ ] Settings: upsert 201/200, validação por tipo, grupo `maintenance` bloqueado e `DELETE` arquiva (`apps/api/tests/webmaster-structure.test.ts:390-505`).
 - [ ] Navegação: publica `navigation.ts`, abre PR, grava `publish_requests` e marca itens `pr_open` (`apps/api/tests/webmaster-navigation-publish.test.ts:115`).
@@ -252,7 +269,7 @@ sequenceDiagram
 | D1 | Aberta | **Reconciliação pós-merge estrutural:** o webhook só reconhece `publish_requests` de revisão de conteúdo, então itens ficam `pr_open` mesmo após o merge (`apps/api/src/routes/webhooks.ts:283-296`). Implementar handler por `scope` + transição `pr_open → published` para estrutura? | PO — GATE 1 da próxima evolução (bloqueia a promessa de "status honesto"). |
 | D2 | Aberta | **Publicação sobrescreve status:** FAQ e navegação marcam **todos** os itens ativos como `pr_open`, inclusive `archived`/`in_review` (`apps/api/src/routes/webmaster-faq.ts:219-228`). Restringir a `draft`/`in_review`/`changes_requested`? | PO — decidir semântica antes da UI do editor. |
 | D3 | Aberta | **Sem rate limiting de aplicação** nas rotas de escrita (contenção só no edge/Cloudflare). | `@infra` — decisão transversal (também em `autenticacao-e-rbac`). |
-| D4 | Aberta | Navegação/FAQ/rodapé/categorias não usam `PublishDraftInputSchema`/`expectedVersion`: duas publicações concorrentes são serializadas pelo lock, mas não há CAS por versão. | PO — avaliar necessidade de CAS estrutural. |
+| D4 | Aberta | Navegação/FAQ/rodapé/categorias não usam `PublishDraftInputSchema`/`expectedVersion`: duas publicações concorrentes são serializadas pelo lock, mas não há CAS por versão. A **edição** concorrente está coberta pelo lock de estado (R16, revalidado dentro da transação); o CAS por versão da publicação segue aberto. | PO — avaliar necessidade de CAS estrutural. |
 | O1 | Observação | `publish_requests.content_revision_id`/`page_revision_id` ficam `NULL` no fluxo estrutural; a tabela é compartilhada e o `scope` distingue. | `@arq` — documentado para o @sec não tratar como inconsistência. |
 
 ## 10. Histórico
@@ -260,3 +277,4 @@ sequenceDiagram
 | Data | Status | Evento | Ref |
 | :--- | :--- | :--- | :--- |
 | 20/12/2026 | implementado | Retro-spec criada pelo `@arq` (Onda 2, lote 2) a partir do código em produção; `risco_efetivo: alto` (auth + PII em auditoria + contrato com o site + rebuild de `faq_items`), ADRs 0012/0004/0002 | `t_f751524f` |
+| 20/12/2026 | implementado | Lock de edição estrutural em `pr_open`/`published` — `409 REVISION_LOCKED_STRUCTURE` com revalidação dentro da transação (achado W2 do review `webmaster-endpoints-review.md`); R16, B20, §2.1/§2.3/§6/§8 | `t_1177ad88` |
