@@ -829,13 +829,10 @@ apenas *cita* o MIA era classificável como acervo MIA).
   `users`), `copyrightReviewedByName` (resolvido no `userNameMap` já montado, que
   passou a somar os ids de `copyrightReviewedBy`) e `copyrightReviewedAt` (ISO) —
   todos `null` quando o conteúdo não foi revisado. É o contrato que o editor em
-  **modo leitura** consome para exibir **responsável + data**.
-- **Pendência de release.** Os três campos foram adicionados ao `DraftSchema` do
-  pacote `@estudemarxismo/shared` (`estudemarxismo/schemas`, em `[Unreleased]`), mas
-  o pin publicado ainda é `1.2.0`; até a release minor sair (tag aprovada →
-  `release.yml`) e o pin ser bumpado em **CMS e site**, o backend e o FE usam um
-  **tipo local estendido** (`DraftWithCopyrightAudit`) espelhando o contrato —
-  trocar pelo `Draft` do pacote no follow-up da release.
+  **modo leitura** consome para exibir **responsável + data**. O trio é tipado pelo
+  **`DraftSchema` do pacote** (`@estudemarxismo/shared@1.3.0`) e o CMS **não mantém
+  tipo local espelhando esse contrato** — `copyright-audit.test.ts` falha se um tipo
+  local voltar a redeclarar campo já tipado pelo schema publicado.
 - **Modo leitura (`apps/web`).** Com o contrato do `Draft` disponível,
   `TextAnalysisEditor` exibe, no bloco **Revisão de direitos autorais** da aba de
   metadados, **responsável + data** quando o rascunho está em **somente leitura**

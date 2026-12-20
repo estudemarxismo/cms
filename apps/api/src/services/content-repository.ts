@@ -1137,26 +1137,13 @@ export function mapRevisionEventToHistory(
 }
 
 /**
- * `Draft` hidratado acrescido dos campos de auditoria da revisão de direitos
- * autorais (Issue #52). Espelha `copyrightReviewed*` do `DraftSchema` de
- * `@estudemarxismo/shared` — o pin publicado ainda não os traz; trocar por
- * `Draft` do pacote quando a versão com os campos for publicada e o pin
- * bumpado (card de release + follow-up).
- */
-type DraftWithCopyrightAudit = Draft & {
-  copyrightReviewedBy: string | null;
-  copyrightReviewedByName: string | null;
-  copyrightReviewedAt: string | null;
-};
-
-/**
  * `Draft` hidratado acrescido do **status do PR/CI** da última publicação como
  * Pull Request (Issue #15). Espelha `prStatus`/`ciStatus` do `DraftSchema` de
  * `@estudemarxismo/shared` — o pin publicado ainda não os traz; trocar por
  * `Draft` do pacote quando a versão com os campos for publicada e o pin bumpado
- * (card de release + follow-up, mesmo padrão de `copyrightReviewed*`).
+ * (card de release + follow-up).
  */
-type DraftWithPrIntel = DraftWithCopyrightAudit & {
+type DraftWithPrIntel = Draft & {
   prStatus: string | null;
   ciStatus: string | null;
 };
