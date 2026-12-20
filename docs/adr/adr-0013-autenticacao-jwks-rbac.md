@@ -135,13 +135,13 @@ A solução entregue nas Fases 1.1/1.2 (`#3`, `#4`) e endurecida em `#34`/`#35` 
 | Fato | Evidência |
 | :--- | :--- |
 | `users` guarda só identidade funcional — `email`, `name`, `role_code`, `is_active`, timestamps; sem senha, documento, telefone ou nascimento | `apps/api/src/db/schema.ts:36-48` |
-| `deleted_at`/`deleted_by` existem no schema e **nenhum fluxo os escreve** (colunas inertes) | `apps/api/src/db/schema.ts:44-45`; `rg "deletedAt" apps/api/src` → só filtros de leitura em `apps/api/src/app.ts:176`, `:236` e `apps/api/src/auth/middleware.ts:141` |
+| `deleted_at`/`deleted_by` existem no schema e **nenhum fluxo os escreve** (colunas inertes) | `apps/api/src/db/schema.ts:44-45`; `rg "deletedAt" apps/api/src` → na tabela `users`, só leituras: `apps/api/src/app.ts:170`, `:230`, `apps/api/src/auth/middleware.ts:141`, `apps/api/src/routes/users.ts:32`, `:87` |
 | Desativar (`PATCH active:false`) grava `is_active=0` + um evento `user.updated`; a conta **nunca** é apagada | `apps/api/src/routes/users.ts:84-137` |
 | O middleware já recusa conta com `deleted_at` preenchido — a coluna é um segundo corte de acesso, hoje inerte | `apps/api/src/auth/middleware.ts:141` |
 | A trilha grava o **e-mail completo do ator**, sem máscara | `apps/api/src/db/schema.ts:51-60` (`actor_email_snapshot` em `:54`); `apps/api/src/db/client.ts:227` |
 | O `metadata` de `user.*` também é PII: `user.created` grava `{email, role}` e `user.updated` grava `{name?, role?, active?}` | `apps/api/src/routes/users.ts:71-78`, `:126-133` |
 | `audit_logs` é **append-only por trigger**: `BEFORE UPDATE` e `BEFORE DELETE` abortam | `apps/api/src/db/migrations/0006_immutable_audit_tables.ts:28-49` |
-| As triggers nascem com `IF NOT EXISTS` na migração `0006`: **dropá-las não as recria** (a migração já está em `schema_migrations`), então quem as remove tem de recriá-las na mesma transação | `apps/api/src/db/migrations/0006_immutable_audit_tables.ts:28-49`; `apps/api/src/db/migrations/runner.ts:102` |
+| As triggers nascem com `IF NOT EXISTS` na migração `0006`: **dropá-las não as recria** (a migração já está em `schema_migrations`), então quem as remove tem de recriá-las na mesma transação | `apps/api/src/db/migrations/0006_immutable_audit_tables.ts:28-49`; `apps/api/src/db/migrations/runner.ts:119-130` |
 | A trilha é legível hoje por `revisor` **e** `webmaster` | `apps/api/src/routes/audit.ts:44` (achado L1/A3, card `t_d4e07626`) |
 | `foreign_keys=ON` em runtime; `OFF` no runner de migrações | `apps/api/src/db/client.ts:52`; `apps/api/src/db/migrations/runner.ts:102`, `:167` |
 | Backups: 14 diários + 4 semanais, rotação local (*grandfather-father-son*) | `scripts/backup-sqlite.mjs:38-39`; `:192` (`selectBackupsToPrune`), `:536` (`applyRetention`), `:682` (chamada) |
@@ -205,9 +205,9 @@ Runbook operacional: `docs/runbooks/retencao-e-descarte-lgpd.md`. As regras que 
 
    Conta inativa **sem** evento correspondente (criada já inativa) → o runbook manda **listar e registrar** (`retention.users.skipped`) e tratar com o PO; **nunca** anonimizar por inferência.
 3. **Anonimização** em uma transação, `deleted_by` = executor, e um evento `retention.users.anonymized` com `metadata` só de contagem (`{"count": n}`) — sem PII.
-4. **Minimização da trilha:** `DROP TRIGGER trg_audit_logs_immutable_update` → `UPDATE audit_logs ...` → **recriar a trigger com o mesmo corpo da `0006`**, porém **sem `IF NOT EXISTS`** (que fail-alto se o `DROP` não tiver acontecido, em vez de mascarar) → `INSERT` de `retention.audit_logs.minimized` (contagem + cutoff + executor). Tudo em **uma** transação. Sem recriar, o próximo boot não a restaura (§8.1) e a trilha fica sem a proteção — o post-check do runbook exige as 4 triggers.
+4. **Minimização da trilha:** `DROP TRIGGER trg_audit_logs_immutable_update` → `UPDATE audit_logs ...` → **recriar a trigger com o mesmo corpo da `0006`**, porém **sem `IF NOT EXISTS`** (que fail-alto se o `DROP` não tiver acontecido, em vez de mascarar) → `INSERT` de `retention.audit_logs.minimized` (contagem + cutoff + executor). Tudo em **uma** transação. Sem recriar, o próximo boot não a restaura (§8.1) e a trilha fica sem a proteção — o post-check do runbook (§6.1) conta as **2** triggers de `audit_logs`, que são as que este procedimento toca (as 2 de `revision_events` não são alteradas).
 5. **A eliminação audita a si mesma:** cada execução grava 2 eventos (`retention.users.anonymized`, `retention.audit_logs.minimized`) com contagem, cutoff e executor. Esses eventos não têm PII, então não entram na própria minimização.
-6. **Verificação pós-execução:** 0 contas inativas dentro do prazo sem `deleted_at`; 0 `actor_email_snapshot` com domínio real acima do cutoff; 4 triggers de imutabilidade presentes; `PRAGMA integrity_check` = `ok`; e um `UPDATE` inócuo numa linha real (o mesmo valor) tem de **abortar** — é a única prova de que a trigger voltou.
+6. **Verificação pós-execução:** 0 contas inativas **fora** do prazo sem `deleted_at` (exceto as do bloco C, registradas em `retention.users.skipped`); 0 `actor_email_snapshot` com domínio real **abaixo** do cutoff; as **2** triggers de `audit_logs` presentes (com as 2 de `revision_events`, 4 no total); `PRAGMA integrity_check` = `ok`; e um `UPDATE` inócuo numa linha real (o mesmo valor) tem de **abortar** — é a única prova de que a trigger voltou.
 
 ### 8.6. Critérios de aceite (verificação obrigatória)
 

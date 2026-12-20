@@ -98,7 +98,7 @@ docker run --rm --user 1000:1000 \
     console.log('retention: ok');"
 ```
 
-> **`--user 1000:1000` não é detalhe.** A imagem roda como `node` (uid 1000, `Dockerfile:49`) e o volume pertence a esse uid. Um container `root` reescreveria `cms.db`/`-wal`/`-shm` como `root:root` e o CMS não abriria o banco no próximo boot. Se rodar sem isso, devolva a posse antes de subir a aplicação (`chown -R 1000:1000` no diretório do volume).
+> **`--user 1000:1000` não é detalhe.** A imagem roda como `node` (uid 1000, `Dockerfile:49`) e o volume pertence a esse uid. Um container `root` reescreveria `cms.db`/`-wal`/`-shm` como `root:root` e o CMS não abriria o banco no próximo boot. Se rodar sem isso, devolva a posse antes de subir a aplicação (`chown -R 1000:1000` no diretório do volume). O mesmo uid precisa **ler** o `retention.sql` do §5.3: criado como root, ele falha no container com `EACCES` — instale com `install -m 644 retention.sql /tmp/retention/retention.sql` (ou `chmod 644` antes de rodar).
 
 Se preferir executar **com a aplicação no ar**, saiba o risco aceito: entre o `DROP TRIGGER` e o `CREATE TRIGGER` (milissegundos) a trilha fica sem a proteção de imutabilidade. Nenhum código do CMS faz `UPDATE`/`DELETE` em `audit_logs`, então o risco é teórico — mas a migração `0006` existe justamente para que a imutabilidade não dependa de disciplina (`apps/api/src/db/migrations/0006_immutable_audit_tables.ts:15-25`).
 
@@ -136,7 +136,7 @@ SELECT lower(hex(randomblob(16))), '__EXECUTOR__', 'sistema@estudemarxismo.test'
 
 ### 5.3. Bloco A + B (script completo)
 
-Salve como `/tmp/retention/retention.sql` e substitua `__CUTOFF__` e `__EXECUTOR__` pelos valores da §4. Os dois blocos rodam na **mesma transação** e nesta ordem — invertidos, o evento que marca a desativação perderia o `metadata` (`active:false`) antes de a conta ser encontrada, e o relógio da conta depende dele.
+Salve como `/tmp/retention/retention.sql`, legível pelo uid 1000 (`install -m 644 retention.sql /tmp/retention/retention.sql`), e substitua `__CUTOFF__` e `__EXECUTOR__` pelos valores da §4. Os dois blocos rodam na **mesma transação** e nesta ordem — invertidos, o evento que marca a desativação perderia o `metadata` (`active:false`) antes de a conta ser encontrada, e o relógio da conta depende dele.
 
 ```sql
 PRAGMA foreign_keys = ON;
@@ -239,7 +239,7 @@ docker run --rm --user 1000:1000 -v gi420cyg12gm6d82vlp3fpqa_cms-data:/data node
 ```
 
 Esperado: `OK: audit_logs é imutável: UPDATE não é permitido (insira um novo registro)`.
-Se vier `FALHA`, reponha a trigger rodando só o `CREATE TRIGGER` do bloco B e repita esta checagem **antes** de subir a aplicação.
+Se vier `FALHA`, reponha a trigger rodando só o `CREATE TRIGGER` do bloco B e repita esta checagem **antes** de subir a aplicação. Tabela vazia dá **falso** `FALHA`: com `audit_logs` sem linhas o `UPDATE` atinge 0 registros e a trigger não dispara — confira `select count(*) from audit_logs` antes; se estiver vazia, valide a existência pelo `sqlite_master` (§6.1) e repita este teste depois do primeiro evento.
 
 ### 6.3. Os eventos de auditoria da própria eliminação
 
