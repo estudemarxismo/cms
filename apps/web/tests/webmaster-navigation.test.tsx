@@ -81,7 +81,7 @@ function stubApi(state: { items: NavigationItemDto[]; calls: { method: string; u
 function renderPanel() {
   return render(
     <ToastProvider>
-      <WebmasterNavigationPanel />
+      <WebmasterNavigationPanel canManage />
     </ToastProvider>,
   );
 }
@@ -156,5 +156,17 @@ describe('Issue #12 — painel do editor de Cabeçalho/Menus', () => {
     expect(outcome).toHaveTextContent(/Pull Request #42/i);
     const link = within(outcome).getByRole('link', { name: /Ver Pull Request/i });
     expect(link).toHaveAttribute('href', 'https://github.com/estudemarxismo/site/pull/42');
+  });
+
+  it('N-2: sem a prop canManage não renderiza nada (default fail-closed) e não dispara GET', () => {
+    const state = { items: [...BASE_ITEMS], calls: [] as { method: string; url: string }[] };
+    stubApi(state);
+    render(
+      <ToastProvider>
+        <WebmasterNavigationPanel />
+      </ToastProvider>,
+    );
+    expect(screen.queryByTestId('webmaster-navigation-panel')).not.toBeInTheDocument();
+    expect(state.calls).toEqual([]);
   });
 });

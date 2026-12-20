@@ -142,7 +142,7 @@ function stubApi(state: ApiState) {
 function renderPanel() {
   return render(
     <ToastProvider>
-      <WebmasterFooterPanel />
+      <WebmasterFooterPanel canManage />
     </ToastProvider>,
   );
 }
@@ -243,5 +243,17 @@ describe('Issue #13 — painel do editor de Rodapé', () => {
     expect(outcome).toHaveTextContent(/Pull Request #13/i);
     const link = within(outcome).getByRole('link', { name: /Ver Pull Request/i });
     expect(link).toHaveAttribute('href', 'https://github.com/estudemarxismo/site/pull/13');
+  });
+
+  it('N-2: sem a prop canManage não renderiza nada (default fail-closed) e não dispara GET', () => {
+    const state: ApiState = { items: [...BASE_ITEMS], settings: [...BASE_SETTINGS], calls: [] };
+    stubApi(state);
+    render(
+      <ToastProvider>
+        <WebmasterFooterPanel />
+      </ToastProvider>,
+    );
+    expect(screen.queryByTestId('webmaster-footer-panel')).not.toBeInTheDocument();
+    expect(state.calls).toEqual([]);
   });
 });
