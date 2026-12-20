@@ -17,7 +17,7 @@
 | Peça | Onde | O quê |
 | :--- | :--- | :--- |
 | Script | `scripts/backup-sqlite.mjs` | Snapshot (`node:sqlite` *online backup API*), `PRAGMA integrity_check` na cópia, cifra AES-256-GCM opcional, retenção, upload R2 opcional, ping Healthchecks opcional. |
-| Script (par) | `scripts/restore-sqlite.mjs` | Decifra (se `.db.enc`), verifica integridade e grava o destino; `--verify-only` para só conferir. |
+| Script (par) | `scripts/restore-sqlite.mjs` | Decifra (se `.db.enc`), verifica integridade **e a identidade do banco (B10)** e grava o destino; `--verify-only` para só conferir. |
 | Agendamento (produção) | **Scheduled Task do Coolify** na aplicação do CMS | `node scripts/backup-sqlite.mjs --out /backups` (1×/dia, cron `0 3 * * *`). **O serviço `backup` do `docker-compose.yml` NÃO roda** — o Coolify usa build pack `dockerfile`; ver §2.1/§2.2. |
 | Volume de dados | `gi420cyg12gm6d82vlp3fpqa_cms-data:/data` | Banco de produção (`/data/cms.db`). Montado **rw** (o WAL exige o `-shm`), mas a conexão é **readOnly** — o script nunca escreve no banco. |
 | Volume de backups | `gi420cyg12gm6d82vlp3fpqa-cms-backups:/backups` | Snapshots persistentes. Sobrevive a redeploys. **Criado pelo dono em 19/12/2026** (ver §2.4, pitfall do `chown`). |
@@ -238,6 +238,41 @@ varridas pela retenção depois de 1 h (§6).
 Só ocorre quando **as quatro** `BACKUP_R2_*` **e** `BACKUP_ENCRYPTION_KEY` estão definidas.
 O upload é um `PUT` S3 com **AWS Signature V4** implementado em `node:crypto` (sem SDK).
 
+> **Ciclo degradado (B1 + residuais R1/R2).** O snapshot local continua `ok:true`, mas o ciclo
+> vira **degradado** (`result.degraded:true`) e o ping do monitor vai para `<url>/fail` (§3.3) em
+> vez de verde sempre que o offsite **não existe de fato**:
+>
+> - **R2 parcial** — alguma `BACKUP_R2_*` definida sem as quatro obrigatórias (log
+>   `warn backup.upload_config_partial` com os nomes das variáveis em falta): o operador acha que
+>   tem offsite e o monitor concordava (achado R2 do review de `t_ce6d19f1`);
+> - **R2 completo sem chave** — upload recusado (nunca subimos em claro, R5);
+> - **R2 completo + chave + upload falhou** (`backup.upload_failed`/`backup.upload_timeout` — rede,
+>   `4xx`/`5xx` ou timeout) ou a **verificação pós-PUT** falhou (`backup.upload_verify_failed`,
+>   `uploaded:false`, B7).
+>
+> Sem nenhuma `BACKUP_R2_*` o no-op intencional (só snapshot local) **não** degrada. Um único `PUT`
+> falho marca o ciclo como degradado, mas o *grace* configurado no Healthchecks absorve uma falha
+> transitória — o check só abre alerta se o próximo ciclo também falhar (o agendamento é diário).
+>
+> **Rede com timeout (B4).** O upload, o `HEAD` da verificação e o ping usam
+> `AbortSignal.timeout(BACKUP_NETWORK_TIMEOUT_MS)` (default `30000` ms). Se estourar, o log é
+> `backup.upload_timeout` / `backup.healthcheck_timeout` — distinto de `backup.upload_failed` — e
+> o ciclo **termina** mesmo com o R2/Healthchecks pendurado, em vez de travar o processo e a
+> próxima execução agendada.
+
+**Upload em streaming (B6).** O artefato **não** é carregado em memória: o `sha256`/`md5` e o
+tamanho são calculados lendo o arquivo em blocos (`hashFile`) e o corpo do `PUT` vai por
+*stream* (`createReadStream` + `Content-Length`). O pico de RSS do container é O(1) mesmo com um
+snapshot de centenas de MB.
+
+**Verificação pós-PUT (B7).** Um `PUT` aceito (`2xx`) **não** basta: depois dele o script faz um
+`HEAD` assinado do objeto e compara `Content-Length` (obrigatório) e `ETag` (quando for um MD5
+hex de 32 chars) com o artefato local. Só então loga `backup.uploaded` (`verified:true`). Objeto
+ausente ou truncado no bucket vira `warn backup.upload_verify_failed` (`reason:
+head_failed|content_length_missing|size_mismatch|etag_mismatch`) e **não** loga `uploaded` — um
+backup truncado deixa de passar silencioso até o dia do restore (e, como `uploaded:false`, o
+ciclo é marcado degradado).
+
 **Bucket criado pelo dono em 19/12/2026:** `estudemarxismo-cms-backups` (privado), prefixo
 `backups/` (default). Passos de (re)criação, se necessário:
 
@@ -265,8 +300,51 @@ O upload é um `PUT` S3 com **AWS Signature V4** implementado em `node:crypto` (
 1. Em [healthchecks.io](https://healthchecks.io) (Free), crie um check (ex.: período 1 dia,
    grace ~1 h). Copie a **Ping URL**.
 2. `BACKUP_HEALTHCHECKS_URL=https://hc-ping.com/<uuid>` na aplicação.
-3. O script pinga `GET <url>` no fim OK e `GET <url>/fail` quando o ciclo falha. Sem a env → sem ping.
-   Validado: `{"msg":"backup.healthcheck_ping","ok":true}` (§2.4).
+3. O script pinga `GET <url>` no fim OK e `GET <url>/fail` quando o ciclo falha **ou fica
+   degradado** (R2 parcial, R2 sem chave de cifra, upload/verificação que falhou — §3.2). Sem a
+   env → sem ping. Cada ping tem timeout de `BACKUP_NETWORK_TIMEOUT_MS` (default 30 s; estouro ⇒
+   log `backup.healthcheck_timeout`; timeout de upload ⇒ `backup.upload_timeout`). O registro de
+   cada ping traz `ok` e `degraded`. Validado em produção: `{"msg":"backup.healthcheck_ping","ok":true}`
+   (§2.4); os casos degradado (`/fail`) e timeout são cobertos por `apps/api/tests/backup-sqlite.test.ts`.
+
+### 3.4 Lifecycle, versioning e Object Lock do bucket R2 (B8)
+
+**Problema.** Sem política no bucket, os objetos crescem **indefinidamente** (a retenção GFS da
+§6 só vale para o disco local) e o token R2 — que hoje é **`Object Read & Write`** — pode
+**apagar todos os backups**. Uma credencial comprometida, portanto, destrói o offsite *e* a
+origem do restore.
+
+> **Ordem obrigatória:** só habilite uma regra de expiração **depois** de confirmar que o drill
+> de restore lê o objeto **mais recente** — o drill de §2.4 já valida isso. Ativar lifecycle
+> antes de confirmar arrisca apagar o objeto do qual o drill depende.
+
+**Passo 1 — Lifecycle (retenção offsite ≈ GFS local).** No painel Cloudflare → **R2** →
+bucket `estudemarxismo-cms-backups` → **Settings → Object lifecycle rules** → **Add rule**:
+
+| Campo | Valor |
+| :--- | :--- |
+| Prefix | `backups/` |
+| Action | *Delete objects* |
+| Age | **35 dias** |
+
+35 dias cobrem com folga as 4 semanas do tier semanal + 14 diários (o local mantém ~14–18
+arquivos; o bucket passa a manter o equivalente, com margem para um restore atrasado). O
+offsite deixa de crescer sem limite.
+
+**Passo 2 — Versioning.** Habilite **versioning** no bucket (Settings → Object versioning). Com
+versioning, um `DELETE` cria um *delete marker* em vez de destruir os bytes — recuperável. **Não
+é** proteção suficiente contra o token comprometido (ele também apaga versões), mas eleva o
+custo do acidente.
+
+**Passo 3 — Object Lock (retenção mínima contra credencial comprometida).** Object Lock (modo
+*governance*/*compliance* com retenção mínima, ex.: **35 dias**) impede a exclusão dos objetos
+enquanto a retenção vale — nem `Object Read & Write` consegue apagar. **Limitação do R2:** o
+Object Lock só pode ser habilitado **na criação do bucket**. Como o bucket atual já existe,
+migrar exige criar um bucket **novo** com Object Lock e reapontar `BACKUP_R2_BUCKET` — decisão do
+dono (card de follow-up `t_51eae19c`), não um ajuste de rotina.
+
+> **Donos:** passos 1–2 são operação de infra (bucket/console); o passo 3 (bucket novo com Object
+> Lock) é decisão do dono (**Pedro**) por ser irreversível. Registrar o que foi aplicado aqui.
 
 ---
 
@@ -310,6 +388,17 @@ restore cifrado com contagem idêntica (`users=3`, `content_items=2`). Ver §7.
 
    Sem cifra (`BACKUP_ENCRYPTION_KEY` vazio), use o `.db` direto — o script detecta que não é cifrado.
 
+   > **Nunca passe a chave por `--key` em produção (B9).** O container já tem
+   > `BACKUP_ENCRYPTION_KEY` no runtime e o `docker exec` a herda — use a env. `--key` coloca a
+   > chave no argv, visível em `ps` e no histórico do shell; reserve-o para um **drill local com
+   > chave descartável**. O script emite `warn restore.key_on_argv` quando detecta `--key`.
+
+   > **O restore recusa banco alheio (B10).** Antes de gravar, além do `PRAGMA integrity_check`, o
+   > script confere que o artefato é um banco do CMS (tabelas `schema_migrations`, `users`,
+   > `content_items`, `content_revisions`, `audit_logs`). Um SQLite íntegro de outro sistema é
+   > recusado com `error restore.wrong_database` (código `WRONG_DATABASE`) — nada é gravado em
+   > `/data/cms.db`. Se isso acontecer, o artefato baixado **não é** o backup do CMS.
+
    A gravação é **atômica** (achado **B3**): o script decifra e verifica na memória, escreve
    `<dest>.tmp` no **mesmo diretório**, faz `fsync` e só então `rename` para `/data/cms.db`.
    Se o disco encher, o container morrer no meio ou o `rename` falhar, sai
@@ -350,6 +439,8 @@ sudo -n docker exec $C node -e "const{DatabaseSync}=require('node:sqlite');\
 - O tier semanal preserva o snapshot mais recente de cada semana ISO **além** da janela
   diária, então na prática ficam ~14–18 arquivos. Deletados são logados em
   `backup.retention_applied`.
+- **Offsite:** a retenção do **bucket R2** é aplicada pelo **lifecycle** do bucket (35 dias em
+  `backups/`, §3.4) — a §6 acima só governa o disco local. Alinhe os dois ao mexer nos números.
 - O snapshot **recém-criado** vai sempre como `protect` para `selectBackupsToPrune`: a
   retenção nunca exclui o arquivo que o ciclo acabou de gerar. (Antes dessa correção,
   `BACKUP_RETENTION_DAILY=0` apagava o snapshot em seguida — ver achado **B2** do review
@@ -385,11 +476,29 @@ Sessão de 17/12/2026 (nenhum toque no DB de produção — banco de teste em tm
 users {"c":3} · content_items {"c":2} · integrity ok
 ```
 
-Suíte automatizada: `apps/api/tests/backup-sqlite.test.ts` (25 testes) — SigV4 contra
-vetores independentes, cifra, retenção, ciclo backup→restore em tmp e camadas best-effort.
+Suíte automatizada: `apps/api/tests/backup-sqlite.test.ts` (60 testes) — SigV4 contra
+vetores independentes, cifra, retenção, ciclo backup→restore em tmp, camadas best-effort
+(B1/B4: degradado + timeouts), **hash em streaming (B6)**, **verificação pós-PUT (B7)**,
+**identidade do banco no restore (B10)** e os residuais **R1/R2** (upload falho/5xx e
+`BACKUP_R2_*` parcial ⇒ `degraded:true` + ping `/fail`).
 
 **Evidência em produção (19/12/2026):** ver §2.4 (snapshot cifrado → upload R2 → `healthcheck_ping ok`
 → download do objeto do R2 → `restore.integrity_ok`).
+
+**Evidência de degradado/timeout (20/12/2026, sonda real contra servidor HTTP local — nenhum mock):**
+`runBackup` com `fetch` real (PUT em streaming com `Content-Length` = 28706, sem chunked, `sha256`
+do corpo == `x-amz-content-sha256` assinado; `HEAD` de verificação na mesma URL):
+
+| Cenário | `result` | ping | log |
+| :--- | :--- | :--- | :--- |
+| R2 completo + chave, upload+HEAD ok | `ok:true, uploaded:true` | `<url>` | `backup.uploaded` |
+| R2 completo + chave, `PUT` derruba a conexão | `ok:true, uploaded:false, degraded:true` | `<url>/fail` | `backup.upload_failed` |
+| R2 completo + chave, `PUT` responde 500 | `ok:true, uploaded:false, degraded:true` | `<url>/fail` | `backup.upload_failed` |
+| `BACKUP_R2_*` parcial (endpoint+bucket) | `ok:true, uploaded:false, degraded:true` | `<url>/fail` | `backup.upload_config_partial` |
+| R2 completo sem chave | `ok:true, uploaded:false, degraded:true` | `<url>/fail` | `backup.upload_skipped_no_key` |
+| `PUT` 2xx, `HEAD` com `content-length` divergente | `ok:true, uploaded:false, degraded:true` | `<url>/fail` | `backup.upload_verify_failed` (`size_mismatch`) |
+| `PUT` 200, `HEAD` pendurado (timeout 80 ms) | termina em **109 ms**: `ok:true, uploaded:false, degraded:true` | `<url>/fail` | `backup.upload_verify_failed` (`head_failed`) |
+| sem `BACKUP_R2_*` e sem chave (no-op) | `ok:true, uploaded:false` (sem `degraded`) | `<url>` | `backup.upload_disabled` |
 
 ---
 
