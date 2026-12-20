@@ -126,8 +126,10 @@ describe('Issue #153 — Área do Webmaster em abas', () => {
 
     // Cenário real (deploy novo com a aba aberta): o import() do chunk do Rodapé rejeita
     // na 1ª tentativa (ChunkLoadError) e volta a resolver quando o usuário tenta de novo.
-    // Precisa ser o 1º caso do arquivo que carrega o chunk do Rodapé: o vi.doMock tem de
-    // ser registrado ANTES do primeiro import(); depois o factory devolve o módulo real.
+    // O `vi.doMock` não é hoisted: é registrado ANTES do import() do painel e o factory
+    // devolve o módulo real quando `failFooterChunk` vira false no try/finally — por isso
+    // o caso NÃO precisa ser o primeiro do arquivo (medido: B3 por último e seeds de
+    // shuffle 1, 7 e 42 passam 13/13).
     let failFooterChunk = true;
     vi.doMock('../src/components/WebmasterFooterPanel.js', async () => {
       if (failFooterChunk) {
