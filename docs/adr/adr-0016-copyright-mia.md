@@ -8,6 +8,7 @@
 - **Relacionados:** `adr-0001-extracao-shared.md` (schemas como fonte única), `adr-0002-transacoes-atomicas-escrita.md` (gravação em transação)
 - **Autores:** `@arq` (retro-ADR), a partir do código em produção em `cms@f930896`
 - **Supersedes:** —
+- **Emendas:** `§8 — Emenda D1: atestação da revisão de direitos por papel` (20/12/2026, card `t_81574db9`; **implementada** no PR #118 — pendente de ratificação do PO junto com o ADR)
 
 ---
 
@@ -26,7 +27,7 @@ A `#52` fechou o achado. Este ADR registra a decisão — que hoje existe apenas
 | :--- | :--- |
 | A migração `0011` acrescenta a `content_revisions`: `fonte_origem` com `CHECK IN ('mia','autoral','outro')`, `obra_terceiros` (`NOT NULL DEFAULT 0`), `copyright_reviewed_by` (FK `users`) e `copyright_reviewed_at` | `apps/api/src/db/migrations/0011_copyright_audit.ts:21-32` |
 | O schema Drizzle declara as mesmas colunas (origem, obra de terceiros, responsável e data da revisão) | `apps/api/src/db/schema.ts:279-286` |
-| O `POST`/`PATCH /api/drafts` grava `fonte_origem`, `obra_terceiros` e, na transição `false → true` da revisão, o **responsável + data** (preservados em reconfirmações, limpos ao desmarcar) | `apps/api/src/routes/drafts.ts:70` (`resolveCopyrightAuditFields`) |
+| O `POST`/`PATCH /api/drafts` grava `fonte_origem`, `obra_terceiros` e, na transição `false → true` da revisão, o **responsável + data** (preservados em reconfirmações, limpos ao desmarcar) | `apps/api/src/routes/drafts.ts:82` (`resolveCopyrightAuditFields`); carimbo em `:126`; guarda de papel da Emenda D1 em `:294` e `:845` |
 | A transição de revisão gera auditoria `draft.copyright_reviewed` em `audit_logs` | `docs/arquitetura-cms.md:801-805` |
 | O enum `FONTES_ORIGEM` e as regras (`MIA + CC BY-SA 4.0` exige tradutores/transcritores; `obra_terceiros: true → tipo: 'guia'`) vivem no `@estudemarxismo/shared` | `estudemarxismo/schemas` — `src/content-schemas.ts`; `docs/arquitetura-cms.md:806-815` |
 | A validação de negócio roda **no servidor de publish** (`validateSiteContentPayload`, via `serializeContentEntry`) — um conteúdo em desacordo bloqueia o PR | `docs/arquitetura-cms.md:812-815`; `apps/api/src/git/serializer.ts` |
@@ -57,6 +58,8 @@ A `#52` fechou o achado. Este ADR registra a decisão — que hoje existe apenas
 
 7. **A UI não reimplementa regra.** O select de origem é alimentado pelo enum do shared; a obrigatoriedade de `fonte_url` e dos créditos vem do schema, e o erro exibido é o do schema.
 
+8. **A atestação da revisão é do papel de publicação (Emenda D1, `§8`).** `copyright_reviewed_by` só pode ser carimbado por `revisor`/`webmaster` — os papéis que publicam via PR. O `escritor` declara proveniência e créditos, mas não atesta os direitos da própria obra: `POST`/`PATCH /api/drafts` respondem `403 FORBIDDEN_COPYRIGHT_REVIEW` na tentativa de levar `revisao_direitos_autorais` de `false` para `true`.
+
 ---
 
 ## 3. Alternativas consideradas
@@ -70,6 +73,9 @@ A `#52` fechou o achado. Este ADR registra a decisão — que hoje existe apenas
 | **Criar um enum local no CMS** | Duplicaria o contrato; CMS e site divergiriam na primeira mudança. O shared é a fonte única (ADR-0001). |
 | **Reclassificar todo o legado na migração** | Impossível sem revisão humana; a migração aditiva + semeadura única preserva o acervo e não exige mutirão. |
 | **Licença por mídia em vez de por conteúdo** | Resolve um problema diferente (licença do asset). O direito do **texto** é do conteúdo; ambos podem coexistir. |
+| **Manter a auto-declaração e compensar só com amostragem editorial** | A amostragem é um controle **a posteriori** e dependente de disciplina manual; não impede a publicação — só a detecta depois. Com o gate de papel custando uma guarda no servidor, aceitar o risco sem o gate seria pagar auditoria para não ter controle (Emenda D1, `§8`). |
+| **Gate condicional: exigir segundo papel só para `mia`/`obra_terceiros`** | Contornável por construção: quem edita o rascunho também controla `fonte_origem` e `obra_terceiros`. Bastaria declarar `autoral` para se auto-atestar — falsa sensação de controle, com o dobro de regra (Emenda D1, `§8`). |
+| **Separar "declaração do autor" e "atestação do revisor" em dois campos** | Exigiria novo contrato no `@estudemarxismo/shared` (release + bump de pin nos dois repositórios) para ganhar o mesmo efeito do gate por papel. Custo cross-repo sem ganho de segurança (Emenda D1, `§8`). |
 
 ---
 
@@ -85,11 +91,13 @@ A `#52` fechou o achado. Este ADR registra a decisão — que hoje existe apenas
   - Mais campos no formulário e uma decisão editorial a mais para o autor (origem, créditos, obra de terceiros).
   - Itens legados com `fonte_origem = NULL` ficam "não classificados" até serem tocados — dívida explícita e visível.
   - Toda mudança de regra exige release do pacote `shared` e bump de pin nos consumidores.
+  - O autor não fecha mais o próprio checklist de direitos: a confirmação passa a ser um ato de `revisor`/`webmaster` no fluxo de revisão (Emenda D1, `§8`). Custo de um clique para quem revisa; o autor segue salvando normalmente com o campo desmarcado.
 
 - **Neutras / a observar:**
   - A heurística antiga ainda existe para semeadura de legado; não é fonte de verdade.
   - `copyright_reviewed_by`/`_at` são metadados de revisão, não uma trilha histórica completa — a trilha é `audit_logs`.
   - O gate roda no publish, então o bloqueio aparece como erro de PR/CI, não como erro de rascunho.
+  - `copyright_reviewed_by` passa a ser, **por construção**, um papel de publicação (`revisor`/`webmaster`) — a UI de leitura ("Revisado por X em …") deixa de poder exibir um autor falando de si mesmo. Linhas legadas com carimbo de `escritor` **não** são reescritas (histórico preservado; `audit_logs` é a trilha).
 
 ---
 
@@ -97,22 +105,24 @@ A `#52` fechou o achado. Este ADR registra a decisão — que hoje existe apenas
 
 | # | Risco | Prob. | Impacto | Mitigação |
 | :--- | :--- | :--- | :--- | :--- |
-| R1 | Autor declara origem errada (ex.: `autoral` para obra do MIA) | média | alto | Revisão nominal obrigatória (`copyright_reviewed_by`) + auditoria; amostragem editorial; schema exige créditos no caso MIA + CC BY-SA. |
+| R1 | Autor declara origem errada (ex.: `autoral` para obra do MIA) | média | alto | Revisão nominal obrigatória (`copyright_reviewed_by`) + auditoria — **agora atestada por `revisor`/`webmaster`** (Emenda D1, `§8`); amostragem editorial; schema exige créditos no caso MIA + CC BY-SA. |
 | R2 | Divergência de enum/regra entre CMS e site | baixa | alto | Enum e regras no `@estudemarxismo/shared`; guard de pin (`scripts/check-shared-pin.mjs`); validação no publish. |
 | R3 | Legado nunca classificado (`NULL` permanente) | alta | médio | Semeadura única pela heurística + relatório de pendentes; classificação ao editar; dívida declarada. |
 | R4 | `obra_terceiros` marcado por engano trava o tipo em `guia` | média | baixo | Regra no schema com mensagem clara; reversível no rascunho antes do publish. |
 | R5 | Perda do vínculo de autoria da revisão ao desmarcar | baixa | médio | Limpeza intencional ao desmarcar + `audit_logs` preserva o evento histórico. |
+| R6 | **Atestação de fachada**: o autor carimba a própria obra como "direitos revisados" (antes da Emenda D1) | alta → **baixa** | alto | Gate de papel: `POST`/`PATCH /api/drafts` respondem `403 FORBIDDEN_COPYRIGHT_REVIEW` para `escritor` na transição `false → true`; matriz HTTP por papel em `apps/api/tests/copyright-audit.test.ts` (`§8`). |
 
 ---
 
 ## 6. Plano de execução
 
-**Este ADR é docs-only** — a decisão já está implementada. Não altera código.
+**O ADR retroativo é docs-only** — a decisão da `#52` já está implementada. A **Emenda D1 (`§8`)** é a única parte que altera código, e está implementada no PR #118 (gate de papel no `POST`/`PATCH` + UI somente leitura para o autor).
 
 1. **Este card (`t_81230f51`):** persistir o ADR como `Proposto` + linha no índice.
 2. **Ratificação (PO):** promover para `Aceito (DD/MM/AAAA)` no GATE do plano v2.
 3. **Onda 2 (@arq):** retro-spec `docs/specs/copyright-mia.md` (risco ALTO — contrato cross-repo + dados de terceiros) com STRIDE.
 4. **Onda 2 (@sec):** retro-review da `#52` usando este ADR como fonte.
+5. **Emenda D1 (`§8`, card `t_81574db9`):** gate de papel na atestação de direitos + UI somente leitura para o autor — implementado no PR #118 (`7f5bbca`).
 
 ---
 
@@ -121,3 +131,74 @@ A `#52` fechou o achado. Este ADR registra a decisão — que hoje existe apenas
 - **Ratificar este ADR retroativo** (decisão da `#52`) — pendente.
 - **Confirmar o enum `mia | autoral | outro`** como vocabulário editorial definitivo (novas origens exigem novo ADR/release do shared).
 - **Aceitar a dívida do legado `NULL`** (classificação sob demanda ao editar) em vez de mutirão de reclassificação.
+- **Ratificar a Emenda D1 (`§8`)**: a revisão de direitos é atestada por `revisor`/`webmaster`, não pelo autor — pendente (implementação já no PR #118).
+- **Definir o gatilho de "quatro olhos"** (`§8.7`): exigir atestador ≠ autor só quando houver mais de uma pessoa publicando (hoje o time é pequeno e a regra seria teatro).
+
+---
+
+## 8. Emenda D1 — atestação da revisão de direitos por papel (20/12/2026)
+
+- **Status da emenda:** **implementada** (`@arq`, card `t_81574db9`; PR #118, commit `7f5bbca`) — pendente de ratificação do PO junto com o ADR.
+- **Origem:** achado **C1** do review `docs/reviews/copyright-mia-review.md` (retro-review `t_eec2c625`) e item **D1** da spec `docs/specs/copyright-mia.md` §9, que estavam abertos. O código cumpria o que estava escrito (B12 da spec); o risco era de **governança**, não de contrato.
+- **Escopo:** `POST /api/drafts`, `PATCH /api/drafts/:id` (caminho de conteúdo) e o checkbox de direitos do editor de texto (`apps/web`).
+- **Fora do escopo:** reescrever carimbos históricos; exigir que o atestador seja **pessoa diferente** do autor (`§8.7`).
+
+### 8.1. O que foi medido (antes da emenda, `origin/main@f930896`)
+
+| Fato | Evidência |
+| :--- | :--- |
+| `resolveCopyrightAuditFields` carimbava o **próprio ator** na transição `false → true` | `apps/api/src/routes/drafts.ts:102` → `copyrightReviewedBy: previous.copyrightReviewedBy ?? actorId` |
+| O `POST` gravava o carimbo direto, sem passar pelo helper | `apps/api/src/routes/drafts.ts:426` → `copyrightReviewedBy: payload.revisao_direitos_autorais === true ? user.id : null` |
+| A edição só olhava o **status** da revisão, não o papel | `apps/api/src/services/editorial-workflow.ts:143-153` (`canEditRevision`); `apps/api/src/routes/drafts.ts:747` |
+| `escritor` edita o **próprio** rascunho em `draft`/`changes_requested` | `apps/api/src/routes/drafts.ts:753-755` |
+| Quem **publica** é `revisor`/`webmaster` | `apps/api/src/routes/publish.ts:833` (`requireRole('revisor','webmaster')`) |
+| A UI exigia o aceite de direitos de **todo** papel para o formulário ficar válido | `apps/web/src/components/TextAnalysisEditor.tsx:710` (`if (!revisaoDireitos)`) |
+
+**Leitura:** o autor podia marcar "direitos revisados" na própria obra e o campo `copyright_reviewed_by` — exibido como "Revisado por X em …" — atestava a si mesmo. O portão de publicação era de papel (só `revisor`/`webmaster` publica), mas o **carimbo** não era.
+
+### 8.2. Decisão
+
+- **D1-a — a atestação é do papel de publicação.** `revisao_direitos_autorais` só pode transicionar `false → true` por `revisor` ou `webmaster`. Tentativa de `escritor` no `POST` ou no `PATCH` responde **`403 FORBIDDEN_COPYRIGHT_REVIEW`** e **nada é persistido** (sem carimbo, sem evento de auditoria).
+- **D1-b — o autor não perde o fluxo.** `escritor` continua declarando `fonte_origem`, `fonte_url`, créditos e `obra_terceiros`, e continua salvando o rascunho com o campo desmarcado. A confirmação entra no ato de quem revisa/publica — o mesmo papel que já abre o PR.
+- **D1-c — reconfirmação não sobrescreve (B12 preservado).** Um rascunho **já atestado** segue editável pelo autor; o `PATCH` dele mantém o carimbo de quem atestou. A guarda olha a **transição**, não o valor.
+- **D1-d — sem migração, sem mudança de contrato.** Nenhuma coluna nova, nenhum campo novo no `Draft`; linhas antigas (inclusive carimbadas por `escritor`) ficam como estão.
+- **D1-e — a UI não pode prometer o que a API nega.** O checkbox fica somente leitura para `escritor`, com aviso do papel que atesta; a validação do formulário do autor deixa de exigir o aceite.
+
+### 8.3. Alternativas consideradas
+
+Detalhe em `§3` (três linhas da Emenda D1). Em resumo: aceitar o residual com amostragem (controle só *a posteriori*), gate condicional por `mia`/`obra_terceiros` (contornável, porque o autor controla os dois campos) e dois campos separados (custo cross-repo de contrato sem ganho).
+
+### 8.4. Consequências e trade-offs
+
+- **Positivas:** o campo passa a significar o que o nome diz; o "checkbox pré-marcado" deixa de contaminar a decisão de quem publica; o PR #118 leva a matriz de testes por papel.
+- **Negativas:** o escritor não fecha mais o próprio checklist; se ninguém revisar, o rascunho não fica "pronto" — o que é justamente o comportamento desejado para um portão de direitos.
+- **Neutras:** `audit_logs` continua registrando `draft.copyright_reviewed` com `reviewedBy`/`reviewedAt` (agora sempre um papel de publicação).
+
+### 8.5. Contrato de implementação (implementado)
+
+| Item | Implementação |
+| :--- | :--- |
+| Predicado de papel | `canAttestCopyrightReview(role)` — `apps/api/src/routes/drafts.ts:73` |
+| Guarda no `POST` | `apps/api/src/routes/drafts.ts:294` |
+| Guarda no `PATCH` (transição) | `apps/api/src/routes/drafts.ts:845` |
+| Erro | `403` `{ "error": "FORBIDDEN_COPYRIGHT_REVIEW", "message": "…" }` |
+| UI | `canAttestCopyright` em `apps/web/src/components/TextAnalysisEditor.tsx` (checkbox `disabled` + aviso) |
+| Documentação viva | `docs/arquitetura-cms.md` §"Copyright auditável" |
+
+### 8.6. Critérios de aceite (testes obrigatórios)
+
+`apps/api/tests/copyright-audit.test.ts`, bloco "Issue #52 / D1":
+
+| # | Teste | Prova |
+| :--- | :--- | :--- |
+| 1 | `escritor` não cria rascunho já atestado (403) e nada é persistido | `POST` bloqueado **antes** de qualquer escrita |
+| 2 | `escritor` não transiciona `false → true` (403) e o carimbo fica nulo | `PATCH` bloqueado; sem evento `draft.copyright_reviewed` |
+| 3 | `escritor` continua salvando com o campo desmarcado | fluxo do autor intacto |
+| 4 | `revisor` atesta e o carimbo é o dele | happy path do papel de publicação |
+| 5 | `escritor` salva rascunho já atestado sem sobrescrever o carimbo | B12 preservado (D1-c) |
+
+### 8.7. O que esta emenda **não** resolve
+
+- **Revisor-autor atestando a si mesmo.** A regra é de **papel**, não de pessoa: um `revisor` que também escreveu pode atestar a própria obra. Com um time de uma pessoa que publica, exigir "atestador ≠ autor" seria teatro; o gatilho para endurecer é **≥ 2 pessoas publicando** (decisão do dono, `§7`).
+- **Carimbos históricos.** Linhas anteriores à emenda mantêm o carimbo que tinham (a trilha é `audit_logs`); não há reescrita de dados.
+- **Relatório de atestações por papel.** A consulta existe (`WHERE copyright_reviewed_by IN (…revisores…)`), mas não há tela/relatório — é dívida de observabilidade, não de controle.

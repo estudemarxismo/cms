@@ -45,7 +45,7 @@ Os documentos em `docs/` descrevem o **estado atual** (arquitetura, DER, identid
 | [adr-0013](./adr-0013-autenticacao-jwks-rbac.md) | Autenticação por Cloudflare Access (JWT/JWKS) e RBAC de 3 papéis (`escritor` · `revisor` · `webmaster`) | Proposto | 20/12/2026 |
 | [adr-0014](./adr-0014-publicacao-via-pr.md) | Publicação do CMS via Pull Request no repositório do site (GitHub App · PR como gate · webhook de merge) — com **emenda §8/D2**: PII do aprovador fora das superfícies do repositório | Proposto | 20/12/2026 |
 | [adr-0015](./adr-0015-backup-offsite-r2.md) | Backup automático do SQLite — snapshot consistente, cifra AES-256-GCM e cópia offsite no Cloudflare R2 | Proposto | 20/12/2026 |
-| [adr-0016](./adr-0016-copyright-mia.md) | Copyright auditável — proveniência canônica (`fonte_origem`), `obra_terceiros` e revisão de direitos com responsável e data | Proposto | 20/12/2026 |
+| [adr-0016](./adr-0016-copyright-mia.md) | Copyright auditável — proveniência canônica (`fonte_origem`), `obra_terceiros` e revisão de direitos com responsável e data — com **emenda §8/D1**: a revisão é atestada por `revisor`/`webmaster`, não pelo autor | Proposto | 20/12/2026 |
 | [adr-0017](./adr-0017-revisao-editorial-thread-diff.md) | Revisão editorial no CMS — thread de comentários com resolução, diff rascunho × publicado e `prStatus`/`ciStatus` | Proposto | 20/12/2026 |
 
 ## Como criar um ADR
