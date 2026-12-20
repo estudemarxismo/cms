@@ -1,4 +1,4 @@
-# ADR — Extração de `@estudemarxismo/shared` para o repositório `estudemarxismo/schemas`
+# ADR-0001 — Extração de `@estudemarxismo/shared` para o repositório `estudemarxismo/schemas`
 
 - **Status:** Aprovado (16/12/2026)
 - **Data:** 16/12/2026

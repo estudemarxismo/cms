@@ -1,8 +1,9 @@
 # ADR-0002 — Transações atômicas (`withTransaction`) nos fluxos multi-escrita da API
 
-- **Status:** Proposto
+- **Status:** Aceito (20/12/2026)
 - **Data:** 16/12/2026
-- **Aprovação:** — (aguardando aval do dono)
+- **Aprovação:** PO (Pedro) — ratificação em bloco do plano v2 (decisões D2–D11, 20/12/2026); card Kanban `t_81230f51`.
+- **Evidência (implementado):** `apps/api/src/db/client.ts:180` (helper `withTransaction`), consumido por `apps/api/src/routes/drafts.ts:344`.
 - **Card Kanban:** `t_da6325df` (tenant `estudemarxismo`)
 - **Issues relacionadas:** CMS `#38` (Etapa 0.3 — este ADR), CMS `#40` (Etapa 0.5 — transação puntual de `revision_number`, generalizada aqui), CMS `#39` (Etapa 0.4 — máquina de estados)
 - **Autores:** `@be` (Backend) — a partir da Auditoria Squad Tech (15/12/2026)

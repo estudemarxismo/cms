@@ -1,6 +1,6 @@
 # ADR-0012 — `workflow_status` por linha nos itens estruturais (navigation_items, faq_groups, faq_items, site_settings)
 
-- **Status:** Aprovado
+- **Status:** Aprovado (19/12/2026 — decisão do PO)
 - **Data:** 19/12/2026
 - **Aprovação:** Aprovada pelo PO em 19/12/2026 (ratificação do texto; direção (a) ratificada antes no card t_d8d784a7).
 - **Card Kanban:** `t_3be3e5a9` (tenant `estudemarxismo`)
