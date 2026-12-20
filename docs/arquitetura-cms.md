@@ -559,6 +559,7 @@ caminho crítico da primeira pintura, mesmo para quem só ia abrir a lista de ra
 | Antes (#57) — chunk único | 995,77 kB | 292,10 kB | — |
 | Após `React.lazy` das telas/editor (passo 1) | 403,64 kB | 119,37 kB | 554,67 kB (`TextAnalysisEditor`) |
 | Após lazy interno + `codeSplitting` (passos 1+2) | **411,91 kB** | **121,41 kB** | 417,81 kB (`tiptap`) |
+| Após a tela de Revisão Editorial (#15, 20/12) | 451,40 kB | 130,86 kB | 417,81 kB (`tiptap`) |
 
 **Limites (contrato de time).** Definidos a partir do medido pós-split, arredondados
 para cima com ~10% de margem (tolera ruído de minificador/dependência menor, mas pega
@@ -566,8 +567,13 @@ regressão estrutural — ex.: alguém voltar a importar o tiptap estaticamente)
 
 | Métrica do payload inicial | Medido | Limite |
 | :--- | :--- | :--- |
-| JS bruto | 411,91 kB | **450 kB** |
-| JS gzip | 121,41 kB | **140 kB** |
+| JS bruto | 451,40 kB | **456 kB** |
+| JS gzip | 130,86 kB | **140 kB** |
+
+A revisão de 20/12/2026 (issue #15) subiu o bruto de 448,01 kB para 451,40 kB porque a
+**porta de entrada** da revisão — o botão "Revisar" e a linha de PR/CI de cada rascunho —
+vive na listagem, que é o chunk inicial por desenho. O resto da tela (workspace, abas,
+thread) vem por `React.lazy` (`ReviewWorkspace`, ≈35,5 kB). O gzip segue com folga.
 
 Alterar os limites exige atualizar o cabeçalho de `scripts/check-bundle-budget.mjs`,
 esta seção e a linha do `CHANGELOG.md`, com justificativa. O CSS (`60,56 kB`) é
