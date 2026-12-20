@@ -43,6 +43,7 @@ Procedimentos **executáveis por quem não escreveu o código**: pré-requisitos
 | [runbooks/github-app.md](./runbooks/github-app.md) | Configuração completa do **GitHub App** (permissões, webhook, secret, validação de assinatura) e teste **end-to-end** de PR + webhook. |
 | [runbooks/rotacao-segredos.md](./runbooks/rotacao-segredos.md) | **Rotação de segredos** (App key, webhook secret, alerta, túnel, registry): ordem, onde trocar (Coolify env + GitHub secrets), verificação pós-rotação e rollback. |
 | [runbooks/manutencao-site.md](./runbooks/manutencao-site.md) | **Modo manutenção** do portal (issue **#30**): como o toggle Cloudflare ↔ CMS funciona, criação do token (dono), `zone_id`/`rule_id`, envs *runtime-only* no Coolify, operação manual/verificação e rotação do token. |
+| [runbooks/gate-merge.md](./runbooks/gate-merge.md) | **Gate de merge (PR squash-only)**: contrato do GATE 2 (branch `feat/issue-N-slug`, `Closes #N`, CI obrigatório, squash `--delete-branch`), aplicação/verificação/rollback dos settings dos 3 repos e o que fazer com **push direto na `main`** — com a limitação do plano GitHub Free (sem ruleset). |
 | [runbook-observabilidade.md](./runbook-observabilidade.md) | Runbook de observabilidade e alertas (Fase 4.9 / #59): o que é monitorado, onde chegam os alertas, como testar, rotação de credenciais, diagnóstico e escalonamento. |
 
 ## ADRs (Architecture Decision Records)
