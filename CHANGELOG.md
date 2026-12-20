@@ -56,6 +56,7 @@ CMS estiver em beta — ver
 ### Security
 
 <!-- Correções de vulnerabilidade / endurecimento. -->
+- **`/api/health` deixa de expor o caminho do clone do site (achado A5, card `t_6f88eba1`):** o endpoint é **público** (*Bypass* no Cloudflare Access, por design — é o probe do `cloudflared`/UptimeRobot) e `checks.repo` devolvia `path` com o caminho absoluto do clone (`SITE_REPO_PATH`; em produção `/workspace/site`), entregando o layout interno do container a qualquer chamador anônimo. `checks.repo` passa a reportar apenas `configured`/`cloneExists`, e nenhum campo do payload carrega o caminho — o detalhe de diagnóstico fica nos logs. O healthcheck do `docker-compose.yml` usa só `r.ok`, então **não** há impacto operacional. Regressão: `apps/api/tests/health-deep.test.ts` varre todas as strings do relatório procurando o diretório do clone (pega o vazamento mesmo sob outro nome de campo).
 
 ---
 

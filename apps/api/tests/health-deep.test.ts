@@ -11,7 +11,7 @@
  */
 import { mkdtempSync, mkdirSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { basename, join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { ApiHealthSchema } from '@estudemarxismo/shared';
 import { createApp } from '../src/app.js';
@@ -48,6 +48,16 @@ async function fetchHealth(app: ReturnType<typeof createApp>) {
   return { res, body: (await res.json()) as DeepHealthReport };
 }
 
+/** Coleta toda string de um payload JSON aninhado (varredura de vazamento). */
+function collectStrings(value: unknown, out: string[] = []): string[] {
+  if (typeof value === 'string') out.push(value);
+  else if (Array.isArray(value)) value.forEach((item) => collectStrings(item, out));
+  else if (value && typeof value === 'object') {
+    Object.values(value).forEach((item) => collectStrings(item, out));
+  }
+  return out;
+}
+
 /** `siteRepo` só é lido para o check informativo de clone. */
 function fakeSiteRepo(repoPath: string): SiteRepoService {
   return { repoPath } as unknown as SiteRepoService;
@@ -76,6 +86,8 @@ describe('Fase 4.6 (#56) — /api/health profundo', () => {
     });
     // Sem `siteRepo` configurado o check é informativo e não derruba o health.
     expect(body.checks.repo).toMatchObject({ ok: true, critical: false, configured: false });
+    // A5 (t_6f88eba1): o endpoint é PÚBLICO — o caminho do clone não sai no payload.
+    expect(body.checks.repo).not.toHaveProperty('path');
   });
 
   it('mantém o contrato antigo (`ApiHealthSchema`) consumido pelo app web', async () => {
@@ -151,8 +163,9 @@ describe('Fase 4.6 (#56) — /api/health profundo', () => {
         critical: false,
         configured: true,
         cloneExists: false,
-        path: repoDir,
       });
+      // A5 (t_6f88eba1): caminho do clone é layout interno — fora do payload público.
+      expect(body.checks.repo).not.toHaveProperty('path');
     } finally {
       withoutClone.close();
     }
@@ -168,6 +181,33 @@ describe('Fase 4.6 (#56) — /api/health profundo', () => {
       expect(body.checks.repo).toMatchObject({ ok: true, cloneExists: true });
     } finally {
       withClone.close();
+    }
+  });
+
+  it('não vaza o caminho interno do clone em campo algum do payload público (A5 · t_6f88eba1)', async () => {
+    const repoDir = newTempDir('cms-health-secret-clone-');
+    mkdirSync(join(repoDir, '.git'), { recursive: true });
+    const ctx = createDatabase(join(newTempDir('cms-health-secret-db-'), 'cms.db'));
+    try {
+      const app = quietApp({ db: ctx.db, siteRepo: fakeSiteRepo(repoDir) });
+      const raw = await app.request('/api/health').then(async (res) => ({
+        status: res.status,
+        text: await res.text(),
+      }));
+      const body = JSON.parse(raw.text) as DeepHealthReport;
+
+      expect(raw.status).toBe(200);
+      expect(body.checks.repo).not.toHaveProperty('path');
+      // Defesa em profundidade: nenhuma string do relatório pode conter o diretório
+      // do clone — um campo novo (ex.: `rootPath`) que echoasse o path falha aqui.
+      // Compara-se o nome do diretório, não o path inteiro: JSON escapa `\` e a
+      // comparação bruta do caminho do Windows daria falso negativo.
+      const leaked = collectStrings(body).filter((text) => text.includes(basename(repoDir)));
+      expect(leaked).toEqual([]);
+      // O diagnóstico operacional útil continua exposto (sem caminho).
+      expect(body.checks.repo).toMatchObject({ ok: true, configured: true, cloneExists: true });
+    } finally {
+      ctx.close();
     }
   });
 
