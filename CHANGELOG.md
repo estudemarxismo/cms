@@ -57,6 +57,7 @@ CMS estiver em beta — ver
 ### Security
 
 <!-- Correções de vulnerabilidade / endurecimento. -->
+- **`@hono/node-server` 1.19.20 → 2.1.13 — bypass de middleware em `serveStatic` (GHSA-rmxm-3fg6-px4f / CVE-2026-118663):** o `serveStatic` decodificava o path uma **segunda** vez (o Hono já decodifica em `c.req.path`), então um path duplo-codificado (`/%2570rivate/x`) não casava o middleware montado por prefixo e ainda assim abria o arquivo no disco (CWE-174). Correção publicada em **2.1.3**; `apps/api` passa ao `latest` **2.1.13** (pin exato, `save-exact`), e o `npm audit` do monorepo fica em **0 vulnerabilidades**. Regressão travada em `apps/api/tests/serve-static-cve.test.ts` (piso da dependência, guarda de prefixo num harness com a ordem de montagem do `createApp` e SPA servida pelo `createApp` via `webDistDir` injetável). Bump 0.12.0 → 0.12.1 (fix = patch).
 
 ---
 
