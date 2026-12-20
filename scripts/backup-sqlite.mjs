@@ -45,7 +45,7 @@
  * | `BACKUP_R2_SECRET_ACCESS_KEY` | — | Credencial S3/R2. |
  * | `BACKUP_R2_PREFIX` | `backups` | Prefixo (pasta) das chaves no bucket. |
  * | `BACKUP_INTERVAL_SECONDS` | `86400` | Intervalo do `--loop`. |
- * | `BACKUP_NETWORK_TIMEOUT_MS` | `30000` | Timeout de rede (ms) do upload R2 e do ping. |
+ * | `BACKUP_NETWORK_TIMEOUT_MS` | `30000` | Timeout de rede (ms) do upload R2, do HEAD e do ping; inteiro decimal estrito, teto `600000`. |
  */
 import { DatabaseSync, backup } from 'node:sqlite';
 import { createCipheriv, createDecipheriv, createHash, createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
@@ -91,6 +91,14 @@ const LEVEL_WEIGHT = { debug: 10, info: 20, warn: 30, error: 40 };
  * Sobrescrevível por `BACKUP_NETWORK_TIMEOUT_MS`.
  */
 export const DEFAULT_NETWORK_TIMEOUT_MS = 30_000;
+
+/**
+ * Teto de produto (10 min) do timeout de rede. Valores acima disso são quase
+ * certamente erro de digitação (ou um `BACKUP_NETWORK_TIMEOUT_MS` em unidade
+ * errada) e caem no default; acima de `2^31−1` o `AbortSignal.timeout`
+ * estouraria o timer para 1 ms e acima de `2^32−1` lançaria `RangeError`.
+ */
+export const MAX_NETWORK_TIMEOUT_MS = 600_000;
 
 // ---------------------------------------------------------------------------
 // Logger estruturado (uma linha JSON por evento) — mesma forma do logger da API
@@ -629,13 +637,28 @@ const toInt = (raw, fallback) => {
   return Number.isFinite(n) && n >= 0 ? n : fallback;
 };
 
-/** Envs `BACKUP_R2_*` — qualquer uma definida sinaliza intenção de usar o offsite. */
+/**
+ * Converte um env em inteiro **decimal estrito**. Ao contrário de `parseInt`,
+ * rejeita notação científica (`3e4` virava 3 ms), sinal, espaço interno e
+ * qualquer coisa fora de `[min, max]` — caindo no `fallback` em vez de aceitar
+ * um valor que o `AbortSignal.timeout` não consegue honrar (S1 do review
+ * `backup-degraded-r2`).
+ */
+const toStrictInt = (raw, fallback, { min = 1, max = Number.MAX_SAFE_INTEGER } = {}) => {
+  const s = (raw ?? '').trim();
+  if (!/^\d+$/.test(s)) return fallback;
+  const n = Number(s);
+  return Number.isSafeInteger(n) && n >= min && n <= max ? n : fallback;
+};
+
+/** Configuração de R2: só as QUATRO credenciais obrigatórias sinalizam intenção
+ * de offsite. `BACKUP_R2_PREFIX` tem default (`backups`) e, sozinho, não
+ * habilita nada — por isso fica de fora (M1 do review `backup-degraded-r2`). */
 const R2_ENV_KEYS = [
   'BACKUP_R2_ENDPOINT',
   'BACKUP_R2_BUCKET',
   'BACKUP_R2_ACCESS_KEY_ID',
   'BACKUP_R2_SECRET_ACCESS_KEY',
-  'BACKUP_R2_PREFIX',
 ];
 
 /** Alguma `BACKUP_R2_*` está definida (não-vazia) no ambiente? */
@@ -651,8 +674,9 @@ function isR2Configured(r2) {
 
 /**
  * Lê o bloco `BACKUP_R2_*` do ambiente e diz se há R2 completo **ou parcial**
- * (alguma `BACKUP_R2_*` definida, inclusive só `PREFIX`, sem as quatro ⇒ o ciclo
- * fica degradado).
+ * (alguma das quatro credenciais obrigatórias definida, sem todas ⇒ o ciclo
+ * fica degradado). `BACKUP_R2_PREFIX` **não** entra na conta: tem default
+ * (`backups`) e, sozinho, não sinaliza intenção de usar o offsite.
  *
  * @param {Record<string,string|undefined>} env
  * @returns {{ r2: {endpoint:string, bucket:string, accessKeyId:string, secretAccessKey:string, prefix:string}, r2Partial: boolean }}
@@ -694,9 +718,14 @@ export function resolveConfig(env, args = {}) {
     err.code = 'config_invalid';
     throw err;
   }
-  // Timeout de rede (B4): default 30 s; 0/negativo cai no default (nunca abrir
-  // mão do timeout — sem ele uma chamada pendurada travaria o ciclo).
-  const netTimeout = toInt(env.BACKUP_NETWORK_TIMEOUT_MS, DEFAULT_NETWORK_TIMEOUT_MS);
+  // Timeout de rede (B4/S1): default 30 s; inteiro decimal estrito com teto de
+  // produto (MAX_NETWORK_TIMEOUT_MS). Inválido/fora do intervalo cai no default
+  // — nunca abrir mão do timeout, e nunca aceitar um valor que o
+  // `AbortSignal.timeout` estoure para 1 ms (`TimeoutOverflowWarning`) ou
+  // rejeite com `RangeError` (o ping do dead-man nem chegaria ao Healthchecks).
+  const netTimeout = toStrictInt(env.BACKUP_NETWORK_TIMEOUT_MS, DEFAULT_NETWORK_TIMEOUT_MS, {
+    max: MAX_NETWORK_TIMEOUT_MS,
+  });
   // R2 parcial: alguma `BACKUP_R2_*` definida sem as quatro obrigatórias é erro de
   // configuração humano e silencioso — o ciclo marca `degraded:true` e o ping vai
   // para `<url>/fail` (sem isso o operador acha que tem offsite e o monitor concorda).
@@ -711,7 +740,7 @@ export function resolveConfig(env, args = {}) {
     r2,
     r2Partial,
     intervalSeconds: toInt(env.BACKUP_INTERVAL_SECONDS, 86_400),
-    networkTimeoutMs: netTimeout > 0 ? netTimeout : DEFAULT_NETWORK_TIMEOUT_MS,
+    networkTimeoutMs: netTimeout,
     loop: Boolean(args.loop),
   };
 }
@@ -736,8 +765,10 @@ export function resolveConfig(env, args = {}) {
  * @returns {Promise<{ res: Response|null, timedOut: boolean }>}
  */
 async function fetchQuiet(fetchFn, url, init = {}, timeoutMs = DEFAULT_NETWORK_TIMEOUT_MS) {
-  const signal = init.signal ?? AbortSignal.timeout(timeoutMs);
   try {
+    // O sinal é criado DENTRO do try: `AbortSignal.timeout` lança `RangeError`
+    // para delay > 2^32−1, e o contrato deste helper é **nunca lançar** (S1).
+    const signal = init.signal ?? AbortSignal.timeout(timeoutMs);
     const res = await fetchFn(url, { ...init, signal });
     return { res, timedOut: false };
   } catch (err) {
@@ -748,8 +779,8 @@ async function fetchQuiet(fetchFn, url, init = {}, timeoutMs = DEFAULT_NETWORK_T
 
 /**
  * R2 **parcial** pelos campos do config: algum dos quatro obrigatórios está
- * preenchido, mas não todos. (`resolveConfig` detecta o caso mais amplo —
- * qualquer `BACKUP_R2_*`, inclusive `PREFIX`, definido sozinho — em `r2Partial`.)
+ * preenchido, mas não todos. Espelha o `r2Partial` do `resolveConfig` (usado
+ * quando a config é montada à mão nos testes).
  */
 function isR2Partial(r2) {
   if (!r2 || isR2Configured(r2)) return false;
@@ -936,9 +967,11 @@ async function verifyRemoteObject(r2, { keyObject, sizeBytes, md5, fetchFn, now,
  *
  * @returns {Promise<boolean>} `true` só quando o PUT foi aceito **e** verificado.
  */
-async function uploadOffsite(r2, { finalPath, fileName, encrypted, fetchFn, logger, now, timeoutMs }) {
+async function uploadOffsite(r2, { finalPath, fileName, encrypted, fetchFn, logger, now, timeoutMs, r2Partial }) {
   if (!isR2Configured(r2)) {
-    if (isR2Partial(r2)) {
+    // Usa o `r2Partial` do `resolveConfig` (fonte única do estado) em vez de
+    // recalcular só pelos quatro campos — o log nunca contradiz `degraded:true`.
+    if (r2Partial ?? isR2Partial(r2)) {
       logger('warn', 'backup.upload_config_partial', {
         missing: missingR2Vars(r2),
         hint: 'BACKUP_R2_* incompleta — defina as quatro ou remova todas (ciclo degradado)',
@@ -1047,8 +1080,9 @@ function resolveBackupDeps(config, deps) {
     encrypted: config.encryptionKey !== null && config.encryptionKey !== undefined,
     r2,
     r2Configured: isR2Configured(r2),
-    // `r2Partial` vem de `resolveConfig` (detecta até `BACKUP_R2_PREFIX` definido
-    // sozinho); para configs montadas à mão (testes), deriva dos quatro campos.
+    // `r2Partial` vem de `resolveConfig` (alguma das quatro credenciais
+    // obrigatórias sem todas); para configs montadas à mão (testes), deriva dos
+    // quatro campos. `BACKUP_R2_PREFIX` sozinho não conta (M1).
     r2Partial: config.r2Partial ?? isR2Partial(r2),
   };
 }
@@ -1162,6 +1196,7 @@ export async function runBackup(config, deps = {}) {
     logger,
     now,
     timeoutMs: networkTimeoutMs,
+    r2Partial,
   });
 
   return finish({ ok: true, file: fileName, sizeBytes, encrypted, uploaded, pruned: deleted });

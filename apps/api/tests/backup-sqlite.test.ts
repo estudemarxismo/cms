@@ -15,6 +15,8 @@ import { createHash } from 'node:crypto';
 import { mkdtempSync, rmSync, existsSync, readdirSync, readFileSync, writeFileSync, mkdirSync, utimesSync, writeSync, statSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { execFileSync } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
 import {
   computeSigV4,
   buildS3PutRequest,
@@ -331,7 +333,8 @@ describe('backup → restore (banco descartável em tmp)', () => {
     const db = new DatabaseSync(dbPath);
     db.exec('PRAGMA journal_mode=WAL');
     createCmsCoreTables(db);
-    db.exec("INSERT INTO users(email) VALUES('a@x.com'),('b@x.com'),('c@x.com')");
+    // TLD reservado (`.test`) — regra LGPD do repo para e-mails de fixture.
+    db.exec("INSERT INTO users(email) VALUES('a@example.test'),('b@example.test'),('c@example.test')");
     db.exec("INSERT INTO content_items(title) VALUES('Manifesto')");
     db.close();
   });
@@ -845,6 +848,29 @@ describe('runBackup — camadas opcionais', () => {
     expect(urls).toEqual(['https://hc-ping.com/uuid']);
   });
 
+  it('só BACKUP_R2_PREFIX (default do .env.example) ⇒ no-op intencional, sem degraded e ping verde (M1)', async () => {
+    // Reproduz o bug M1: `.env.example` traz `BACKUP_R2_PREFIX=backups` não
+    // comentado; copiado sem R2, não pode degradar o ciclo nem pingar `/fail`.
+    const env = {
+      DATABASE_PATH: dbPath,
+      BACKUP_DIR: path.join(dir, 'backups'),
+      BACKUP_R2_PREFIX: 'backups',
+      BACKUP_HEALTHCHECKS_URL: 'https://hc-ping.com/uuid',
+    };
+    const config = resolveConfig(env) as Record<string, unknown>;
+    expect(config.r2Partial).toBe(false);
+    const warn = vi.fn();
+    const fetchFn = vi.fn().mockResolvedValue({ ok: true, status: 200, headers: new Headers() });
+    const result = await runBackup(config as never, {
+      fetchFn: fetchFn as unknown as typeof fetch,
+      logger: (lvl: string, msg: string, f?: object) => lvl === 'warn' && warn(msg, f),
+    });
+    expect(result.ok).toBe(true);
+    expect((result as { degraded?: boolean }).degraded).toBeUndefined();
+    expect(warn).not.toHaveBeenCalledWith('backup.upload_config_partial', expect.anything());
+    expect(fetchFn.mock.calls.map((c) => String(c[0]))).toEqual(['https://hc-ping.com/uuid']);
+  });
+
   // ── B4: nenhuma chamada de rede pode travar o ciclo ───────────────────────
 
   /** `fetch` que só rejeita quando o `AbortSignal` do requisito dispara. */
@@ -893,6 +919,19 @@ describe('runBackup — camadas opcionais', () => {
     expect(result.ok).toBe(true);
     expect(warn).toHaveBeenCalledWith('backup.healthcheck_timeout', expect.anything());
   });
+
+  it('timeout > 2^32−1 não faz runBackup rejeitar (S1 — `fetchQuiet` nunca lança)', async () => {
+    // `AbortSignal.timeout(5_000_000_000)` lança `RangeError`; como o sinal é
+    // criado DENTRO do `try`, o ciclo resolve com `ok:true` (antes, o ping
+    // propagava o `RangeError` e `runBackup` rejeitava).
+    const fetchFn = vi.fn().mockResolvedValue({ ok: true, status: 200, headers: new Headers() });
+    const result = await runBackup(
+      baseConfig({ healthchecksUrl: 'https://hc-ping.com/uuid', networkTimeoutMs: 5_000_000_000 }),
+      { fetchFn: fetchFn as unknown as typeof fetch, logger: () => {} },
+    );
+    expect(result.ok).toBe(true);
+    expect(fetchFn).not.toHaveBeenCalled();
+  });
 });
 
 // ── createSnapshot preserva o conteúdo de um banco com WAL ─────────────────
@@ -934,16 +973,36 @@ describe('resolveConfig — timeout de rede e R2 parcial', () => {
     },
   );
 
+  it.each([['3e4'], ['2147483648'], ['5000000000'], ['600001'], [' 50 x']])(
+    'BACKUP_NETWORK_TIMEOUT_MS=%j (não-decimal / acima do teto) cai no default — sem overflow nem RangeError (S1)',
+    (raw) => {
+      // `parseInt('3e4')` = 3 ms e `AbortSignal.timeout(>2^31−1)` estoura para
+      // 1 ms / lança RangeError; o valor bruto nunca deve chegar ao timer.
+      expect(cfg({ BACKUP_NETWORK_TIMEOUT_MS: raw }).networkTimeoutMs).toBe(30_000);
+    },
+  );
+
+  it('BACKUP_NETWORK_TIMEOUT_MS: teto de produto 600000 é aceito; acima, volta ao default (S1)', () => {
+    expect(cfg({ BACKUP_NETWORK_TIMEOUT_MS: '600000' }).networkTimeoutMs).toBe(600_000);
+    expect(cfg({ BACKUP_NETWORK_TIMEOUT_MS: '45000' }).networkTimeoutMs).toBe(45_000);
+  });
+
   it('BACKUP_NETWORK_TIMEOUT_MS ausente → default 30000', () => {
     expect(cfg({}).networkTimeoutMs).toBe(30_000);
   });
 
-  it('marca r2Partial quando alguma BACKUP_R2_* está definida sem as quatro', () => {
+  it('marca r2Partial quando alguma das QUATRO credenciais está definida sem as outras (R2)', () => {
     expect(cfg({ BACKUP_R2_ENDPOINT: 'https://x.r2.cloudflarestorage.com' }).r2Partial).toBe(true);
     expect(cfg({ BACKUP_R2_BUCKET: 'b' }).r2Partial).toBe(true);
     expect(cfg({ BACKUP_R2_ACCESS_KEY_ID: 'AKID' }).r2Partial).toBe(true);
     expect(cfg({ BACKUP_R2_SECRET_ACCESS_KEY: 'S' }).r2Partial).toBe(true);
-    expect(cfg({ BACKUP_R2_PREFIX: 'foo' }).r2Partial).toBe(true);
+  });
+
+  it('BACKUP_R2_PREFIX sozinho NÃO conta como R2 parcial (tem default; M1)', () => {
+    // O `.env.example` traz `BACKUP_R2_PREFIX=backups` não comentado: copiá-lo
+    // sem R2 não pode deixar o ciclo degradado para sempre.
+    expect(cfg({ BACKUP_R2_PREFIX: 'foo' }).r2Partial).toBe(false);
+    expect(cfg({ BACKUP_R2_PREFIX: 'backups' }).r2Partial).toBe(false);
   });
 
   it('não marca r2Partial com as quatro definidas nem com nenhuma', () => {
@@ -1053,5 +1112,34 @@ describe('restore — check de identidade do banco do CMS (B10)', () => {
     const res = restoreArtifact({ inPath: good, outPath: out, key: null, force: true });
     expect(res.ok).toBe(true);
     expect(existsSync(out)).toBe(true);
+  });
+});
+
+// ── B9 — aviso de `--key` no argv (único comportamento novo sem teste) ──────
+
+describe('restore-sqlite CLI — aviso restore.key_on_argv (B9)', () => {
+  const scriptPath = fileURLToPath(new URL('../../../scripts/restore-sqlite.mjs', import.meta.url));
+
+  it('--key emite `warn restore.key_on_argv` sem ecoar o valor da chave', () => {
+    const key = Buffer.alloc(32, 7).toString('base64');
+    let stdout = '';
+    try {
+      execFileSync(
+        process.execPath,
+        [scriptPath, '--in', 'artefato-inexistente.db', '--verify-only', '--key', key],
+        {
+          encoding: 'utf8',
+          stdio: ['ignore', 'pipe', 'pipe'],
+          // O `vitest.config.ts` força `LOG_LEVEL=error` no processo de teste; o
+          // filho precisa de `warn` para emitir o aviso (que é nível warn).
+          env: { ...process.env, LOG_LEVEL: 'warn' },
+        },
+      );
+    } catch (err) {
+      // `--in` inexistente ⇒ SOURCE_MISSING ⇒ exit 1; o warn já foi para o stdout.
+      stdout = (err as { stdout?: string }).stdout ?? '';
+    }
+    expect(stdout).toContain('restore.key_on_argv');
+    expect(stdout).not.toContain(key);
   });
 });

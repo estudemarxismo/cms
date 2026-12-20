@@ -250,9 +250,12 @@ O upload é um `PUT` S3 com **AWS Signature V4** implementado em `node:crypto` (
 >   `4xx`/`5xx` ou timeout) ou a **verificação pós-PUT** falhou (`backup.upload_verify_failed`,
 >   `uploaded:false`, B7).
 >
-> Sem nenhuma `BACKUP_R2_*` o no-op intencional (só snapshot local) **não** degrada. Um único `PUT`
-> falho marca o ciclo como degradado, mas o *grace* configurado no Healthchecks absorve uma falha
-> transitória — o check só abre alerta se o próximo ciclo também falhar (o agendamento é diário).
+> Sem nenhuma `BACKUP_R2_*` — as **quatro** credenciais; `BACKUP_R2_PREFIX` tem default e **não**
+> conta — o no-op intencional (só snapshot local) **não** degrada. Um único `PUT` falho marca o ciclo
+> como degradado e já deixa o check **Down**: o Healthchecks notifica a mudança de estado assim que
+> recebe o `<url>/fail` (o *grace* só vale para um check **atrasado**, não para um `/fail` explícito).
+> Com o agendamento diário, o próximo ciclo com sucesso devolve o check para Up — para absorver uma
+> falha transitória de verdade seria preciso lógica de N falhas consecutivas no script (fora do escopo).
 >
 > **Rede com timeout (B4).** O upload, o `HEAD` da verificação e o ping usam
 > `AbortSignal.timeout(BACKUP_NETWORK_TIMEOUT_MS)` (default `30000` ms). Se estourar, o log é
@@ -298,7 +301,8 @@ ciclo é marcado degradado).
 ### 3.3 Dead-man's switch (Healthchecks.io)
 
 1. Em [healthchecks.io](https://healthchecks.io) (Free), crie um check (ex.: período 1 dia,
-   grace ~1 h). Copie a **Ping URL**.
+   grace ~1 h). O *grace* é o tempo de espera para um check **atrasado** — ele **não** absorve um
+   ping `/fail` explícito, que marca o check Down na hora (§3.2). Copie a **Ping URL**.
 2. `BACKUP_HEALTHCHECKS_URL=https://hc-ping.com/<uuid>` na aplicação.
 3. O script pinga `GET <url>` no fim OK e `GET <url>/fail` quando o ciclo falha **ou fica
    degradado** (R2 parcial, R2 sem chave de cifra, upload/verificação que falhou — §3.2). Sem a
