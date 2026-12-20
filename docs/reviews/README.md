@@ -68,6 +68,7 @@
 | :--- | :--- | :--- | :--- | :--- |
 | webmaster-reorganizacao (#153) | APROVADO | 3 | aadeade..85a422b | 20/12/2026 |
 | ci-vitest-workers-e-min-release-age (PR #160) | REPROVADO | 1 | 579a4a5..c943fbd | 20/12/2026 |
+| backup-degraded-r2 (PR #162) | APROVADO | 1 | 579a4a5..0d50398 | 20/12/2026 |
 
 ## Referências
 
