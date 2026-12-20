@@ -980,6 +980,14 @@ apenas *cita* o MIA era classificável como acervo MIA).
   `release.yml`) e o pin ser bumpado em **CMS e site**, o backend e o FE usam um
   **tipo local estendido** (`DraftWithCopyrightAudit`) espelhando o contrato —
   trocar pelo `Draft` do pacote no follow-up da release.
+- **Modo leitura (`apps/web`).** Com o contrato do `Draft` disponível,
+  `TextAnalysisEditor` exibe, no bloco **Revisão de direitos autorais** da aba de
+  metadados, **responsável + data** quando o rascunho está em **somente leitura**
+  (`pr_open`/`published`) — `Revisado por <nome> em <data>`, reusando
+  `formatReviewDate`. A renderização é **defensiva**: sem nome e sem data, ou em
+  rascunho virtual (nunca persistido), o bloco não aparece; só nome ou só data
+  rendem a frase parcial correspondente. Nenhuma regra de negócio na UI.
+  Cobertura: `apps/web/tests/copyright-provenance.test.tsx` (presença e ausência).
 - **Testes (backend/shared):** `apps/api/tests/copyright-audit.test.ts` (migração +
   CHECK, resolução de fonte dirigida pela origem, persistência do revisor/data,
   auditoria e as regras de contrato do publish via `serializeContentEntry`: MIA+CC
