@@ -1,26 +1,52 @@
-import { lazy, useEffect, useRef, useState, type KeyboardEvent } from 'react';
+import { lazy, useEffect, useRef, useState, type ComponentType, type KeyboardEvent } from 'react';
 import { DeferredBoundary } from './DeferredBoundary.js';
+import { TabErrorBoundary } from './TabErrorBoundary.js';
 import { WebmasterMaintenancePanel } from './WebmasterMaintenancePanel.js';
 
 // Issue #153 — code-splitting preservado (Fase 4.7/#57): os 4 editores de estrutura
 // continuam fora do chunk inicial; só o painel de manutenção é síncrono (aba padrão,
 // leve e já no bundle — U3 da UX). Os imports foram movidos do `App.tsx` para cá para
 // encapsular a montagem sob demanda junto do estado das abas.
-const WebmasterNavigationPanel = lazy(() =>
-  import('./WebmasterNavigationPanel.js').then((m) => ({ default: m.WebmasterNavigationPanel })),
-);
-const WebmasterFooterPanel = lazy(() =>
-  import('./WebmasterFooterPanel.js').then((m) => ({ default: m.WebmasterFooterPanel })),
-);
-const WebmasterCategoriesPanel = lazy(() =>
-  import('./WebmasterCategoriesPanel.js').then((m) => ({ default: m.WebmasterCategoriesPanel })),
-);
-const WebmasterFaqPanel = lazy(() =>
-  import('./WebmasterFaqPanel.js').then((m) => ({ default: m.WebmasterFaqPanel })),
-);
 
 /** Slugs válidos do deep-link `?wm=<slug>` da Área do Webmaster. */
 type WebmasterTabSlug = 'maintenance' | 'header' | 'footer' | 'categories' | 'faq';
+
+/** Slugs das abas com painel carregado por `React.lazy` (fora do chunk inicial). */
+type LazyTabSlug = Exclude<WebmasterTabSlug, 'maintenance'>;
+
+/** Props comuns dos 4 painéis sob demanda. */
+interface LazyPanelProps {
+  canManage: boolean;
+  isActive: boolean;
+}
+
+/**
+ * Carregadores das 4 abas lazy: `label` é o texto do `DeferredBoundary`/alerta e `load`
+ * é o `import()` dinâmico (o `React.lazy` é criado por aba, em `LazyTabPanel`).
+ */
+const LAZY_TABS: Record<
+  LazyTabSlug,
+  { label: string; load: () => Promise<{ default: ComponentType<LazyPanelProps> }> }
+> = {
+  header: {
+    label: 'o editor de cabeçalho',
+    load: () =>
+      import('./WebmasterNavigationPanel.js').then((m) => ({ default: m.WebmasterNavigationPanel })),
+  },
+  footer: {
+    label: 'o editor de rodapé',
+    load: () => import('./WebmasterFooterPanel.js').then((m) => ({ default: m.WebmasterFooterPanel })),
+  },
+  categories: {
+    label: 'o editor de categorias',
+    load: () =>
+      import('./WebmasterCategoriesPanel.js').then((m) => ({ default: m.WebmasterCategoriesPanel })),
+  },
+  faq: {
+    label: 'o editor de FAQ',
+    load: () => import('./WebmasterFaqPanel.js').then((m) => ({ default: m.WebmasterFaqPanel })),
+  },
+};
 
 /** Ordem canônica das abas (UX §0.2): Operação → Conteúdo do site. */
 const TAB_ORDER: readonly WebmasterTabSlug[] = ['maintenance', 'header', 'footer', 'categories', 'faq'];
@@ -36,6 +62,44 @@ const TAB_LABELS: Record<WebmasterTabSlug, string> = {
   categories: 'Categorias',
   faq: 'FAQ',
 };
+
+/**
+ * Painel de uma aba lazy: cria um `React.lazy` novo por tentativa e isola a falha de
+ * chunk na aba com `TabErrorBoundary` (spec B3 / UX §1 item 3). "Tentar de novo" troca
+ * o `lazy` — obrigatório porque o `React.lazy` memoriza a rejeição do `import()`.
+ *
+ * @param props.slug Aba lazy dona (`header` | `footer` | `categories` | `faq`).
+ * @param props.canManage Gate RBAC repassado ao painel.
+ * @param props.isActive `true` quando a aba está visível (keep-alive / U2).
+ * @returns O painel sob `DeferredBoundary`, ou o alerta de falha de chunk da aba.
+ *
+ * @example
+ * ```tsx
+ * <LazyTabPanel slug="footer" canManage={canManage} isActive={activeTab === 'footer'} />
+ * ```
+ */
+function LazyTabPanel({
+  slug,
+  canManage,
+  isActive,
+}: {
+  slug: LazyTabSlug;
+  canManage: boolean;
+  isActive: boolean;
+}) {
+  const { label, load } = LAZY_TABS[slug];
+  const [Panel, setPanel] = useState(() => lazy(load));
+  return (
+    <TabErrorBoundary
+      message={`Falha ao carregar ${label}.`}
+      onRetry={() => setPanel(() => lazy(load))}
+    >
+      <DeferredBoundary label={label}>
+        <Panel canManage={canManage} isActive={isActive} />
+      </DeferredBoundary>
+    </TabErrorBoundary>
+  );
+}
 
 /** Lê o `wm` da query string atual (null quando ausente). */
 function readWmParam(): string | null {
@@ -89,6 +153,9 @@ export interface WebmasterTabsProps {
  *   wrap-around (ativação automática; o foco permanece no botão da aba).
  * - **Keep-alive seguro (U2)**: os painéis recebem `isActive`; confirmações `InlineConfirm`
  *   pendentes são fechadas ao ocultar a aba, para `Esc` não ser capturado à distância.
+ * - **Falha de chunk isolada (B3)**: cada aba lazy tem `TabErrorBoundary` próprio — nav,
+ *   tablist e as outras abas seguem clicáveis; a aba com falha mostra `role="alert"` +
+ *   "Tentar de novo" (que recria o `lazy`).
  *
  * @param props.canManage Gate RBAC defensivo (ver `WebmasterTabsProps.canManage`).
  * @returns A barra de abas + os 5 wrappers `tabpanel`, ou `null` sem permissão.
@@ -177,34 +244,11 @@ export function WebmasterTabs({ canManage = true }: WebmasterTabsProps) {
   /** Conteúdo interno da aba (montado apenas após a 1ª visita — keep-alive). */
   function renderPanelContent(slug: WebmasterTabSlug) {
     const isActive = activeTab === slug;
-    switch (slug) {
-      case 'maintenance':
-        return <WebmasterMaintenancePanel canManage={canManage} isActive={isActive} />;
-      case 'header':
-        return (
-          <DeferredBoundary label="o editor de cabeçalho">
-            <WebmasterNavigationPanel canManage={canManage} isActive={isActive} />
-          </DeferredBoundary>
-        );
-      case 'footer':
-        return (
-          <DeferredBoundary label="o editor de rodapé">
-            <WebmasterFooterPanel canManage={canManage} isActive={isActive} />
-          </DeferredBoundary>
-        );
-      case 'categories':
-        return (
-          <DeferredBoundary label="o editor de categorias">
-            <WebmasterCategoriesPanel canManage={canManage} isActive={isActive} />
-          </DeferredBoundary>
-        );
-      case 'faq':
-        return (
-          <DeferredBoundary label="o editor de FAQ">
-            <WebmasterFaqPanel canManage={canManage} isActive={isActive} />
-          </DeferredBoundary>
-        );
-    }
+    return slug === 'maintenance' ? (
+      <WebmasterMaintenancePanel canManage={canManage} isActive={isActive} />
+    ) : (
+      <LazyTabPanel slug={slug} canManage={canManage} isActive={isActive} />
+    );
   }
 
   if (!canManage) return null;
