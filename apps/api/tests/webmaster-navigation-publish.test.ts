@@ -12,6 +12,7 @@ const COMMIT_SHA = 'a'.repeat(64);
 
 interface Harness {
   db: ReturnType<typeof createDatabase>['db'];
+  sqlite: ReturnType<typeof createDatabase>['sqlite'];
   close: () => void;
   commitAndPushBranch: ReturnType<typeof vi.fn>;
   createPullRequest: ReturnType<typeof vi.fn>;
@@ -23,7 +24,7 @@ interface Harness {
 }
 
 function setupApp(): Harness {
-  const { db, close } = createDatabase(':memory:', {
+  const { db, sqlite, close } = createDatabase(':memory:', {
     initialWebmasterEmail: WEBMASTER,
     initialWebmasterName: 'Webmaster',
   });
@@ -68,7 +69,7 @@ function setupApp(): Harness {
     });
   }
 
-  return { db, close, commitAndPushBranch, createPullRequest, req };
+  return { db, sqlite, close, commitAndPushBranch, createPullRequest, req };
 }
 
 /** Cria um item de navegação no menu de cabeçalho semeado e devolve o id. */
@@ -196,6 +197,36 @@ describe('Issue #12 — publish estrutural da navegação', () => {
       const body = (await res.json()) as { error: string; errors: { message: string }[] };
       expect(body.error).toBe('NAVIGATION_VALIDATION_ERROR');
       expect(body.errors.some((e) => e.message.includes('não corresponde a nenhuma rota'))).toBe(true);
+      expect(h.commitAndPushBranch).not.toHaveBeenCalled();
+    } finally {
+      h.close();
+    }
+  });
+
+  it('achado W3 — recusa publicar href com esquema proibido já gravado no banco', async () => {
+    const h = setupApp();
+    try {
+      await seedHeader(h);
+      const id = await createHeaderItem(h, {
+        itemKind: 'link',
+        label: 'Clique',
+        href: '/sobre/',
+        position: 9,
+      });
+      // Simula um valor gravado ANTES da allowlist (hoje a borda já recusaria o
+      // POST): o publish tem de barrar sozinho, senão o portal renderiza o href.
+      h.sqlite
+        .prepare('UPDATE navigation_items SET href = ? WHERE id = ?')
+        .run('javascript:alert(1)', id);
+
+      const res = await h.req(WEBMASTER, '/api/webmaster/navigation/publish', {
+        method: 'POST',
+        body: {},
+      });
+      expect(res.status).toBe(400);
+      const body = (await res.json()) as { error: string; errors: { message: string }[] };
+      expect(body.error).toBe('NAVIGATION_VALIDATION_ERROR');
+      expect(body.errors.some((e) => e.message.includes('não é permitido'))).toBe(true);
       expect(h.commitAndPushBranch).not.toHaveBeenCalled();
     } finally {
       h.close();

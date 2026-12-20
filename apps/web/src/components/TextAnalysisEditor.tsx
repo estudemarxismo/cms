@@ -424,6 +424,11 @@ export function TextAnalysisEditor({
   // Publicar via PR: revisor/webmaster em `in_review` (novo PR) ou `pr_open`
   // (atualização idempotente) — espelha `canPublishViaPullRequest` do backend.
   const canPublishViaPr = !isVirtualDraft && canPublishDraftViaPr(currentUser, draft);
+  // Issue #52 / D1 (ADR-0016 §8) — a revisão de direitos é ATESTADA por quem
+  // revisa/publica (`revisor`/`webmaster`). O `escritor` declara a proveniência
+  // (fonte, créditos, obra de terceiros), mas não marca o carimbo: o backend
+  // responde 403 `FORBIDDEN_COPYRIGHT_REVIEW` e o campo fica somente leitura.
+  const canAttestCopyright = currentUser.role !== 'escritor';
   const readOnlyNotice = isVirtualDraft ? null : readOnlyStatusNotice(draft.status);
 
   useEffect(() => {
@@ -659,6 +664,9 @@ export function TextAnalysisEditor({
       for (const [key, messages] of Object.entries(validation.fieldErrors)) {
         if (!messages || messages.length === 0) continue;
         if (key === 'revisao_direitos_autorais') {
+          // `escritor` não atesta direitos (D1): a pendência é do revisor, não um
+          // campo obrigatório do formulário do autor.
+          if (!canAttestCopyright) continue;
           merged[key] = [
             'Confirme a revisão de direitos autorais e proveniência antes de publicar.',
           ];
@@ -707,14 +715,23 @@ export function TextAnalysisEditor({
       merged.tempo_leitura_min = ['Informe o tempo estimado em minutos (mínimo 1).'];
     }
 
-    if (!revisaoDireitos) {
+    if (canAttestCopyright && !revisaoDireitos) {
       merged.revisao_direitos_autorais = [
         'Confirme a revisão de direitos autorais e proveniência antes de enviar para revisão.',
       ];
     }
 
     return merged;
-  }, [validation, slug, anoInput, parsedAno, tempoLeituraInput, parsedTempoLeitura, revisaoDireitos]);
+  }, [
+    validation,
+    slug,
+    anoInput,
+    parsedAno,
+    tempoLeituraInput,
+    parsedTempoLeitura,
+    revisaoDireitos,
+    canAttestCopyright,
+  ]);
 
   const isFormValid = Object.keys(fieldErrors).length === 0;
 
@@ -2478,6 +2495,7 @@ export function TextAnalysisEditor({
                       type="checkbox"
                       required
                       checked={revisaoDireitos}
+                      disabled={!canAttestCopyright}
                       onChange={(e) => {
                         setRevisaoDireitos(e.target.checked);
                         markTouched('revisao_direitos_autorais');
@@ -2505,6 +2523,12 @@ export function TextAnalysisEditor({
                       >
                         *
                       </span>
+                      {!canAttestCopyright && (
+                        <span className="mt-1 block text-xs font-normal text-[var(--ink-muted)]">
+                          A revisão de direitos autorais é confirmada por um revisor ou webmaster
+                          antes da publicação.
+                        </span>
+                      )}
                     </span>
                   </label>
                   {isFieldErrorVisible('revisao_direitos_autorais') &&

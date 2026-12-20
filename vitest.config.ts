@@ -4,6 +4,10 @@ export default defineConfig({
   test: {
     environment: 'node',
     include: ['apps/**/tests/**/*.test.{ts,tsx}'],
+    // Defaults do Testing Library (1000 ms) estouram sob o paralelismo default
+    // quando o caso depende de chunk lazy (`findBy*`/`waitFor`). O setup eleva o
+    // `asyncUtilTimeout` para 5 s em ambiente jsdom; falha real continua falhando.
+    setupFiles: ['apps/web/tests/setup.ts'],
     // Orçamento de tempo: sob a suíte completa (22 arquivos em paralelo) os casos
     // que fazem I/O pesado (worktree/commit/clone Git no publish, render do
     // Estúdio Modular) passam isolados em <5s, mas cruzam o default de 5000ms

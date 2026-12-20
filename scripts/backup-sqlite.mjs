@@ -288,19 +288,40 @@ export function decryptBuffer(payload, key) {
   return Buffer.concat([decipher.update(ciphertext), decipher.final()]);
 }
 
-/** Cifra um arquivo (stream) usando o mesmo formato de `encryptBuffer`. */
+/**
+ * Cifra um arquivo (stream) no mesmo formato de `encryptBuffer`, de forma
+ * **atômica**: o artefato só aparece em `dest` no `rename` final.
+ *
+ * Fluxo: corpo cifrado em `<dest>.ct` (o auth tag só existe após `final()`),
+ * cabeçalho + corpo gravados em `<dest>.tmp`, e `rename` para `dest`. Qualquer
+ * falha (disco cheio, OOM, `docker stop`) cai no `finally` que remove os dois
+ * temporários — nunca sobra `.ct` órfão (imune à retenção, que só olha nomes de
+ * snapshot) nem um arquivo parcial com o nome definitivo (B5).
+ *
+ * @param {string} src Snapshot em claro.
+ * @param {string} dest Artefato final (mesmo diretório de `src`).
+ * @param {Buffer} key Chave AES-256 (32 bytes).
+ * @returns {Promise<void>}
+ * @throws {Error} Propaga a falha de I/O/cifra após limpar os temporários.
+ */
 async function encryptFile(src, dest, key) {
   const iv = randomBytes(IV_LEN);
   const cipher = createCipheriv('aes-256-gcm', key, iv);
-  // 1º cifra o corpo para um temporário (o auth tag só existe após `final()`).
-  const tmp = `${dest}.ct`;
-  await pipeline(createReadStream(src), cipher, createWriteStream(tmp));
-  const header = Buffer.concat([ENC_MAGIC, iv, cipher.getAuthTag()]);
-  // 2º grava o destino: cabeçalho + corpo cifrado.
-  const out = createWriteStream(dest);
-  await new Promise((resolve, reject) => out.write(header, (e) => (e ? reject(e) : resolve())));
-  await pipeline(createReadStream(tmp), out);
-  rmSync(tmp, { force: true });
+  const tmpBody = `${dest}.ct`;
+  const tmpOut = `${dest}.tmp`;
+  try {
+    // 1º cifra o corpo para um temporário (o auth tag só existe após `final()`).
+    await pipeline(createReadStream(src), cipher, createWriteStream(tmpBody));
+    const header = Buffer.concat([ENC_MAGIC, iv, cipher.getAuthTag()]);
+    // 2º grava `header || corpo` no temporário e só então promove para `dest`.
+    const out = createWriteStream(tmpOut);
+    await new Promise((resolve, reject) => out.write(header, (e) => (e ? reject(e) : resolve())));
+    await pipeline(createReadStream(tmpBody), out);
+    renameSync(tmpOut, dest);
+  } finally {
+    rmSync(tmpBody, { force: true });
+    rmSync(tmpOut, { force: true });
+  }
 }
 
 // ---------------------------------------------------------------------------
@@ -493,17 +514,34 @@ export function buildS3PutRequest(p) {
  * @param {Record<string,string|undefined>} env
  * @param {Record<string,string|undefined>} args Já parseados (`--db`,`--out`).
  * @returns {object}
+ * @throws {Error & { code?: string }} `code: 'config_invalid'` quando a retenção
+ *   ficaria autodestrutiva (`dailyKeep + weeklyKeep === 0`).
+ * @example
+ * resolveConfig({ BACKUP_RETENTION_DAILY: '0', BACKUP_RETENTION_WEEKLY: '0' }); // lança config_invalid
  */
 export function resolveConfig(env, args = {}) {
   const toInt = (raw, fallback) => {
     const n = Number.parseInt((raw ?? '').trim(), 10);
     return Number.isFinite(n) && n >= 0 ? n : fallback;
   };
+  const dailyKeep = toInt(env.BACKUP_RETENTION_DAILY, 14);
+  const weeklyKeep = toInt(env.BACKUP_RETENTION_WEEKLY, 4);
+  // 0 + 0 = política que apagaria TODO snapshot: o recém-criado sobreviveria só
+  // até o próximo ciclo (o `protect` vale para o ciclo corrente) e o backup
+  // existiria por segundos. Recusa no boot em vez de aceitar retenção
+  // autodestrutiva (B2 do review backup-restore-r2).
+  if (dailyKeep + weeklyKeep === 0) {
+    const err = new Error(
+      'BACKUP_RETENTION_DAILY + BACKUP_RETENTION_WEEKLY não podem ser 0 ao mesmo tempo (a retenção apagaria o snapshot recém-criado)',
+    );
+    err.code = 'config_invalid';
+    throw err;
+  }
   return {
     dbPath: args.db ?? env.DATABASE_PATH ?? '/data/cms.db',
     backupDir: args.out ?? env.BACKUP_DIR ?? '/backups',
-    dailyKeep: toInt(env.BACKUP_RETENTION_DAILY, 14),
-    weeklyKeep: toInt(env.BACKUP_RETENTION_WEEKLY, 4),
+    dailyKeep,
+    weeklyKeep,
     encryptionKey: resolveEncryptionKey(env.BACKUP_ENCRYPTION_KEY),
     healthchecksUrl: (env.BACKUP_HEALTHCHECKS_URL ?? '').trim() || null,
     r2: {
@@ -532,18 +570,37 @@ async function fetchQuiet(fetchFn, url, init) {
   }
 }
 
-/** Aplica a retenção no diretório (mantém os recentes; exclui os antigos). */
-function applyRetention(backupDir, config, logger) {
+/**
+ * Aplica a retenção no diretório (mantém os recentes; exclui os antigos) e
+ * varre temporários órfãos de ciclos interrompidos.
+ *
+ * `protectName` é o snapshot **recém-criado**: sem ele, uma política agressiva
+ * (ex.: `BACKUP_RETENTION_DAILY=0` + `weeklyKeep` pequeno e um relógio que
+ * regrediu) apagaria justamente o arquivo que o ciclo acabou de gerar (B2).
+ *
+ * A varredura pega `cms-backup-*.(plain|ct|tmp)` com **mtime > 1 h**: um
+ * temporário em uso pelo ciclo corrente é sempre recém-criado, então o guard de
+ * idade nunca alcança um arquivo legítimo em escrita.
+ *
+ * @param {string} backupDir
+ * @param {{dailyKeep:number, weeklyKeep:number}} config
+ * @param {(lvl:string,msg:string,fields?:object)=>void} logger
+ * @param {string} [protectName] Snapshot recém-criado (nunca excluído).
+ * @returns {{deleted:string[], temps:string[]}} `deleted` = snapshots podados;
+ *   `temps` = temporários órfãos removidos.
+ */
+function applyRetention(backupDir, config, logger, protectName) {
   let names;
   try {
-    names = readdirSync(backupDir).filter((n) => BACKUP_NAME_RE.test(n));
+    names = readdirSync(backupDir);
   } catch {
-    return { deleted: [] };
+    return { deleted: [], temps: [] };
   }
-  const entries = names.map((name) => ({ name }));
+  const entries = names.filter((n) => BACKUP_NAME_RE.test(n)).map((name) => ({ name }));
   const toDelete = selectBackupsToPrune(entries, {
     dailyKeep: config.dailyKeep,
     weeklyKeep: config.weeklyKeep,
+    protect: protectName,
   });
   for (const name of toDelete) {
     try {
@@ -555,7 +612,48 @@ function applyRetention(backupDir, config, logger) {
       });
     }
   }
-  return { deleted: toDelete };
+  return { deleted: toDelete, temps: removeStaleTemps(backupDir, names, logger) };
+}
+
+/** Prefixo/sufixos dos temporários de um ciclo (`<snapshot>.plain|.ct|.tmp`). */
+const TEMP_NAME_RE = /^cms-backup-.*\.(plain|ct|tmp)$/;
+
+/** Idade mínima (1 h) para considerar um temporário órfão e removível. */
+const STALE_TEMP_MS = 60 * 60 * 1000;
+
+/**
+ * Remove temporários órfãos de ciclos interrompidos (SIGKILL/OOM no meio da
+ * cifra). Eles não casam com `BACKUP_NAME_RE` e por isso jamais seriam podados
+ * pela retenção — o diretório cresceria para sempre (B5).
+ *
+ * Só toca em arquivos com mtime > `STALE_TEMP_MS`; um `.tmp` do ciclo corrente
+ * tem mtime de segundos atrás e é preservado.
+ *
+ * @param {string} backupDir
+ * @param {string[]} names Entradas já lidas do diretório.
+ * @param {(lvl:string,msg:string,fields?:object)=>void} logger
+ * @returns {string[]} Nomes removidos.
+ */
+function removeStaleTemps(backupDir, names, logger) {
+  const cutoff = Date.now() - STALE_TEMP_MS;
+  const removed = [];
+  for (const name of names) {
+    if (!TEMP_NAME_RE.test(name)) continue;
+    const full = path.join(backupDir, name);
+    try {
+      const stat = statSync(full);
+      if (!stat.isFile() || stat.mtimeMs > cutoff) continue;
+      rmSync(full, { force: true });
+      removed.push(name);
+    } catch (err) {
+      logger('warn', 'backup.temp_cleanup_failed', {
+        file: name,
+        error: err instanceof Error ? err.name : 'unknown',
+      });
+    }
+  }
+  if (removed.length > 0) logger('info', 'backup.temp_cleanup', { removed });
+  return removed;
 }
 
 /**
@@ -669,7 +767,17 @@ export async function runBackup(config, deps = {}) {
 
   // 3) Cifra (se houver chave) — senão o snapshot fica em claro.
   if (encrypted) {
-    await encryptFile(plainPath, finalPath, config.encryptionKey);
+    try {
+      await encryptFile(plainPath, finalPath, config.encryptionKey);
+    } catch (err) {
+      logger('error', 'backup.encrypt_failed', {
+        file: fileName,
+        error: err instanceof Error ? err.message : 'unknown',
+      });
+      // Nunca deixar a cópia EM CLARO do banco no volume depois de uma falha.
+      rmSync(plainPath, { force: true });
+      return finish({ ok: false, code: 'ENCRYPT_FAILED' });
+    }
     rmSync(plainPath, { force: true });
   } else {
     renameSync(plainPath, finalPath);
@@ -678,8 +786,10 @@ export async function runBackup(config, deps = {}) {
   const sizeBytes = statSync(finalPath).size;
   logger('info', 'backup.snapshot_ok', { file: fileName, sizeBytes, encrypted, integrity: 'ok' });
 
-  // 4) Retenção local (14 diários + 4 semanais).
-  const { deleted } = applyRetention(config.backupDir, config, logger);
+  // 4) Retenção local (14 diários + 4 semanais) + limpeza de temporários órfãos.
+  // `fileName` vai como `protect`: a política nunca pode apagar o snapshot que
+  // este ciclo acabou de criar (B2).
+  const { deleted } = applyRetention(config.backupDir, config, logger, fileName);
   if (deleted.length > 0) logger('info', 'backup.retention_applied', { deleted });
 
   // 5) Upload offsite (R2) — best-effort.
