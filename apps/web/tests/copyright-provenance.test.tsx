@@ -252,3 +252,76 @@ describe('Issue #52 — proveniência auditável no editor (fonte_origem, obra_t
     expect(payload.tipo).toBe('guia');
   });
 });
+
+describe('Issue #52 (item 4) — revisor e data da revisão de direitos autorais em modo leitura', () => {
+  const reviewedAt = '2026-12-18T15:30:00Z';
+  // Mesmo formatador do componente (`formatReviewDate`): comparar pelo texto
+  // formatado no runtime evita fragilidade de fuso horário no CI.
+  const formattedReviewedAt = new Date(reviewedAt).toLocaleString('pt-BR', {
+    dateStyle: 'short',
+    timeStyle: 'short',
+  });
+
+  function renderEditor(draft: Draft) {
+    stubFetch(() => {});
+    render(
+      <ToastProvider>
+        <TextAnalysisEditor
+          draft={draft}
+          currentUser={writer}
+          onBack={() => {}}
+          onDraftUpdated={() => {}}
+        />
+      </ToastProvider>,
+    );
+    openMetadataTab();
+  }
+
+  it('exibe nome do revisor e data quando o conteúdo está em modo leitura', () => {
+    renderEditor({
+      ...textosDraft,
+      status: 'published',
+      copyrightReviewedByName: 'Revisora Chefe',
+      copyrightReviewedAt: reviewedAt,
+    });
+
+    expect(screen.getByTestId('copyright-review-audit')).toHaveTextContent(
+      `Revisado por Revisora Chefe em ${formattedReviewedAt}`,
+    );
+  });
+
+  it('exibe somente a data quando o nome do revisor não foi resolvido', () => {
+    renderEditor({
+      ...textosDraft,
+      status: 'pr_open',
+      copyrightReviewedByName: null,
+      copyrightReviewedAt: reviewedAt,
+    });
+
+    expect(screen.getByTestId('copyright-review-audit')).toHaveTextContent(
+      `Revisado em ${formattedReviewedAt}`,
+    );
+  });
+
+  it('oculta o bloco quando a revisão de direitos ainda não foi registrada', () => {
+    renderEditor({
+      ...textosDraft,
+      status: 'published',
+      copyrightReviewedByName: null,
+      copyrightReviewedAt: null,
+    });
+
+    expect(screen.queryByTestId('copyright-review-audit')).not.toBeInTheDocument();
+  });
+
+  it('não exibe o bloco fora do modo leitura, mesmo com auditoria presente', () => {
+    renderEditor({
+      ...textosDraft,
+      status: 'in_review',
+      copyrightReviewedByName: 'Revisora Chefe',
+      copyrightReviewedAt: reviewedAt,
+    });
+
+    expect(screen.queryByTestId('copyright-review-audit')).not.toBeInTheDocument();
+  });
+});
