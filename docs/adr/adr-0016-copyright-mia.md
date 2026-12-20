@@ -27,11 +27,11 @@ A `#52` fechou o achado. Este ADR registra a decisão — que hoje existe apenas
 | A migração `0011` acrescenta a `content_revisions`: `fonte_origem` com `CHECK IN ('mia','autoral','outro')`, `obra_terceiros` (`NOT NULL DEFAULT 0`), `copyright_reviewed_by` (FK `users`) e `copyright_reviewed_at` | `apps/api/src/db/migrations/0011_copyright_audit.ts:21-32` |
 | O schema Drizzle declara as mesmas colunas (origem, obra de terceiros, responsável e data da revisão) | `apps/api/src/db/schema.ts:279-286` |
 | O `POST`/`PATCH /api/drafts` grava `fonte_origem`, `obra_terceiros` e, na transição `false → true` da revisão, o **responsável + data** (preservados em reconfirmações, limpos ao desmarcar) | `apps/api/src/routes/drafts.ts:70` (`resolveCopyrightAuditFields`) |
-| A transição de revisão gera auditoria `draft.copyright_reviewed` em `audit_logs` | `docs/arquitetura-cms.md:801-805` |
-| O enum `FONTES_ORIGEM` e as regras (`MIA + CC BY-SA 4.0` exige tradutores/transcritores; `obra_terceiros: true → tipo: 'guia'`) vivem no `@estudemarxismo/shared` | `estudemarxismo/schemas` — `src/content-schemas.ts`; `docs/arquitetura-cms.md:806-815` |
-| A validação de negócio roda **no servidor de publish** (`validateSiteContentPayload`, via `serializeContentEntry`) — um conteúdo em desacordo bloqueia o PR | `docs/arquitetura-cms.md:812-815`; `apps/api/src/git/serializer.ts` |
+| A transição de revisão gera auditoria `draft.copyright_reviewed` em `audit_logs` | `docs/arquitetura-cms.md:835-838` |
+| O enum `FONTES_ORIGEM` e as regras (`MIA + CC BY-SA 4.0` exige tradutores/transcritores; `obra_terceiros: true → tipo: 'guia'`) vivem no `@estudemarxismo/shared` | `estudemarxismo/schemas` — `src/content-schemas.ts`; `docs/arquitetura-cms.md:849-858` |
+| A validação de negócio roda **no servidor de publish** (`validateSiteContentPayload`, via `serializeContentEntry`) — um conteúdo em desacordo bloqueia o PR | `docs/arquitetura-cms.md:855-858`; `apps/api/src/git/serializer.ts` |
 | O editor (`TextAnalysisEditor`) dirige a UI pelo enum; a obrigatoriedade de `fonte_url` segue a origem declarada; nenhuma regra é reimplementada na UI | `apps/web/src/components/TextAnalysisEditor.tsx`; `apps/web/tests/copyright-provenance.test.tsx` |
-| O legado sem `fonte_origem` (`NULL`) continua legível e é semeado **uma vez** pela heurística antiga | `docs/arquitetura-cms.md:818-820`; migração `0011` |
+| O legado sem `fonte_origem` (`NULL`) continua legível e é semeado **uma vez** pela heurística antiga | `docs/arquitetura-cms.md:831-834`; migração `0011` |
 
 ### 1.2. O que está em jogo
 

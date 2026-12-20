@@ -23,8 +23,8 @@ Até a Fase 4.1 existia apenas um procedimento manual (`docs/runbooks/backup-res
 | O snapshot usa a **API de backup online do `node:sqlite`** (equivalente a `sqlite3 .backup`) com conexão **read-only** — nunca copia `cms.db`/`cms.db-wal` com `cp` | `scripts/backup-sqlite.mjs:14-18` (cabeçalho) |
 | Cada cópia passa por `PRAGMA integrity_check` antes de ser considerada válida | `scripts/backup-sqlite.mjs:344-352` |
 | A cifra é **AES-256-GCM** opcional (`BACKUP_ENCRYPTION_KEY`, 32 bytes em base64 ou 64 em hex) | `scripts/backup-sqlite.mjs:259` (`encryptBuffer`), env em `:38-41` |
-| Retenção: **14 diários + 4 semanais ISO** distintos, sempre local | `scripts/backup-sqlite.mjs:505-506` |
-| Upload offsite para o **Cloudflare R2** via **AWS Signature V4** (`PUT` de objeto), endpoint/bucket/credenciais por env | `scripts/backup-sqlite.mjs:361-452`, `:505-513` |
+| Retenção: **14 diários + 4 semanais ISO** distintos, sempre local | `scripts/backup-sqlite.mjs:192-194` (`selectBackupsToPrune` — defaults `dailyKeep`/`weeklyKeep`) |
+| Upload offsite para o **Cloudflare R2** via **AWS Signature V4** (`PUT` de objeto), endpoint/bucket/credenciais por env | `scripts/backup-sqlite.mjs:382-453` (SigV4), `:667` (`uploadOffsite`) |
 | Ping opcional de **dead-man switch** (Healthchecks) ao final do ciclo | `scripts/backup-sqlite.mjs:1-30` (tabela de env), `docs/runbooks/backup-restore.md:7-10` |
 | O restore é um script par: decifra (se `.db.enc`), verifica integridade e só então grava; `--verify-only` confere sem gravar | `scripts/restore-sqlite.mjs:1-14` |
 | Em produção o ciclo roda por **Scheduled Task do Coolify** (diária, `0 3 * * *`) — o serviço `backup` do `docker-compose.yml` **não** roda, porque o Coolify usa build pack `dockerfile` | `docs/runbooks/backup-restore.md:7-10`, `:21` |
