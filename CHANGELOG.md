@@ -56,6 +56,7 @@ CMS estiver em beta — ver
 ### Security
 
 <!-- Correções de vulnerabilidade / endurecimento. -->
+- **LGPD — banco de dev deixou de guardar e-mail real (achado A7 do review `autenticacao-rbac`, refs #55):** `apps/api/data/cms-dev.db` (gitignored) tinha `webmaster@estudemarxismo.com.br` e o e-mail pessoal do escritor, violando a política de fixture com TLD reservado `.test`. Novo `scripts/sanitize-dev-db.mjs` (`npm run sanitize:dev-db`) reescreve `users.email`/`users.name` e **qualquer** coluna TEXT (inclusive `audit_logs.actor_email_snapshot` e JSON de auditoria) para fixtures derivadas do papel — `<role_code>@estudemarxismo.test` / `<Papel> de Teste` —, sem reproduzir o endereço real no código. É fail-closed (e-mail sem usuário correspondente aborta sem escrever), derruba e recria os triggers de imutabilidade em volta da transação, faz backup único `.bak-sanitize`, roda `VACUUM` e prova pelos **bytes** do arquivo que não sobrou resíduo (140 linhas reescritas, 0 bytes residuais). Docs de dev corrigidos (`docs/RECONSTRUCAO.md` §3.5.1 e `README.md`): `DEV_AUTH_EMAIL`/`INITIAL_WEBMASTER_EMAIL` usam `.test`, e o primeiro **não** semeia usuário — era a causa do e-mail real entrar no banco. Testes: `apps/api/tests/sanitize-dev-db.test.ts`.
 
 ---
 

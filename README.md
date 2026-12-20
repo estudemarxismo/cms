@@ -44,6 +44,12 @@ npm run dev:api   # http://localhost:3000 (configure DEV_AUTH_EMAIL no .env para
 npm run dev:web   # http://localhost:5173 (proxy /api -> :3000)
 ```
 
+> **Banco de dev e LGPD:** `apps/api/data/cms-dev.db` é dado de teste, então todo e-mail
+> ali usa o TLD reservado `.test` (ex.: `webmaster@estudemarxismo.test`) — nunca o endereço
+> real de um colaborador. Se o banco local tiver e-mail real, rode
+> `node scripts/sanitize-dev-db.mjs --dry-run` e depois sem `--dry-run` (passo a passo em
+> [`docs/RECONSTRUCAO.md`](./docs/RECONSTRUCAO.md) §3.5.1).
+
 ## Qualidade e Testes
 
 ```bash
