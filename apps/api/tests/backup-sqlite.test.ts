@@ -11,12 +11,18 @@
  */
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { DatabaseSync } from 'node:sqlite';
-import { mkdtempSync, rmSync, existsSync, readdirSync, readFileSync, writeFileSync, mkdirSync, utimesSync, writeSync } from 'node:fs';
+import { createHash } from 'node:crypto';
+import { mkdtempSync, rmSync, existsSync, readdirSync, readFileSync, writeFileSync, mkdirSync, utimesSync, writeSync, statSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { execFileSync } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
 import {
   computeSigV4,
   buildS3PutRequest,
+  buildS3HeadRequest,
+  EMPTY_SHA256,
+  hashFile,
   sanitizeTimestamp,
   selectBackupsToPrune,
   resolveConfig,
@@ -28,7 +34,16 @@ import {
   verifyIntegrity,
   runBackup,
 } from '../../../scripts/backup-sqlite.mjs';
-import { restoreArtifact, isEncrypted } from '../../../scripts/restore-sqlite.mjs';
+import { restoreArtifact, isEncrypted, verifyCmsDatabase, REQUIRED_TABLES } from '../../../scripts/restore-sqlite.mjs';
+
+/** Cria (num banco aberto) as tabelas mínimas de identidade do CMS (B10). */
+function createCmsCoreTables(db: DatabaseSync) {
+  db.exec('CREATE TABLE schema_migrations(version TEXT PRIMARY KEY, name TEXT, checksum TEXT, applied_at TEXT)');
+  db.exec('CREATE TABLE users(id INTEGER PRIMARY KEY, email TEXT)');
+  db.exec('CREATE TABLE content_items(id INTEGER PRIMARY KEY, title TEXT)');
+  db.exec('CREATE TABLE content_revisions(id INTEGER PRIMARY KEY, content_item_id INTEGER)');
+  db.exec('CREATE TABLE audit_logs(id INTEGER PRIMARY KEY, actor_email TEXT)');
+}
 
 // ── Vetores independentes de SigV4 ─────────────────────────────────────────
 
@@ -317,9 +332,9 @@ describe('backup → restore (banco descartável em tmp)', () => {
     dbPath = path.join(dir, 'cms.db');
     const db = new DatabaseSync(dbPath);
     db.exec('PRAGMA journal_mode=WAL');
-    db.exec('CREATE TABLE users(id INTEGER PRIMARY KEY, email TEXT)');
-    db.exec("INSERT INTO users(email) VALUES('a@x.com'),('b@x.com'),('c@x.com')");
-    db.exec('CREATE TABLE content_items(id INTEGER PRIMARY KEY, title TEXT)');
+    createCmsCoreTables(db);
+    // TLD reservado (`.test`) — regra LGPD do repo para e-mails de fixture.
+    db.exec("INSERT INTO users(email) VALUES('a@example.test'),('b@example.test'),('c@example.test')");
     db.exec("INSERT INTO content_items(title) VALUES('Manifesto')");
     db.close();
   });
@@ -570,42 +585,97 @@ describe('runBackup — camadas opcionais', () => {
     expect(existsSync(fresh)).toBe(true);
   });
 
-  it('faz upload assinado quando R2 + chave estão configurados', async () => {
-    const fetchFn = vi.fn().mockResolvedValue({ ok: true, status: 200 });
+  const r2Full = {
+    endpoint: 'https://abc123.r2.cloudflarestorage.com',
+    bucket: 'cms-backups',
+    accessKeyId: 'AKID',
+    secretAccessKey: 'SECRET',
+    prefix: 'backups',
+  };
+
+  /** `fetch` mock que aceita o PUT e responde ao HEAD com tamanho+ETag do artefato. */
+  const okR2Fetch = (backupDir: string) =>
+    vi.fn(async (_url: string, init: { method: string; headers?: Record<string, string> }) => {
+      if (init.method === 'PUT') return { ok: true, status: 200, headers: new Headers() };
+      const [file] = readdirSync(backupDir).filter((f) => /\.db(\.enc)?$/.test(f));
+      const { md5, sizeBytes } = await hashFile(path.join(backupDir, file));
+      return {
+        ok: true,
+        status: 200,
+        headers: new Headers({ 'content-length': String(sizeBytes), etag: `"${md5}"` }),
+      };
+    });
+
+  it('faz upload assinado e verifica o objeto (HEAD) quando R2 + chave estão configurados', async () => {
+    const backupDir = path.join(dir, 'backups');
+    const fetchFn = okR2Fetch(backupDir);
     const result = await runBackup(
-      baseConfig({
-        encryptionKey: Buffer.alloc(32, 5),
-        r2: {
-          endpoint: 'https://abc123.r2.cloudflarestorage.com',
-          bucket: 'cms-backups',
-          accessKeyId: 'AKID',
-          secretAccessKey: 'SECRET',
-          prefix: 'backups',
-        },
-      }),
+      baseConfig({ encryptionKey: Buffer.alloc(32, 5), r2: r2Full }),
       { fetchFn: fetchFn as unknown as typeof fetch },
     );
     expect(result.ok).toBe(true);
     expect(result.uploaded).toBe(true);
+    expect((result as { degraded?: boolean }).degraded).toBeUndefined();
     const [url, init] = fetchFn.mock.calls[0];
     expect(String(url)).toContain('/cms-backups/backups/cms-backup-');
     expect(init.method).toBe('PUT');
-    expect(init.headers.Authorization).toContain('AWS4-HMAC-SHA256');
+    expect(init.headers?.Authorization).toContain('AWS4-HMAC-SHA256');
+    // Verificação pós-PUT: o PUT é seguido de um HEAD do mesmo objeto.
+    const headCall = fetchFn.mock.calls.find((c) => (c[1] as { method: string }).method === 'HEAD');
+    expect(headCall).toBeDefined();
+    expect(String(headCall![0])).toBe(String(url));
+  });
+
+  it('objeto truncado no bucket ⇒ warn upload_verify_failed, uploaded=false e ciclo degradado (B7/R1)', async () => {
+    const backupDir = path.join(dir, 'backups');
+    const warn = vi.fn();
+    const fetchFn = vi.fn(async (_url: string, init: { method: string }) => {
+      if (init.method === 'PUT') return { ok: true, status: 200, headers: new Headers() };
+      const [file] = readdirSync(backupDir).filter((f) => /\.db(\.enc)?$/.test(f));
+      const sizeBytes = statSync(path.join(backupDir, file)).size;
+      // Objeto truncado no bucket: Content-Length menor que o artefato local.
+      return { ok: true, status: 200, headers: new Headers({ 'content-length': String(sizeBytes - 512) }) };
+    });
+    const result = await runBackup(
+      baseConfig({ encryptionKey: Buffer.alloc(32, 5), r2: r2Full, healthchecksUrl: 'https://hc-ping.com/uuid' }),
+      {
+        fetchFn: fetchFn as unknown as typeof fetch,
+        logger: (lvl: string, msg: string, f?: object) => lvl === 'warn' && warn(msg, f),
+      },
+    );
+    expect(result.ok).toBe(true);
+    expect(result.uploaded).toBe(false);
+    expect((result as { degraded?: boolean }).degraded).toBe(true);
+    expect(warn).toHaveBeenCalledWith('backup.upload_verify_failed', expect.objectContaining({ reason: 'size_mismatch' }));
+    expect(warn).not.toHaveBeenCalledWith('backup.uploaded', expect.anything());
+    // O dead-man recebe /fail, não a URL de sucesso.
+    const urls = fetchFn.mock.calls.map((c) => String(c[0]));
+    expect(urls).toContain('https://hc-ping.com/uuid/fail');
+  });
+
+  it('HEAD indisponível (404/erro) ⇒ warn e uploaded=false (B7)', async () => {
+    const warn = vi.fn();
+    const fetchFn = vi.fn(async (_url: string, init: { method: string }) =>
+      init.method === 'PUT'
+        ? { ok: true, status: 200, headers: new Headers() }
+        : { ok: false, status: 404, headers: new Headers() },
+    );
+    const result = await runBackup(
+      baseConfig({ encryptionKey: Buffer.alloc(32, 5), r2: r2Full }),
+      {
+        fetchFn: fetchFn as unknown as typeof fetch,
+        logger: (lvl: string, msg: string, f?: object) => lvl === 'warn' && warn(msg, f),
+      },
+    );
+    expect(result.uploaded).toBe(false);
+    expect(warn).toHaveBeenCalledWith('backup.upload_verify_failed', expect.objectContaining({ reason: 'head_failed' }));
   });
 
   it('não faz upload em claro (R2 sem chave → skip com warn)', async () => {
     const fetchFn = vi.fn();
     const warn = vi.fn();
     const result = await runBackup(
-      baseConfig({
-        r2: {
-          endpoint: 'https://abc123.r2.cloudflarestorage.com',
-          bucket: 'cms-backups',
-          accessKeyId: 'AKID',
-          secretAccessKey: 'SECRET',
-          prefix: 'backups',
-        },
-      }),
+      baseConfig({ r2: r2Full }),
       { fetchFn: fetchFn as unknown as typeof fetch, logger: (lvl: string, msg: string, f?: object) => lvl === 'warn' && warn(msg, f) },
     );
     expect(result.uploaded).toBe(false);
@@ -618,7 +688,10 @@ describe('runBackup — camadas opcionais', () => {
     await runBackup(baseConfig({ healthchecksUrl: 'https://hc-ping.com/uuid' }), {
       fetchFn: fetchFn as unknown as typeof fetch,
     });
-    expect(fetchFn).toHaveBeenCalledWith('https://hc-ping.com/uuid', { method: 'GET' });
+    expect(fetchFn).toHaveBeenCalledWith(
+      'https://hc-ping.com/uuid',
+      expect.objectContaining({ method: 'GET' }),
+    );
   });
 
   it('pinga /fail quando a origem some', async () => {
@@ -629,7 +702,235 @@ describe('runBackup — camadas opcionais', () => {
     );
     expect(result.ok).toBe(false);
     expect(result.code).toBe('SOURCE_MISSING');
-    expect(fetchFn).toHaveBeenCalledWith('https://hc-ping.com/uuid/fail', { method: 'GET' });
+    expect(fetchFn).toHaveBeenCalledWith(
+      'https://hc-ping.com/uuid/fail',
+      expect.objectContaining({ method: 'GET' }),
+    );
+  });
+
+  // ── B1: R2 configurado sem chave ⇒ offsite degradado (ping /fail) ─────────
+
+  it('R2 configurado sem chave ⇒ ping /fail e degradado, mas o ciclo local segue ok (B1)', async () => {
+    const fetchFn = vi.fn().mockResolvedValue({ ok: true, status: 200, headers: new Headers() });
+    const warn = vi.fn();
+    const result = await runBackup(
+      baseConfig({ healthchecksUrl: 'https://hc-ping.com/uuid', r2: r2Full }),
+      {
+        fetchFn: fetchFn as unknown as typeof fetch,
+        logger: (lvl: string, msg: string, f?: object) => lvl === 'warn' && warn(msg, f),
+      },
+    );
+    // O snapshot local continua ok — não regride o caminho local.
+    expect(result.ok).toBe(true);
+    expect(result.uploaded).toBe(false);
+    expect((result as { degraded?: boolean }).degraded).toBe(true);
+    // Offsite recusado (nunca em claro) e o monitor acusa via /fail.
+    expect(warn).toHaveBeenCalledWith('backup.upload_skipped_no_key', expect.anything());
+    expect(fetchFn).toHaveBeenCalledTimes(1);
+    expect(String(fetchFn.mock.calls[0][0])).toBe('https://hc-ping.com/uuid/fail');
+  });
+
+  it('R2 + chave ⇒ upload ok e ping de sucesso (não degrada) (B1)', async () => {
+    const backupDir = path.join(dir, 'backups');
+    const fetchFn = okR2Fetch(backupDir);
+    const result = await runBackup(
+      baseConfig({
+        encryptionKey: Buffer.alloc(32, 5),
+        healthchecksUrl: 'https://hc-ping.com/uuid',
+        r2: r2Full,
+      }),
+      { fetchFn: fetchFn as unknown as typeof fetch },
+    );
+    expect(result.ok).toBe(true);
+    expect(result.uploaded).toBe(true);
+    expect((result as { degraded?: boolean }).degraded).toBeUndefined();
+    // PUT no R2 + HEAD de verificação + ping no fim OK (sem /fail).
+    const urls = fetchFn.mock.calls.map((c) => String(c[0]));
+    expect(urls.some((u) => u.includes('/cms-backups/backups/cms-backup-'))).toBe(true);
+    expect(urls).toContain('https://hc-ping.com/uuid');
+    expect(urls).not.toContain('https://hc-ping.com/uuid/fail');
+  });
+
+  // ── R1: R2 completo + chave, mas o PUT falha ⇒ ciclo degradado ────────────
+
+  it('PUT rejeitado (ECONNRESET) ⇒ ok:true, uploaded:false, degraded:true e ping /fail (R1)', async () => {
+    const warn = vi.fn();
+    const fetchFn = vi.fn(async (_url: string, init: { method: string }) => {
+      if (init.method === 'PUT') throw new Error('ECONNRESET');
+      return { ok: true, status: 200, headers: new Headers() };
+    });
+    const result = await runBackup(
+      baseConfig({
+        encryptionKey: Buffer.alloc(32, 5),
+        healthchecksUrl: 'https://hc-ping.com/uuid',
+        r2: r2Full,
+      }),
+      {
+        fetchFn: fetchFn as unknown as typeof fetch,
+        logger: (lvl: string, msg: string, f?: object) => lvl === 'warn' && warn(msg, f),
+      },
+    );
+    expect(result.ok).toBe(true);
+    expect(result.uploaded).toBe(false);
+    expect((result as { degraded?: boolean }).degraded).toBe(true);
+    expect(warn).toHaveBeenCalledWith('backup.upload_failed', expect.objectContaining({ status: 'network' }));
+    const urls = fetchFn.mock.calls.map((c) => String(c[0]));
+    expect(urls).toContain('https://hc-ping.com/uuid/fail');
+    expect(urls).not.toContain('https://hc-ping.com/uuid');
+  });
+
+  it('R2 responde 5xx no PUT ⇒ mesmo desfecho degradado + ping /fail (R1)', async () => {
+    const warn = vi.fn();
+    const fetchFn = vi.fn(async (_url: string, init: { method: string }) =>
+      init.method === 'PUT'
+        ? { ok: false, status: 503, headers: new Headers() }
+        : { ok: true, status: 200, headers: new Headers() },
+    );
+    const result = await runBackup(
+      baseConfig({
+        encryptionKey: Buffer.alloc(32, 5),
+        healthchecksUrl: 'https://hc-ping.com/uuid',
+        r2: r2Full,
+      }),
+      {
+        fetchFn: fetchFn as unknown as typeof fetch,
+        logger: (lvl: string, msg: string, f?: object) => lvl === 'warn' && warn(msg, f),
+      },
+    );
+    expect(result.ok).toBe(true);
+    expect(result.uploaded).toBe(false);
+    expect((result as { degraded?: boolean }).degraded).toBe(true);
+    expect(warn).toHaveBeenCalledWith('backup.upload_failed', expect.objectContaining({ status: 503 }));
+    expect(fetchFn.mock.calls.map((c) => String(c[0]))).toContain('https://hc-ping.com/uuid/fail');
+  });
+
+  // ── R2: BACKUP_R2_* parcial ⇒ ciclo degradado (sem offsite) ───────────────
+
+  it('BACKUP_R2_* parcial (endpoint+bucket sem credenciais) ⇒ degraded:true e ping /fail (R2)', async () => {
+    const env = {
+      DATABASE_PATH: dbPath,
+      BACKUP_DIR: path.join(dir, 'backups'),
+      BACKUP_R2_ENDPOINT: r2Full.endpoint,
+      BACKUP_R2_BUCKET: r2Full.bucket,
+      BACKUP_HEALTHCHECKS_URL: 'https://hc-ping.com/uuid',
+    };
+    const config = resolveConfig(env) as Record<string, unknown>;
+    expect(config.r2Partial).toBe(true);
+    const warn = vi.fn();
+    const fetchFn = vi.fn().mockResolvedValue({ ok: true, status: 200, headers: new Headers() });
+    const result = await runBackup(config as never, {
+      fetchFn: fetchFn as unknown as typeof fetch,
+      logger: (lvl: string, msg: string, f?: object) => lvl === 'warn' && warn(msg, f),
+    });
+    expect(result.ok).toBe(true);
+    expect(result.uploaded).toBe(false);
+    expect((result as { degraded?: boolean }).degraded).toBe(true);
+    expect(warn).toHaveBeenCalledWith(
+      'backup.upload_config_partial',
+      expect.objectContaining({
+        missing: expect.arrayContaining(['BACKUP_R2_ACCESS_KEY_ID', 'BACKUP_R2_SECRET_ACCESS_KEY']),
+      }),
+    );
+    // Nenhum upload tentado; só o ping, e na URL de falha.
+    expect(fetchFn).toHaveBeenCalledTimes(1);
+    expect(String(fetchFn.mock.calls[0][0])).toBe('https://hc-ping.com/uuid/fail');
+  });
+
+  it('sem nenhuma BACKUP_R2_* e sem chave ⇒ ok:true, sem degraded e ping de sucesso (no-op intencional)', async () => {
+    const fetchFn = vi.fn().mockResolvedValue({ ok: true, status: 200, headers: new Headers() });
+    const result = await runBackup(
+      baseConfig({ healthchecksUrl: 'https://hc-ping.com/uuid' }),
+      { fetchFn: fetchFn as unknown as typeof fetch, logger: () => {} },
+    );
+    expect(result.ok).toBe(true);
+    expect((result as { degraded?: boolean }).degraded).toBeUndefined();
+    const urls = fetchFn.mock.calls.map((c) => String(c[0]));
+    expect(urls).toEqual(['https://hc-ping.com/uuid']);
+  });
+
+  it('só BACKUP_R2_PREFIX (default do .env.example) ⇒ no-op intencional, sem degraded e ping verde (M1)', async () => {
+    // Reproduz o bug M1: `.env.example` traz `BACKUP_R2_PREFIX=backups` não
+    // comentado; copiado sem R2, não pode degradar o ciclo nem pingar `/fail`.
+    const env = {
+      DATABASE_PATH: dbPath,
+      BACKUP_DIR: path.join(dir, 'backups'),
+      BACKUP_R2_PREFIX: 'backups',
+      BACKUP_HEALTHCHECKS_URL: 'https://hc-ping.com/uuid',
+    };
+    const config = resolveConfig(env) as Record<string, unknown>;
+    expect(config.r2Partial).toBe(false);
+    const warn = vi.fn();
+    const fetchFn = vi.fn().mockResolvedValue({ ok: true, status: 200, headers: new Headers() });
+    const result = await runBackup(config as never, {
+      fetchFn: fetchFn as unknown as typeof fetch,
+      logger: (lvl: string, msg: string, f?: object) => lvl === 'warn' && warn(msg, f),
+    });
+    expect(result.ok).toBe(true);
+    expect((result as { degraded?: boolean }).degraded).toBeUndefined();
+    expect(warn).not.toHaveBeenCalledWith('backup.upload_config_partial', expect.anything());
+    expect(fetchFn.mock.calls.map((c) => String(c[0]))).toEqual(['https://hc-ping.com/uuid']);
+  });
+
+  // ── B4: nenhuma chamada de rede pode travar o ciclo ───────────────────────
+
+  /** `fetch` que só rejeita quando o `AbortSignal` do requisito dispara. */
+  const hangingFetch = (): typeof fetch =>
+    ((_input: string | URL | Request, init?: RequestInit) =>
+      new Promise<Response>((_resolve, reject) => {
+        const signal = init?.signal;
+        if (!signal) return;
+        signal.addEventListener('abort', () => reject(signal.reason));
+      })) as unknown as typeof fetch;
+
+  it('timeout no upload do R2 não trava o ciclo: retorna ok com uploaded:false e degradado (B4)', async () => {
+    const warn = vi.fn();
+    const t0 = Date.now();
+    const result = await runBackup(
+      baseConfig({
+        encryptionKey: Buffer.alloc(32, 5),
+        networkTimeoutMs: 50,
+        healthchecksUrl: 'https://hc-ping.com/uuid',
+        r2: r2Full,
+      }),
+      {
+        fetchFn: hangingFetch(),
+        logger: (lvl: string, msg: string, f?: object) => lvl === 'warn' && warn(msg, f),
+      },
+    );
+    expect(Date.now() - t0).toBeLessThan(5_000);
+    expect(result.ok).toBe(true);
+    expect(result.uploaded).toBe(false);
+    expect((result as { degraded?: boolean }).degraded).toBe(true);
+    expect(warn).toHaveBeenCalledWith('backup.upload_timeout', expect.anything());
+    expect(warn).toHaveBeenCalledWith('backup.healthcheck_timeout', expect.anything());
+  });
+
+  it('timeout no ping do Healthchecks não trava o ciclo (B4)', async () => {
+    const warn = vi.fn();
+    const t0 = Date.now();
+    const result = await runBackup(
+      baseConfig({ healthchecksUrl: 'https://hc-ping.com/uuid', networkTimeoutMs: 50 }),
+      {
+        fetchFn: hangingFetch(),
+        logger: (lvl: string, msg: string, f?: object) => lvl === 'warn' && warn(msg, f),
+      },
+    );
+    expect(Date.now() - t0).toBeLessThan(5_000);
+    expect(result.ok).toBe(true);
+    expect(warn).toHaveBeenCalledWith('backup.healthcheck_timeout', expect.anything());
+  });
+
+  it('timeout > 2^32−1 não faz runBackup rejeitar (S1 — `fetchQuiet` nunca lança)', async () => {
+    // `AbortSignal.timeout(5_000_000_000)` lança `RangeError`; como o sinal é
+    // criado DENTRO do `try`, o ciclo resolve com `ok:true` (antes, o ping
+    // propagava o `RangeError` e `runBackup` rejeitava).
+    const fetchFn = vi.fn().mockResolvedValue({ ok: true, status: 200, headers: new Headers() });
+    const result = await runBackup(
+      baseConfig({ healthchecksUrl: 'https://hc-ping.com/uuid', networkTimeoutMs: 5_000_000_000 }),
+      { fetchFn: fetchFn as unknown as typeof fetch, logger: () => {} },
+    );
+    expect(result.ok).toBe(true);
+    expect(fetchFn).not.toHaveBeenCalled();
   });
 });
 
@@ -653,5 +954,192 @@ describe('createSnapshot', () => {
     expect(c).toBe(2);
     writer.close();
     rmSync(dir, { recursive: true, force: true });
+  });
+});
+
+// ── resolveConfig — BACKUP_NETWORK_TIMEOUT_MS (B4) e R2 parcial (R2) ────────
+
+describe('resolveConfig — timeout de rede e R2 parcial', () => {
+  const cfg = (env: Record<string, string | undefined>) => resolveConfig(env) as Record<string, unknown>;
+
+  it('BACKUP_NETWORK_TIMEOUT_MS: 50 → 50 ms', () => {
+    expect(cfg({ BACKUP_NETWORK_TIMEOUT_MS: '50' }).networkTimeoutMs).toBe(50);
+  });
+
+  it.each([['0'], ['-5'], ['abc'], ['']])(
+    'BACKUP_NETWORK_TIMEOUT_MS=%j cai no default 30000 (nunca abre mão do timeout)',
+    (raw) => {
+      expect(cfg({ BACKUP_NETWORK_TIMEOUT_MS: raw }).networkTimeoutMs).toBe(30_000);
+    },
+  );
+
+  it.each([['3e4'], ['2147483648'], ['5000000000'], ['600001'], [' 50 x']])(
+    'BACKUP_NETWORK_TIMEOUT_MS=%j (não-decimal / acima do teto) cai no default — sem overflow nem RangeError (S1)',
+    (raw) => {
+      // `parseInt('3e4')` = 3 ms e `AbortSignal.timeout(>2^31−1)` estoura para
+      // 1 ms / lança RangeError; o valor bruto nunca deve chegar ao timer.
+      expect(cfg({ BACKUP_NETWORK_TIMEOUT_MS: raw }).networkTimeoutMs).toBe(30_000);
+    },
+  );
+
+  it('BACKUP_NETWORK_TIMEOUT_MS: teto de produto 600000 é aceito; acima, volta ao default (S1)', () => {
+    expect(cfg({ BACKUP_NETWORK_TIMEOUT_MS: '600000' }).networkTimeoutMs).toBe(600_000);
+    expect(cfg({ BACKUP_NETWORK_TIMEOUT_MS: '45000' }).networkTimeoutMs).toBe(45_000);
+  });
+
+  it('BACKUP_NETWORK_TIMEOUT_MS ausente → default 30000', () => {
+    expect(cfg({}).networkTimeoutMs).toBe(30_000);
+  });
+
+  it('marca r2Partial quando alguma das QUATRO credenciais está definida sem as outras (R2)', () => {
+    expect(cfg({ BACKUP_R2_ENDPOINT: 'https://x.r2.cloudflarestorage.com' }).r2Partial).toBe(true);
+    expect(cfg({ BACKUP_R2_BUCKET: 'b' }).r2Partial).toBe(true);
+    expect(cfg({ BACKUP_R2_ACCESS_KEY_ID: 'AKID' }).r2Partial).toBe(true);
+    expect(cfg({ BACKUP_R2_SECRET_ACCESS_KEY: 'S' }).r2Partial).toBe(true);
+  });
+
+  it('BACKUP_R2_PREFIX sozinho NÃO conta como R2 parcial (tem default; M1)', () => {
+    // O `.env.example` traz `BACKUP_R2_PREFIX=backups` não comentado: copiá-lo
+    // sem R2 não pode deixar o ciclo degradado para sempre.
+    expect(cfg({ BACKUP_R2_PREFIX: 'foo' }).r2Partial).toBe(false);
+    expect(cfg({ BACKUP_R2_PREFIX: 'backups' }).r2Partial).toBe(false);
+  });
+
+  it('não marca r2Partial com as quatro definidas nem com nenhuma', () => {
+    const full = {
+      BACKUP_R2_ENDPOINT: 'https://x.r2.cloudflarestorage.com',
+      BACKUP_R2_BUCKET: 'b',
+      BACKUP_R2_ACCESS_KEY_ID: 'AKID',
+      BACKUP_R2_SECRET_ACCESS_KEY: 'S',
+    };
+    expect(cfg({ ...full, BACKUP_R2_PREFIX: 'backups' }).r2Partial).toBe(false);
+    expect(cfg({}).r2Partial).toBe(false);
+  });
+});
+
+// ── B6 — hash em streaming (sem carregar o arquivo em memória) ─────────────
+
+describe('hashFile (B6 — streaming)', () => {
+  it('calcula sha256/md5/tamanho de um arquivo grande em blocos', async () => {
+    const dir = mkdtempSync(path.join(os.tmpdir(), 'cms-hash-'));
+    const file = path.join(dir, 'blob.bin');
+    const bytes = Buffer.alloc(1024 * 64 + 7, 0xab);
+    writeFileSync(file, bytes);
+    const out = await hashFile(file);
+    expect(out.sizeBytes).toBe(bytes.length);
+    expect(out.sha256).toBe(createHash('sha256').update(bytes).digest('hex'));
+    expect(out.md5).toBe(createHash('md5').update(bytes).digest('hex'));
+    rmSync(dir, { recursive: true, force: true });
+  });
+
+  it('buildS3HeadRequest assina o HEAD com payload vazio e a mesma URL do PUT', () => {
+    const p = {
+      endpoint: 'https://abc123.r2.cloudflarestorage.com',
+      bucket: 'cms-backups',
+      key: 'backups/cms-backup-20261217T030000Z.db.enc',
+      accessKeyId: AKID,
+      secretAccessKey: SECRET,
+      now: new Date('2015-08-30T12:36:00Z'),
+    };
+    const head = buildS3HeadRequest(p);
+    const put = buildS3PutRequest({ ...p, body: Buffer.from('x') });
+    expect(head.url).toBe(put.url);
+    expect(head.headers['x-amz-content-sha256']).toBe(EMPTY_SHA256);
+    expect(head.headers.Authorization).toContain('AWS4-HMAC-SHA256');
+  });
+
+  it('buildS3PutRequest aceita payloadHash (streaming) e rejeita sem body nem payloadHash', () => {
+    const p = {
+      endpoint: 'https://abc123.r2.cloudflarestorage.com',
+      bucket: 'cms-backups',
+      key: 'backups/x.db.enc',
+      accessKeyId: AKID,
+      secretAccessKey: SECRET,
+      now: new Date('2015-08-30T12:36:00Z'),
+    };
+    const withHash = buildS3PutRequest({ ...p, payloadHash: EMPTY_SHA256 });
+    expect(withHash.headers['x-amz-content-sha256']).toBe(EMPTY_SHA256);
+    expect(() => buildS3PutRequest(p)).toThrow(/payloadHash/);
+  });
+});
+
+// ── B10 — identidade do banco no restore ───────────────────────────────────
+
+describe('restore — check de identidade do banco do CMS (B10)', () => {
+  let dir: string;
+  beforeEach(() => {
+    dir = mkdtempSync(path.join(os.tmpdir(), 'cms-identity-'));
+  });
+  afterEach(() => rmSync(dir, { recursive: true, force: true }));
+
+  it('RECUSA um SQLite íntegro de outro sistema e não grava nada', () => {
+    const foreign = path.join(dir, 'other.db');
+    const db = new DatabaseSync(foreign);
+    db.exec('CREATE TABLE invoices(id INTEGER PRIMARY KEY, total REAL)');
+    db.exec('INSERT INTO invoices(total) VALUES(9.99)');
+    db.close();
+    // É um SQLite estruturalmente íntegro — o integrity_check sozinho aprovaria.
+    expect(verifyIntegrity(foreign).ok).toBe(true);
+
+    const out = path.join(dir, 'out.db');
+    const res = restoreArtifact({ inPath: foreign, outPath: out, key: null, force: true });
+    expect(res.ok).toBe(false);
+    expect(res.code).toBe('WRONG_DATABASE');
+    expect(res.missingTables).toEqual(expect.arrayContaining(['schema_migrations', 'users']));
+    expect(existsSync(out)).toBe(false);
+  });
+
+  it('recusa também no --verify-only (não confia num artefato alheio)', () => {
+    const foreign = path.join(dir, 'other2.db');
+    const db = new DatabaseSync(foreign);
+    db.exec('CREATE TABLE t(a INTEGER)');
+    db.close();
+    const res = restoreArtifact({ inPath: foreign, key: null, verifyOnly: true });
+    expect(res.ok).toBe(false);
+    expect(res.code).toBe('WRONG_DATABASE');
+  });
+
+  it('aceita e grava um banco do CMS (tabelas núcleo presentes)', () => {
+    const good = path.join(dir, 'cms.db');
+    const db = new DatabaseSync(good);
+    createCmsCoreTables(db);
+    db.close();
+    expect(verifyCmsDatabase(good).ok).toBe(true);
+    expect(verifyCmsDatabase(good).missing).toEqual([]);
+    expect(REQUIRED_TABLES).toContain('schema_migrations');
+
+    const out = path.join(dir, 'restored.db');
+    const res = restoreArtifact({ inPath: good, outPath: out, key: null, force: true });
+    expect(res.ok).toBe(true);
+    expect(existsSync(out)).toBe(true);
+  });
+});
+
+// ── B9 — aviso de `--key` no argv (único comportamento novo sem teste) ──────
+
+describe('restore-sqlite CLI — aviso restore.key_on_argv (B9)', () => {
+  const scriptPath = fileURLToPath(new URL('../../../scripts/restore-sqlite.mjs', import.meta.url));
+
+  it('--key emite `warn restore.key_on_argv` sem ecoar o valor da chave', () => {
+    const key = Buffer.alloc(32, 7).toString('base64');
+    let stdout = '';
+    try {
+      execFileSync(
+        process.execPath,
+        [scriptPath, '--in', 'artefato-inexistente.db', '--verify-only', '--key', key],
+        {
+          encoding: 'utf8',
+          stdio: ['ignore', 'pipe', 'pipe'],
+          // O `vitest.config.ts` força `LOG_LEVEL=error` no processo de teste; o
+          // filho precisa de `warn` para emitir o aviso (que é nível warn).
+          env: { ...process.env, LOG_LEVEL: 'warn' },
+        },
+      );
+    } catch (err) {
+      // `--in` inexistente ⇒ SOURCE_MISSING ⇒ exit 1; o warn já foi para o stdout.
+      stdout = (err as { stdout?: string }).stdout ?? '';
+    }
+    expect(stdout).toContain('restore.key_on_argv');
+    expect(stdout).not.toContain(key);
   });
 });

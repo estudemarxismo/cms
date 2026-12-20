@@ -53,7 +53,8 @@ data: 20/12/2026
 | CLI `node scripts/backup-sqlite.mjs` | flags `--db <path>`, `--out <dir>`, `--loop`, `--help` — `scripts/backup-sqlite.mjs:712-737` | valores inválidos de retenção/intervalo caem no default (`toInt` só aceita inteiro ≥ 0) — `scripts/backup-sqlite.mjs:498-517` | acesso ao host/container (nenhuma auth de aplicação) |
 | Env `BACKUP_ENCRYPTION_KEY` | base64 de 32 bytes **ou** hex de 64 chars | `resolveEncryptionKey` lança se o material não resulta em 32 bytes; vazio ⇒ `null` (cifra desligada) — `scripts/backup-sqlite.mjs:228-250` | segredo de runtime no Coolify |
 | Env `BACKUP_R2_*` | `ENDPOINT`, `BUCKET`, `ACCESS_KEY_ID`, `SECRET_ACCESS_KEY`, `PREFIX` (default `backups`) — `scripts/backup-sqlite.mjs:509-515` | upload só ocorre com **as quatro** credenciais presentes (`scripts/backup-sqlite.mjs:570-574`) | token R2 com `Object Read & Write` **restrito ao bucket** (runbook §3.2) |
-| Env `BACKUP_HEALTHCHECKS_URL` | URL do check (ping no sucesso, `…/fail` na falha) — `scripts/backup-sqlite.mjs:508,629-637` | ausente ⇒ no-op | — |
+| Env `BACKUP_HEALTHCHECKS_URL` | URL do check (ping no sucesso, `…/fail` na falha **ou no ciclo degradado**) — `scripts/backup-sqlite.mjs:508,629-637` | ausente ⇒ no-op | — |
+| Env `BACKUP_NETWORK_TIMEOUT_MS` | inteiro decimal (ms) do `PUT`, do `HEAD` de verificação e do ping; default `30000`, teto de produto `600000` — `scripts/backup-sqlite.mjs:93-101` | ausente, `0`, não-decimal (`3e4`) ou acima do teto ⇒ default; nunca um valor que estoure o `AbortSignal.timeout` (S1) | — |
 | CLI `node scripts/restore-sqlite.mjs` | `--in`, `--out`, `--key`, `--verify-only`, `--force` — `scripts/restore-sqlite.mjs:117-139` | artefato ausente ⇒ `SOURCE_MISSING`; cifrado sem chave ⇒ `KEY_REQUIRED` — `scripts/restore-sqlite.mjs:65-83` | acesso ao host |
 
 ### 2.2 Saída
@@ -62,7 +63,7 @@ data: 20/12/2026
 | :--- | :--- | :--- | :--- |
 | Artefato de snapshot | nome `cms-backup-YYYYMMDDTHHMMSSZ.db` (claro) ou `.db.enc` (cifrado) — regex `scripts/backup-sqlite.mjs:74` | — | nome é o índice da retenção; arquivo fora do padrão é ignorado (`scripts/backup-sqlite.mjs:539`) |
 | Formato cifrado | `EMBK1\n` (magic, 6 bytes) \|\| `iv` (12) \|\| `tag` (16) \|\| `ciphertext` — `scripts/backup-sqlite.mjs:77-83,259-289` | — | GCM: tag de autenticação cobre o corpo inteiro |
-| Resultado do ciclo (`runBackup`) | `{ ok, code?, file?, sizeBytes?, encrypted?, uploaded?, pruned? }` — `scripts/backup-sqlite.mjs:720,805` | `ok`, `code` (`SOURCE_MISSING`, `SNAPSHOT_FAILED`, `INTEGRITY_FAILED`), `uploaded`, `pruned` | `ok:false` ⇒ `process.exitCode = 1` (`scripts/backup-sqlite.mjs:805`) |
+| Resultado do ciclo (`runBackup`) | `{ ok, code?, file?, sizeBytes?, encrypted?, uploaded?, pruned?, degraded? }` — `scripts/backup-sqlite.mjs:720,805` | `ok`, `code` (`SOURCE_MISSING`, `SNAPSHOT_FAILED`, `INTEGRITY_FAILED`), `uploaded`, `pruned`, **`degraded`** (offsite ausente/doente com o snapshot local ok; ping vai a `/fail`) | `ok:false` ⇒ `process.exitCode = 1` (`scripts/backup-sqlite.mjs:805`) |
 | Logs | uma linha JSON por evento (`ts`, `level`, `msg`, campos) — `scripts/backup-sqlite.mjs:85-112` | `backup.snapshot_ok`, `backup.uploaded`, `backup.integrity_failed`, `backup.retention_applied`, … | é a evidência operacional do ciclo |
 | Ping do monitor | `GET <healthchecks>` no sucesso, `GET <healthchecks>/fail` na falha — `scripts/backup-sqlite.mjs:630-634` | — | dead-man switch |
 | Resultado do restore | `{ ok, code?, encrypted?, sizeBytes?, integrity? }` — `scripts/restore-sqlite.mjs:59-114` | `restore.integrity_ok`, `restore.written` | — |
@@ -77,9 +78,13 @@ O backup é um script de CLI: não há HTTP. Os "códigos" abaixo são o contrat
 | `SNAPSHOT_FAILED` | 1 | API de backup falhou (ex.: permissão no volume `/backups`) — `scripts/backup-sqlite.mjs:651-660` | `backup.snapshot_failed` |
 | `INTEGRITY_FAILED` | 1 | `PRAGMA integrity_check` reprovou a cópia — `scripts/backup-sqlite.mjs:662-668` | `backup.integrity_failed` |
 | `config_invalid` | 1 | `BACKUP_ENCRYPTION_KEY` malformada — `scripts/backup-sqlite.mjs:247,537` | `backup.config_invalid` |
-| `upload_failed` (warn) | 0 | R2 fora/5xx/credencial inválida — **não** derruba o ciclo — `scripts/backup-sqlite.mjs:598-607` | `backup.upload_failed` |
-| `upload_skipped_no_key` (warn) | 0 | R2 configurado **sem** chave de cifra ⇒ **não envia** — `scripts/backup-sqlite.mjs:575-580` | `backup.upload_skipped_no_key` |
-| `upload_disabled` (warn) | 0 | `BACKUP_R2_*` ausente ⇒ no-op — `scripts/backup-sqlite.mjs:570-574` | `backup.upload_disabled` |
+| `upload_failed` (warn) | 0 | R2 fora/5xx/credencial inválida — **não** derruba o ciclo e passa a marcar o ciclo **degradado** (`degraded:true`, ping `/fail`) — `scripts/backup-sqlite.mjs:598-607` | `backup.upload_failed` |
+| `upload_skipped_no_key` (warn) | 0 | R2 configurado **sem** chave de cifra ⇒ **não envia** (ciclo degradado) — `scripts/backup-sqlite.mjs:575-580` | `backup.upload_skipped_no_key` |
+| `upload_disabled` (warn) | 0 | `BACKUP_R2_*` ausente ⇒ no-op **saudável** (não degrada) — `scripts/backup-sqlite.mjs:570-574` | `backup.upload_disabled` |
+| `upload_config_partial` (warn) | 0 | alguma das **quatro** credenciais R2 sem as outras ⇒ sem offsite (ciclo degradado); lista os nomes em falta — `scripts/backup-sqlite.mjs:570-574` | `backup.upload_config_partial` |
+| `upload_timeout` / `upload_verify_failed` (warn) | 0 | `PUT`/`HEAD` estourou o timeout ou a verificação pós-PUT falhou ⇒ `uploaded:false`, degradado (B4/B7) | `backup.upload_timeout`, `backup.upload_verify_failed` |
+| `healthcheck_timeout` (warn) | 0 | ping ao Healthchecks estourou o timeout (nunca trava, B4) | `backup.healthcheck_timeout` |
+| `restore.key_on_argv` / `restore.wrong_database` (warn/error) | 0/1 | `--key` na CLI (B9, só drill local) / artefato que não é banco do CMS (B10, `WRONG_DATABASE`) | `restore.key_on_argv`, `restore.wrong_database` |
 | `SOURCE_MISSING`/`KEY_REQUIRED`/`DECRYPT_FAILED`/`INTEGRITY_FAILED`/`OUT_REQUIRED`/`TARGET_EXISTS` | 1 | restore — `scripts/restore-sqlite.mjs:65-102` | `restore.*` |
 
 ## 3. Regras de negócio e requisitos de performance
@@ -120,7 +125,7 @@ O backup é um script de CLI: não há HTTP. Os "códigos" abaixo são o contrat
 | B4 | `BACKUP_ENCRYPTION_KEY` com tamanho errado | `backup.config_invalid` + exit 1 **antes** de tocar no banco | `scripts/backup-sqlite.mjs:228-250,533-538` |
 | B5 | Duas execuções no mesmo dia | retenção mantém o **mais recente** do dia e remove o anterior (log `retention_applied`) | `scripts/backup-sqlite.mjs:192-222`; drill de 17/12 |
 | B6 | R2 configurado sem chave de cifra | **não envia**; `warn upload_skipped_no_key`; backup local intacto | `scripts/backup-sqlite.mjs:575-580` |
-| B7 | R2 fora do ar / credencial revogada / 5xx | `warn upload_failed`; ciclo termina `ok:true` (best-effort) e o dead-man **não** é acionado | `scripts/backup-sqlite.mjs:593-607` |
+| B7 | R2 fora do ar / credencial revogada / 5xx | `warn upload_failed`; ciclo termina `ok:true` mas **`degraded:true`** e o dead-man **é** acionado (`GET <url>/fail`) | `scripts/backup-sqlite.mjs:593-607` |
 | B8 | Healthchecks indisponível | `warn healthcheck_ping`; nunca lança | `scripts/backup-sqlite.mjs:630-635` |
 | B9 | Artefato truncado | `decryptBuffer` detecta tamanho < header e lança ⇒ `DECRYPT_FAILED` | `scripts/backup-sqlite.mjs:274-277`; `scripts/restore-sqlite.mjs:79-83` |
 | B10 | Chave errada no restore | auth tag GCM falha ⇒ `DECRYPT_FAILED` (nada é gravado) | `scripts/backup-sqlite.mjs:286-288`; `scripts/restore-sqlite.mjs:78-83` |
@@ -198,7 +203,7 @@ sequenceDiagram
 | Coolify Scheduled Task | consumidor (agendador) | `node scripts/backup-sqlite.mjs --out /backups`, cron `0 3 * * *` | — | acesso ao container | tarefa desabilitada ⇒ dead-man aciona |
 | Cofre de segredos (custódia humana) | — | `BACKUP_ENCRYPTION_KEY` (32 bytes) fora do artefato e fora do repo | — | dono | sem a chave, o restore de `.db.enc` é **impossível** (por design) |
 
-- **Envs novas:** nenhuma. Contrato atual: `BACKUP_DIR`, `BACKUP_RETENTION_DAILY` (14), `BACKUP_RETENTION_WEEKLY` (4), `BACKUP_INTERVAL_SECONDS` (86400), `BACKUP_ENCRYPTION_KEY`, `BACKUP_R2_*`, `BACKUP_HEALTHCHECKS_URL` (`.env.example:116-137`), todas runtime-only no Coolify.
+- **Envs novas:** nenhuma. Contrato atual: `BACKUP_DIR`, `BACKUP_RETENTION_DAILY` (14), `BACKUP_RETENTION_WEEKLY` (4), `BACKUP_INTERVAL_SECONDS` (86400), `BACKUP_ENCRYPTION_KEY`, `BACKUP_R2_*`, `BACKUP_HEALTHCHECKS_URL`, `BACKUP_NETWORK_TIMEOUT_MS` (30000; teto 600000) (`.env.example:116-153`), todas runtime-only no Coolify.
 - **Migrações:** nenhuma (o backup é anterior e independente do runner de migrações; o restore de um snapshot antigo traz o `schema_migrations` da época e o runner aplica as pendentes no boot).
 - **Contrato cross-repo:** `nenhum`.
 
@@ -210,7 +215,8 @@ sequenceDiagram
 - [ ] `BACKUP_ENCRYPTION_KEY` malformada ⇒ `config_invalid` + exit 1 sem tocar no banco (B4).
 - [ ] R2 configurado sem chave ⇒ **nenhum** `PUT` e log `upload_skipped_no_key` (R5, B6).
 - [ ] Retenção: 15 execuções no mesmo dia ⇒ 1 arquivo; tiers de 14 dias + 4 semanas preservados (R6, B5).
-- [ ] R2 5xx / healthcheck fora ⇒ ciclo `ok:true` com `warn` (R7, B7, B8).
+- [ ] R2 5xx / healthcheck fora ⇒ ciclo `ok:true` com `warn`, **`degraded:true`** e ping em `/fail` (R7, B7, B8).
+- [ ] Ciclo degradado (R2 parcial, R2 sem chave, upload/verificação falho) pinga `/fail`; só o no-op sem nenhuma `BACKUP_R2_*` (as quatro credenciais) pinga sucesso (B1, R1/R2, M1).
 - [ ] Restore com destino existente sem `--force` ⇒ `TARGET_EXISTS`; com `--force` grava e loga `restore.written` (R10, B11).
 - [ ] SigV4 conferido contra vetores independentes (sem rede) — `apps/api/tests/backup-sqlite.test.ts`.
 - [ ] Healthcheck: sucesso pinga a URL; falha pinga `/fail` (R9).
@@ -235,3 +241,4 @@ sequenceDiagram
 | Data | Status | Evento | Ref |
 | :--- | :--- | :--- | :--- |
 | 20/12/2026 | implementado | Retro-spec criada pelo `@arq` (Onda 2, lote 1) a partir do código em produção e da evidência de produção de 19/12/2026; `risco_efetivo: alto` (PII), ADR-0015 | `t_ed1af117` |
+| 20/12/2026 | implementado | **Alterada por #162** (retro-spec sincronizada na resolução das pendências M1/S1–S4 de `t_e01db8e3`): o ciclo degradado passa a acionar o dead-man (`degraded:true` + `/fail`, §4 B7 / §8); `degraded` no resultado do `runBackup` (§2.2); `BACKUP_NETWORK_TIMEOUT_MS` com validação decimal estrita e teto de 600000 (§2.1/§7); logs novos `backup.upload_config_partial`/`upload_verify_failed`/`upload_timeout`/`healthcheck_timeout` e `restore.key_on_argv`/`wrong_database` (§2.3); `BACKUP_R2_PREFIX` sozinho não conta como R2 parcial (M1) | `t_e01db8e3` |

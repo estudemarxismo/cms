@@ -16,13 +16,50 @@
  * node scripts/restore-sqlite.mjs --in <artefato> --out /data/cms.db --force
  * ```
  *
- * A chave vem de `--key` ou de `BACKUP_ENCRYPTION_KEY` (mesma do backup).
+ * A chave vem de `--key` **ou** de `BACKUP_ENCRYPTION_KEY` (mesma do backup).
+ * Em produção use **sempre** a env: `--key` fica no argv (`ps`, histórico do
+ * shell) e serve só para um drill local com chave descartável (B9).
  */
+import { DatabaseSync } from 'node:sqlite';
 import { readFileSync, writeFileSync, existsSync, statSync, rmSync, mkdtempSync, mkdirSync, openSync, writeSync, fsyncSync, closeSync, renameSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createLogger, decryptBuffer, resolveEncryptionKey, verifyIntegrity, ENC_MAGIC } from './backup-sqlite.mjs';
+
+/**
+ * Tabelas mínimas que **todo** banco do CMS tem desde a migração `0001`
+ * (normalized schema). Servem para recusar um SQLite íntegro de **outro**
+ * sistema antes de gravá-lo em `/data/cms.db` (B10). Não são todas as tabelas —
+ * só o conjunto estável que prova a identidade do banco.
+ */
+export const REQUIRED_TABLES = [
+  'schema_migrations',
+  'users',
+  'content_items',
+  'content_revisions',
+  'audit_logs',
+];
+
+/**
+ * Confere que o arquivo é o banco do CMS (e não um SQLite qualquer) checando a
+ * presença das tabelas de `REQUIRED_TABLES`. `PRAGMA integrity_check` só diz que
+ * o arquivo é um SQLite consistente — nada sobre a **identidade** do schema.
+ *
+ * @param {string} dbPath
+ * @returns {{ ok: boolean, missing: string[], present: number }}
+ */
+export function verifyCmsDatabase(dbPath) {
+  const db = new DatabaseSync(dbPath, { readOnly: true });
+  try {
+    const rows = db.prepare("SELECT name FROM sqlite_master WHERE type = 'table'").all();
+    const present = new Set(rows.map((r) => String(Object.values(r)[0])));
+    const missing = REQUIRED_TABLES.filter((t) => !present.has(t));
+    return { ok: missing.length === 0, missing, present: present.size };
+  } finally {
+    db.close();
+  }
+}
 
 /**
  * Indica se um buffer está no formato cifrado do script (começa com o magic).
@@ -138,16 +175,47 @@ function persistRestore({ outPath, plain, writeDeps, encrypted, integrity, logge
   }
 }
 
-/** Roda `integrity_check` num buffer, escrevendo-o num arquivo temporário. */
-function integrityOfBuffer(buf) {
+/** Roda `integrity_check` **e** o check de identidade (B10) num buffer, via temp. */
+function inspectBuffer(buf) {
   const dir = mkdtempSync(path.join(os.tmpdir(), 'restore-'));
   const tmp = path.join(dir, 'candidate.db');
   try {
     writeFileSync(tmp, buf);
-    return verifyIntegrity(tmp);
+    const integrity = verifyIntegrity(tmp);
+    const schema = integrity.ok ? verifyCmsDatabase(tmp) : { ok: false, missing: [] };
+    return { integrity, schema };
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
+}
+
+/**
+ * Recusa o artefato quando o `integrity_check` falha ou quando ele não é o
+ * banco do CMS (B10: um SQLite íntegro de outro sistema passaria no integrity).
+ * Devolve o resultado de falha, ou `null` quando o artefato é válido.
+ *
+ * @param {object} p
+ * @param {{ ok: boolean, result: string[] }} p.integrity
+ * @param {{ ok: boolean, missing: string[] }} p.schema
+ * @param {boolean} p.encrypted
+ * @param {number} p.sizeBytes
+ * @param {(lvl:string,msg:string,fields?:object)=>void} p.logger
+ * @returns {{ ok: false, code: string, encrypted: boolean, missingTables?: string[] } | null}
+ */
+function rejectInvalidArtifact({ integrity, schema, encrypted, sizeBytes, logger }) {
+  if (!integrity.ok) {
+    logger('error', 'restore.integrity_failed', { checks: integrity.result });
+    return { ok: false, code: 'INTEGRITY_FAILED', encrypted };
+  }
+  logger('info', 'restore.integrity_ok', { encrypted, sizeBytes });
+  if (!schema.ok) {
+    logger('error', 'restore.wrong_database', {
+      missing: schema.missing,
+      hint: 'o artefato não é um banco do CMS (faltam tabelas exigidas) — restore recusado',
+    });
+    return { ok: false, code: 'WRONG_DATABASE', encrypted, missingTables: schema.missing };
+  }
+  return null;
 }
 
 /**
@@ -161,7 +229,7 @@ function integrityOfBuffer(buf) {
  * @param {boolean} [p.force] Permite sobrescrever o destino.
  * @param {object} [p.writeDeps] Primitivas injetáveis de escrita (ver `writeFileAtomic`).
  * @param {(lvl:string,msg:string,fields?:object)=>void} [p.logger]
- * @returns {{ ok: boolean, code?: string, encrypted?: boolean, sizeBytes?: number, integrity?: string[] }}
+ * @returns {{ ok: boolean, code?: string, encrypted?: boolean, sizeBytes?: number, integrity?: string[], missingTables?: string[] }}
  * @example
  * restoreArtifact({ inPath: '/backups/snap.db.enc', outPath: '/data/cms.db', key, force: true });
  */
@@ -190,12 +258,9 @@ export function restoreArtifact(p) {
     }
   }
 
-  const integrity = integrityOfBuffer(plain);
-  if (!integrity.ok) {
-    logger('error', 'restore.integrity_failed', { checks: integrity.result });
-    return { ok: false, code: 'INTEGRITY_FAILED', encrypted };
-  }
-  logger('info', 'restore.integrity_ok', { encrypted, sizeBytes: plain.length });
+  const { integrity, schema } = inspectBuffer(plain);
+  const rejection = rejectInvalidArtifact({ integrity, schema, encrypted, sizeBytes: plain.length, logger });
+  if (rejection) return rejection;
 
   if (verifyOnly) return { ok: true, encrypted, sizeBytes: plain.length, integrity: integrity.result };
 
@@ -234,6 +299,14 @@ Uso: node scripts/restore-sqlite.mjs --in <artefato> [--out <destino>] [--verify
   --verify-only    Só decifra e checa integridade; não grava
   --force          Permite sobrescrever um destino existente
   --key <valor>    Chave AES (base64 32B ou hex 64); default: $BACKUP_ENCRYPTION_KEY
+                   ATENÇÃO (B9): --key vai para o argv (visível em \`ps\` e no
+                   histórico do shell). Use-o SÓ em drill local com chave
+                   descartável — NUNCA a chave de produção. Em produção use a
+                   env BACKUP_ENCRYPTION_KEY (o container já a tem).
+
+O restore só grava se o artefato for um banco do CMS: além do integrity_check,
+confere a presença de schema_migrations e das tabelas núcleo. Um SQLite íntegro de
+outro sistema é recusado com restore.wrong_database (B10).
 `;
 
 function parseArgs(argv) {
@@ -257,6 +330,13 @@ function main() {
     return;
   }
   const logger = createLogger({ level: process.env.LOG_LEVEL });
+  if (args.key) {
+    // B9: --key na CLI fica exposto no argv (ps, histórico). Nunca usar a chave
+    // de produção por aqui; serve só para drill local com chave descartável.
+    logger('warn', 'restore.key_on_argv', {
+      hint: 'use BACKUP_ENCRYPTION_KEY em produção; --key só em drill local com chave descartável',
+    });
+  }
   let key = null;
   try {
     key = resolveEncryptionKey(args.key ?? process.env.BACKUP_ENCRYPTION_KEY);
