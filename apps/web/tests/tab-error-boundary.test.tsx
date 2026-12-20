@@ -49,4 +49,33 @@ describe('TabErrorBoundary — follow-ups R2-1/R2-3/N-1', () => {
     const panel = document.getElementById('wm-panel-footer')!;
     expect(panel).toHaveFocus();
   });
+
+  it('R2-3: o alerta de chunk 404 oferece "Recarregar a página" ao lado de "Tentar de novo" e o clique chama window.location.reload()', () => {
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    const originalLocation = window.location;
+    const reload = vi.fn();
+    Object.defineProperty(window, 'location', {
+      configurable: true,
+      value: { ...originalLocation, reload },
+    });
+    try {
+      renderInPanel(
+        <TabErrorBoundary
+          message="Falha ao carregar o editor de rodapé."
+          onRetry={vi.fn()}
+        >
+          <Boom error={new Error('Loading chunk WebmasterFooterPanel failed')} />
+        </TabErrorBoundary>,
+      );
+
+      const retry = screen.getByRole('button', { name: 'Tentar de novo' });
+      const reloadButton = screen.getByRole('button', { name: 'Recarregar a página' });
+      // Mesma caixa de ações: as duas saídas ficam lado a lado no alerta.
+      expect(reloadButton.parentElement).toBe(retry.parentElement);
+      fireEvent.click(reloadButton);
+      expect(reload).toHaveBeenCalledTimes(1);
+    } finally {
+      Object.defineProperty(window, 'location', { configurable: true, value: originalLocation });
+    }
+  });
 });

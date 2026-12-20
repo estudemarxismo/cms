@@ -143,6 +143,8 @@ describe('Issue #153 — Área do Webmaster em abas', () => {
       const footerTabpanel = document.getElementById('wm-panel-footer')!;
       const alert = await within(footerTabpanel).findByRole('alert', {}, { timeout: 5000 });
       expect(alert).toHaveTextContent('Falha ao carregar o editor de rodapé.');
+      expect(within(alert).getByRole('button', { name: 'Tentar de novo' })).toBeInTheDocument();
+      expect(within(alert).getByRole('button', { name: 'Recarregar a página' })).toBeInTheDocument();
 
       // A falha fica isolada: nav, tablist e o painel da aba de origem (keep-alive) intactos.
       expect(screen.getByRole('navigation', { name: 'Navegação do CMS' })).toBeInTheDocument();
