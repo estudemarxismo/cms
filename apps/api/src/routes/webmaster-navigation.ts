@@ -16,12 +16,12 @@ import type { Logger } from '../observability/logger.js';
 import {
   buildNavigationTree,
   serializeNavigationModule,
-  validateNavigationHierarchy,
   validateNavigationTree,
   NAVIGATION_BRANCH_PREFIX,
   NAVIGATION_MODULE_PATH,
   type NavigationItemRow,
 } from '../services/navigation-serializer.js';
+import { validateStructureHierarchy } from '../services/structure-hierarchy.js';
 import type { AppEnv } from '../types.js';
 
 /** Código do menu de cabeçalho semeado (`navigation_menus.code` — migração 0002). */
@@ -148,7 +148,7 @@ export function createWebmasterNavigationRouter(options: WebmasterNavigationRout
 
     const serializerRows = rows.map(toSerializerRow);
     const tree = buildNavigationTree(serializerRows);
-    const errors = [...validateNavigationHierarchy(serializerRows), ...validateNavigationTree(tree)];
+    const errors = [...validateStructureHierarchy(serializerRows), ...validateNavigationTree(tree)];
     if (errors.length > 0) {
       return c.json(
         {

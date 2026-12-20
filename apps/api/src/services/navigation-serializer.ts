@@ -177,58 +177,6 @@ export function validateNavigationTree(tree: NavigationTree): NavigationValidati
   return errors;
 }
 
-/**
- * Valida a **integridade da hierarquia** das linhas do menu antes de montar a
- * árvore: todo `parentId` precisa apontar para um item do próprio conjunto (o
- * publish já filtra por menu, então pai de outro menu/inexistente/soft-deletado
- * cai aqui) e a cadeia de pais não pode formar ciclo.
- *
- * `buildNavigationTree` é tolerante por design (item órfão sobe para o topo e
- * ciclo some da árvore), então sem esta checagem uma linha corrompida — legada,
- * gravada antes da validação do `PATCH` (review W1) ou escrita direto no banco —
- * publicaria uma navegação **diferente** da que o webmaster vê no CMS, em
- * silêncio. Aqui o publish reprova com erro claro.
- *
- * @param rows Linhas de `navigation_items` do menu (inclui itens invisíveis).
- * @returns Problemas encontrados (`path` = id do item; vazio quando íntegra).
- * @example
- * ```ts
- * const errors = validateNavigationHierarchy(rows.map(toSerializerRow));
- * if (errors.length > 0) return c.json({ error: 'NAVIGATION_VALIDATION_ERROR', errors }, 400);
- * ```
- */
-export function validateNavigationHierarchy(
-  rows: readonly NavigationItemRow[],
-): NavigationValidationError[] {
-  const errors: NavigationValidationError[] = [];
-  const parents = new Map(rows.map((row) => [row.id, row.parentId ?? null]));
-
-  for (const row of rows) {
-    const seen = new Set<string>([row.id]);
-    let cursor = row.parentId ?? null;
-    while (cursor !== null) {
-      if (!parents.has(cursor)) {
-        errors.push({
-          path: row.id,
-          message: `O item "${row.label}" aponta para um pai que não pertence a este menu (ou foi excluído).`,
-        });
-        break;
-      }
-      if (seen.has(cursor)) {
-        errors.push({
-          path: row.id,
-          message: `O item "${row.label}" está em um ciclo de hierarquia (é subitem de si mesmo ou de um descendente).`,
-        });
-        break;
-      }
-      seen.add(cursor);
-      cursor = parents.get(cursor) ?? null;
-    }
-  }
-
-  return errors;
-}
-
 /** Escapa um literal de string TypeScript (aspas simples). */
 function quote(value: string): string {
   return `'${value.replace(/\\/g, '\\\\').replace(/'/g, "\\'")}'`;
