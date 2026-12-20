@@ -126,7 +126,9 @@ export function describeError(error: unknown): ErrorDescriptor {
  * - `PERMISSION_DENIED` → **502 `PUBLISH_GIT_PUSH_DENIED`** (App sem `Contents:
  *   Read and write` no repo site);
  * - `LEASE_UNAVAILABLE` → **502 `PUBLISH_GIT_PUSH_FAILED`** (não deu para ler o SHA
- *   remoto; abortado sem sobrescrever).
+ *   remoto; abortado sem sobrescrever);
+ * - `TIMEOUT` → **502 `PUBLISH_GIT_PUSH_FAILED`** (um comando Git do publish excedeu
+ *   `GIT_TIMEOUT_MS`; o processo foi encerrado e a fila do clone liberada).
  *
  * Exportada porque a rota de publish monta o mesmo corpo/status ao auditar e alertar
  * (`resolveGitPushFailure`) — um único ponto de verdade do contrato HTTP.
