@@ -108,6 +108,16 @@ Nota sobre o `N/A` local: o pin do shared e o E2E não rodaram aqui. Os dois tê
 
 Nenhum achado foi fechado nesta rodada (rodada inicial).
 
+**Justificativa da severidade de A1 (`[ALTO]`).** Três critérios, todos verificados no código e no diff:
+
+1. Contrato aprovado não cumprido. UX §1 (caminho 3), UX §3 (coluna Error) e spec B3 exigem que a falha de chunk fique isolada na aba. O PR não implementa nem testa isso.
+2. Alcance por uso ordinário, sem atacante. O deploy é automático a cada CI verde em `main` (`.github/workflows/deploy-cms.yml`), e o build gera chunks com hash (`dist/assets/*-<hash>.js`). Uma aba aberta durante um deploy pede o chunk antigo, que sai do servidor. A primeira troca para uma aba lazy derruba o CMS inteiro, e o webmaster só recupera recarregando a página.
+3. Perda de estado em memória. O keep-alive (B5) promete preservar as demais abas. Com a árvore desmontada, campos em edição e a publicação em andamento são perdidos.
+
+Não há vazamento de dado nem quebra de fronteira de autorização, então a classificação não é `[BLOQUEANTE]`.
+
+**Ponto de decisão para o maestro e o PO:** se o cenário de deploy com aba aberta for considerado raro e aceito como risco, A1 cai para `[MÉDIO]` e o veredito passaria a `APROVADO`, com a pendência no card `t_2c1a3439`. O @sec **não recomenda** essa reclassificação, pelo critério 1 (contrato aprovado).
+
 ```yaml
 fechados: []
 ```
