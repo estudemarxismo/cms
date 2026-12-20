@@ -625,7 +625,30 @@ reportado pelo script, mas não entra no gate (segue o pipeline do Tailwind).
   `target-size`/2.5.8). Nível AAA e regras de *best-practice* ficam fora.
 - **Fora da automação (verificação manual/Playwright, registrada no review da feature):**
   2.4.11 (foco não obscurecido) e a medição real de 2.5.8 (tamanho do alvo depende de
-  layout — o jsdom não tem layout nem pintura, então o `target-size` ali não mede pixels).
+  layout — no jsdom não há layout nem pintura, então o `target-size` ali não mede pixels:
+  passa até para um alvo de 4 px).
+- **WCAG 2.2 AA sem regra automatizada com poder de detecção (registro por critério, R2-2):**
+  - **2.4.11 — Foco Não Obscurecido (Mínimo):** **manual/Playwright** — o axe-core 4.14.1
+    não tem regra para o critério; o CSS mitiga com `scroll-mt-20` no `<h2>`, nos botões
+    de aba e nos `tabpanel`s (compensa o header sticky de 56 px), conferido em navegador
+    real na revisão de 20/12/2026.
+  - **2.5.7 — Movimento por Arrasto:** **N/A** — nenhum fluxo do CMS exige arrastar
+    (ordenação é por botões; não há `draggable`/`onDragStart` em `apps/web/src`).
+  - **2.5.8 — Tamanho do Alvo (Mínimo):** **manual + e2e em navegador real, mobile e
+    desktop** — o e2e `e2e/editorial-flow.spec.ts` audita a Área do Webmaster (5 abas)
+    com a tag `wcag22aa` em Chromium real, onde `target-size` mede pixels; mobile 320 px
+    (alvos ≥ 44 px nas abas) e desktop 1280 px medidos na revisão. No jsdom o
+    `target-size` não tem poder de detecção. Dívida registrada: botões internos
+    `h-7 w-7` (28 px) dos editores (`U7` de `docs/ux/area-webmaster.md`).
+  - **3.2.6 — Ajuda Consistente:** **N/A** — a única ajuda é o link estático do shell
+    (`Sugerir melhoria / contribuir (GitHub)`), na mesma posição em todas as telas; não
+    há conjunto de mecanismos de ajuda por página.
+  - **3.3.7 — Entrada Redundante:** **manual** — o editor mantém título e demais campos
+    da ficha num estado único (não pede o mesmo dado duas vezes) e o login é um clique
+    (`dev-login`, só em desenvolvimento) ou vem do JWT do Cloudflare Access.
+  - **3.3.8 — Autenticação Acessível (Mínimo):** **N/A** — não há formulário de senha,
+    CAPTCHA nem teste de função cognitiva: a autenticação é o JWT do Cloudflare Access
+    (IdP) ou o botão de `dev-login` (apenas com `NODE_ENV=development`).
 - **Critério de aceite:** **zero violações `critical`/`serious`** (o helper expõe `blocking`;
   violações moderadas/leves aparecem no relatório mas não reprovam).
 - **Cobertura:** os fluxos de maior complexidade — Estúdio 50/50 (editor rico + preview +
