@@ -663,6 +663,8 @@ vigente (`node:24-alpine`, publicada pelo upstream em 16/12/2026): **0 CRITICAL 
 | Base Alpine | `busybox`, `busybox-binsh`, `ssl_client` 1.38.0-r9 | `1.38.0-r13` já publicado no repositório v3.25 | **Corrigido no build**: `apk upgrade --no-cache` no estágio `runner` (3 HIGH da CVE-2026-124747, 2 MEDIUM e 1 LOW) |
 | Node/npm | `tar` 7.5.22 (npm embutido na base) | só em `tar` 8.x | **Não acionável no repositório** — justificativa abaixo |
 
+Na imagem **buildada com esta configuração** (20/12/2026: `docker build` do repo + `trivy image`) o resultado medido é **0 CRITICAL · 22 HIGH · 7 MEDIUM · 0 LOW** — a família `busybox` sai da lista; os MEDIUM restantes são `tar`/`glob`/`minimatch` do npm e um `@hono/node-server` (dependência nossa, card `t_7cedacd1`).
+
 **Por que o `tar` não é corrigido aqui.** As 22 CVEs HIGH de `tar` (20 com correção em
 8.0.0, 1 em 8.0.2 e só 1 em 7.5.24) vivem no npm que a imagem do Node embute. Tanto o
 npm **11.21.3** (o da imagem) quanto o **12.2.3** (último) declaram `tar: ^7.5.22`, então
@@ -677,7 +679,7 @@ fixados) e o processo roda como usuário não-root `node`.
 vira no-op e pode ser removido. (b) npm adotando `tar` 8: os HIGH de imagem vão a 0.
 (c) Dispatch manual do `trivy-image.yml` depois do merge do PR #143 (o workflow ainda
 não está na `main`). Até lá o gate noturno reporta HIGH sem bloquear, por decisão
-registrada neste parágrafo.
+registrada neste parágrafo. Os dois follow-ups nasceram deste card: `t_ff7aa920` (@infra — dispatch do workflow, rebuild no Coolify, monitorar `tar`/npm e `node:26-alpine`) e `t_7cedacd1` (@dev — bump major do `@hono/node-server`).
 
 ---
 
