@@ -148,9 +148,9 @@ stateDiagram-v2
 
 ## 8. Critérios de aceite (testes obrigatórios)
 
-- [ ] Novo container de abas renderiza a seção Webmaster com **paridade 1:1** com os 5 painéis atuais (manutenção, cabeçalho/menus, rodapé, categorias, FAQ) — suíte nova `webmaster-tabs.test.tsx` (a criar).
-- [ ] Apenas a aba ativa monta o painel na primeira pintura; os demais continuam `lazy` + `DeferredBoundary` — regressão `apps/web/tests/lazy-code-splitting.test.tsx`.
-- [ ] Deep-link `?wm=<slug>` seleciona a aba correta; valor ausente/desconhecido cai em `maintenance` (caso B1) — teste unitário do parse.
+- [ ] Novo container de abas renderiza a seção Webmaster com **paridade 1:1** com os 5 painéis atuais (manutenção, cabeçalho/menus, rodapé, categorias, FAQ) — suíte `apps/web/tests/webmaster-tabs.test.tsx`.
+- [ ] Apenas a aba ativa monta o painel na primeira pintura; os demais continuam `lazy` + `DeferredBoundary` — prova por contagem de GET em `apps/web/tests/webmaster-tabs.test.tsx` (a abertura só consulta a manutenção, nenhum GET de editor; `apps/web/tests/lazy-code-splitting.test.tsx` cobre só o editor rico).
+- [ ] Deep-link `?wm=<slug>` seleciona a aba correta; valor ausente/desconhecido cai em `maintenance` (caso B1) — teste unitário do parse (`parseWebmasterTab`/`readWmParam` em `apps/web/tests/webmaster-tab-parse.test.ts`) e integração em `apps/web/tests/webmaster-tabs.test.tsx`.
 - [ ] Gate RBAC preservado: sem `canManageWebmaster`, nem o `?wm=` renderiza a seção (caso B2) — regressão `apps/web/tests/app.test.tsx` (assert atual `Cabeçalho (SiteHeader)` ausente para não-webmaster permanece verde).
 - [ ] Trocar de aba com a origem em `publishing`/campo em foco **não** perde estado silenciosamente (caso B5) — teste de troca de aba com estado ativo.
 - [ ] Acessibilidade: `tablist`/`tab`/`tabpanel` com `aria-selected`/`aria-controls`, roving tabindex e navegação por setas — `apps/web/tests/a11y-keyboard.test.tsx`.
