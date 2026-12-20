@@ -647,10 +647,13 @@ reportado pelo script, mas não entra no gate (segue o pipeline do Tailwind).
     (ordenação é por botões; não há `draggable`/`onDragStart` em `apps/web/src`).
   - **2.5.8 — Tamanho do Alvo (Mínimo):** **manual + e2e em navegador real, mobile e
     desktop** — o e2e `e2e/editorial-flow.spec.ts` audita a Área do Webmaster (5 abas)
-    com a tag `wcag22aa` em Chromium real, onde `target-size` mede pixels; mobile 320 px
-    (alvos ≥ 44 px nas abas) e desktop 1280 px medidos na revisão. No jsdom o
-    `target-size` não tem poder de detecção. Dívida registrada: botões internos
-    `h-7 w-7` (28 px) dos editores (`U7` de `docs/ux/area-webmaster.md`).
+    com a tag `wcag22aa` em Chromium real, onde `target-size` mede pixels, **e também o
+    estado de erro do `ValidationSummary` com ≥2 itens** (aba Categorias com o catálogo
+    vazio → 7 itens; os links do summary têm alvo ≥ 24×24 px via `min-h-6 py-1` —
+    achado O6 da rodada 3); mobile 320 px (alvos ≥ 44 px nas abas) e desktop 1280 px
+    medidos na revisão. No jsdom o `target-size` não tem poder de detecção. Dívida
+    registrada: botões internos `h-7 w-7` (28 px) dos editores (`U7` de
+    `docs/ux/area-webmaster.md`).
   - **3.2.6 — Ajuda Consistente:** **N/A** — a única ajuda é o link estático do shell
     (`Sugerir melhoria / contribuir (GitHub)`), na mesma posição em todas as telas; não
     há conjunto de mecanismos de ajuda por página.
