@@ -152,6 +152,18 @@ A solução entregue nas Fases 1.1/1.2 (`#3`, `#4`) e endurecida em `#34`/`#35` 
 
 ### 8.2. Decisão
 
+**Finalidade e base legal, por dado.** O mapa abaixo é a fonte desta seção; o runbook §2 reproduz a mesma tabela (com os ponteiros para os blocos de SQL do §5), e mudança de prazo ou de base legal muda **nos dois lugares** (§8.6).
+
+| Dado | Finalidade | Base legal (LGPD) | Prazo | Ao fim do prazo |
+| :--- | :--- | :--- | :--- | :--- |
+| `users.email`/`name` — conta **ativa** | provisionar acesso, atribuir autoria, decidir papel | art. 7º, V (contrato com o prestador) + IX (segurança do acervo) | enquanto o acesso existir | — |
+| `users.email`/`name` — conta **inativa** | responsabilização: ligar autoria passada à pessoa | art. 7º, VI (exercício regular de direitos) | **3 anos** da desativação | anonimização (D5-b) |
+| `audit_logs.actor_email_snapshot` | provar quem fez o quê | art. 7º, VI | **3 anos** do evento | pseudonimização (D5-b) |
+| `audit_logs.metadata_json` de `user.*` | idem | art. 7º, VI | **3 anos** do evento | `'{}'` (D5-b) |
+| `audit_logs` (evento sem PII) | responsabilização e prova de diligência editorial | art. 7º, VI | **indefinido — decisão explícita (D5-c)** | nada a fazer |
+
+Conta **ativa** não tem prazo correndo: a finalidade está viva enquanto o acesso existir. O relógio começa na **desativação** (para `users`) e na data do **evento** (para `audit_logs`), como detalha D5-a.
+
 **D5-a — Um único relógio: 3 anos.** Todo dado pessoal das duas tabelas ganha o mesmo prazo — **3 anos** contados do evento que o originou (data da **desativação** da conta, para `users`; data do **evento**, para `audit_logs`). O número ancora no prazo prescricional da pretensão de reparação civil (Código Civil, art. 206, §3º, V), que é o tipo de disputa que uma publicação pode gerar — não é número arbitrário. Enquanto a conta está **ativa**, a finalidade está viva e não há prazo.
 
 **D5-b — Ao fim do prazo: minimizar, não apagar.** A eliminação é anonimização/pseudonimização *in loco*, preservando `id`, `role_code` e o evento:
