@@ -10,6 +10,7 @@ import {
   type NavigationMenuDto,
 } from '../lib/navigation-editor.js';
 import { FormField, InlineConfirm, ValidationSummary, type ValidationSummaryItem } from './forms/index.js';
+import { useResetWhenHidden } from './useResetWhenHidden.js';
 import { useToast } from './ToastProvider.js';
 
 /** Estado do resultado da última publicação via PR. */
@@ -28,9 +29,17 @@ interface PublishOutcome {
  * **publicar via Pull Request** (gera `src/data/navigation.ts` no repo `site`).
  *
  * @param props.canManage Quando falso, o painel não é renderizado (RBAC defensivo na UI).
+ * @param props.isActive Quando falso (aba oculta no keep-alive), fecha as confirmações
+ *   pendentes para o `InlineConfirm` não capturar `Esc` fora da aba ativa (UX U2).
  * @returns O painel do editor de navegação, ou `null` sem permissão.
  */
-export function WebmasterNavigationPanel({ canManage = true }: { canManage?: boolean }) {
+export function WebmasterNavigationPanel({
+  canManage = true,
+  isActive = true,
+}: {
+  canManage?: boolean;
+  isActive?: boolean;
+}) {
   const { notify } = useToast();
   const [menu, setMenu] = useState<NavigationMenuDto | null>(null);
   const [items, setItems] = useState<NavigationItemDto[]>([]);
@@ -60,6 +69,10 @@ export function WebmasterNavigationPanel({ canManage = true }: { canManage?: boo
   useEffect(() => {
     void load();
   }, [load]);
+
+  // U2 (keep-alive, issue #153): aba oculta fecha a confirmação pendente — o
+  // `InlineConfirm` ouve `keydown` no `document` e capturaria `Esc` à distância.
+  useResetWhenHidden<string | null>(isActive, null, setConfirmDeleteId);
 
   const tree = useMemo(() => buildPreviewTree(items), [items]);
   const issues = useMemo(() => validatePreviewTree(tree), [tree]);
@@ -261,7 +274,7 @@ export function WebmasterNavigationPanel({ canManage = true }: { canManage?: boo
                       canMoveUp={index > 0}
                       canMoveDown={index < topLevel.length - 1}
                       childCount={items.filter((i) => i.parentId === item.id).length}
-                      confirmingDelete={confirmDeleteId === item.id}
+                      confirmingDelete={isActive && confirmDeleteId === item.id}
                       onRequestDelete={() => setConfirmDeleteId(item.id)}
                       onCancelDelete={() => setConfirmDeleteId(null)}
                       onConfirmDelete={() => void handleDelete(item.id)}
@@ -281,7 +294,7 @@ export function WebmasterNavigationPanel({ canManage = true }: { canManage?: boo
                                 item={child}
                                 busy={busy}
                                 compact
-                                confirmingDelete={confirmDeleteId === child.id}
+                                confirmingDelete={isActive && confirmDeleteId === child.id}
                                 onRequestDelete={() => setConfirmDeleteId(child.id)}
                                 onCancelDelete={() => setConfirmDeleteId(null)}
                                 onConfirmDelete={() => void handleDelete(child.id)}
@@ -302,7 +315,7 @@ export function WebmasterNavigationPanel({ canManage = true }: { canManage?: boo
                     item={cta}
                     busy={busy}
                     cta
-                    confirmingDelete={confirmDeleteId === cta.id}
+                    confirmingDelete={isActive && confirmDeleteId === cta.id}
                     onRequestDelete={() => setConfirmDeleteId(cta.id)}
                     onCancelDelete={() => setConfirmDeleteId(null)}
                     onConfirmDelete={() => void handleDelete(cta.id)}

@@ -10,6 +10,7 @@ import {
   type CategoryMetaIssue,
 } from '../lib/category-meta-editor.js';
 import { FormField, InlineConfirm, ValidationSummary, type ValidationSummaryItem } from './forms/index.js';
+import { useResetWhenHidden } from './useResetWhenHidden.js';
 import { useToast } from './ToastProvider.js';
 
 /** Estado do resultado da última publicação via PR. */
@@ -31,9 +32,17 @@ interface PublishOutcome {
  * cruzada com o conteúdo roda no servidor no momento do publish.
  *
  * @param props.canManage Quando falso, o painel não é renderizado (RBAC defensivo na UI).
+ * @param props.isActive Quando falso (aba oculta no keep-alive), fecha as confirmações
+ *   pendentes para o `InlineConfirm` não capturar `Esc` fora da aba ativa (UX U2).
  * @returns O painel do editor de categorias, ou `null` sem permissão.
  */
-export function WebmasterCategoriesPanel({ canManage = true }: { canManage?: boolean }) {
+export function WebmasterCategoriesPanel({
+  canManage = true,
+  isActive = true,
+}: {
+  canManage?: boolean;
+  isActive?: boolean;
+}) {
   const { notify } = useToast();
   const [categories, setCategories] = useState<CategoryDto[]>([]);
   const [phase, setPhase] = useState<'loading' | 'ready' | 'error'>('loading');
@@ -59,6 +68,10 @@ export function WebmasterCategoriesPanel({ canManage = true }: { canManage?: boo
   useEffect(() => {
     void load();
   }, [load]);
+
+  // U2 (keep-alive, issue #153): aba oculta fecha a confirmação pendente — o
+  // `InlineConfirm` ouve `keydown` no `document` e capturaria `Esc` à distância.
+  useResetWhenHidden<string | null>(isActive, null, setConfirmDeleteId);
 
   const active = useMemo(
     () =>
@@ -188,7 +201,7 @@ export function WebmasterCategoriesPanel({ canManage = true }: { canManage?: boo
                   <CategoryEditor
                     category={category}
                     busy={busy}
-                    confirmingDeleteId={confirmDeleteId}
+                    confirmingDeleteId={isActive ? confirmDeleteId : null}
                     onRequestDelete={setConfirmDeleteId}
                     onCancelDelete={() => setConfirmDeleteId(null)}
                     onDelete={() => void handleDelete(category.id)}

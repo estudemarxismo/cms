@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { Loader2, ShieldAlert, ShieldCheck, TriangleAlert, Wrench } from 'lucide-react';
 import { ApiError, cmsApi } from '../lib/api.js';
 import { InlineConfirm } from './forms/index.js';
+import { useResetWhenHidden } from './useResetWhenHidden.js';
 import { useToast } from './ToastProvider.js';
 
 /** Estado do modo manutenção devolvido por `GET /api/webmaster/maintenance`. */
@@ -232,9 +233,17 @@ function MaintenanceConfirmBanner({
  * - Só renderiza para quem pode gerenciar o webmaster (o backend também bloqueia por papel).
  *
  * @param props.canManage Quando falso, o painel não é renderizado (RBAC defensivo na UI).
+ * @param props.isActive Quando falso (aba oculta no keep-alive), fecha as confirmações
+ *   pendentes para o `InlineConfirm` não capturar `Esc` fora da aba ativa (UX U2).
  * @returns O painel de manutenção, ou `null` sem permissão.
  */
-export function WebmasterMaintenancePanel({ canManage = true }: { canManage?: boolean }) {
+export function WebmasterMaintenancePanel({
+  canManage = true,
+  isActive = true,
+}: {
+  canManage?: boolean;
+  isActive?: boolean;
+}) {
   const { notify } = useToast();
   const [state, setState] = useState<MaintenanceState | null>(null);
   const [phase, setPhase] = useState<'loading' | 'ready' | 'error'>('loading');
@@ -264,6 +273,10 @@ export function WebmasterMaintenancePanel({ canManage = true }: { canManage?: bo
   useEffect(() => {
     void load();
   }, [load]);
+
+  // U2 (keep-alive, issue #153): aba oculta fecha a confirmação pendente — o
+  // `InlineConfirm` ouve `keydown` no `document` e capturaria `Esc` à distância.
+  useResetWhenHidden<boolean>(isActive, false, setConfirming);
 
   if (!canManage) return null;
 
@@ -360,7 +373,7 @@ export function WebmasterMaintenancePanel({ canManage = true }: { canManage?: bo
           </div>
         )}
 
-        {confirming && state && (
+        {confirming && isActive && state && (
           <MaintenanceConfirmBanner
             enabled={enabled}
             busy={busy}

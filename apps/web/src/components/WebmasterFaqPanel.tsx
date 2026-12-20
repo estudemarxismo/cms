@@ -18,6 +18,7 @@ import {
   type FaqItemDto,
 } from '../lib/faq-editor.js';
 import { FormField, InlineConfirm, ValidationSummary, type ValidationSummaryItem } from './forms/index.js';
+import { useResetWhenHidden } from './useResetWhenHidden.js';
 import { useToast } from './ToastProvider.js';
 
 /** Estado do resultado da última publicação via PR. */
@@ -36,9 +37,17 @@ interface PublishOutcome {
  * Request** (gera `src/data/faq.ts` no repo `site`).
  *
  * @param props.canManage Quando falso, o painel não é renderizado (RBAC defensivo na UI).
+ * @param props.isActive Quando falso (aba oculta no keep-alive), fecha as confirmações
+ *   pendentes para o `InlineConfirm` não capturar `Esc` fora da aba ativa (UX U2).
  * @returns O painel do editor de FAQ, ou `null` sem permissão.
  */
-export function WebmasterFaqPanel({ canManage = true }: { canManage?: boolean }) {
+export function WebmasterFaqPanel({
+  canManage = true,
+  isActive = true,
+}: {
+  canManage?: boolean;
+  isActive?: boolean;
+}) {
   const { notify } = useToast();
   const [groups, setGroups] = useState<FaqGroupDto[]>([]);
   const [items, setItems] = useState<FaqItemDto[]>([]);
@@ -70,6 +79,10 @@ export function WebmasterFaqPanel({ canManage = true }: { canManage?: boolean })
   useEffect(() => {
     void load();
   }, [load]);
+
+  // U2 (keep-alive, issue #153): aba oculta fecha a confirmação pendente — o
+  // `InlineConfirm` ouve `keydown` no `document` e capturaria `Esc` à distância.
+  useResetWhenHidden<string | null>(isActive, null, setConfirmDeleteId);
 
   const preview = useMemo(() => buildFaqPreview(groups, items), [groups, items]);
   const issues = useMemo(() => validateFaqPreview(preview), [preview]);
@@ -279,7 +292,7 @@ export function WebmasterFaqPanel({ canManage = true }: { canManage?: boolean })
                         busy={busy}
                         canMoveUp={groupIndex > 0}
                         canMoveDown={groupIndex < orderedGroups.length - 1}
-                        confirmingDeleteId={confirmDeleteId}
+                        confirmingDeleteId={isActive ? confirmDeleteId : null}
                         onRequestDelete={setConfirmDeleteId}
                         onCancelDelete={() => setConfirmDeleteId(null)}
                         onDeleteGroup={() => void handleDeleteGroup(group.id, children.map((c) => c.id))}
