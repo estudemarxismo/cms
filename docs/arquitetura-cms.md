@@ -650,7 +650,10 @@ reportado pelo script, mas não entra no gate (segue o pipeline do Tailwind).
     com a tag `wcag22aa` em Chromium real, onde `target-size` mede pixels, **e também o
     estado de erro do `ValidationSummary` com ≥2 itens** (aba Categorias com o catálogo
     vazio → 7 itens; os links do summary têm alvo ≥ 24×24 px via `min-h-6 py-1` —
-    achado O6 da rodada 3); mobile 320 px (alvos ≥ 44 px nas abas) e desktop 1280 px
+    achado O6 da rodada 3). O helper `expectNoBlockingViolations` asserta que
+    `target-size` aparece em `results.passes` — prova de que a regra rodou; se o
+    `axe-core` remapear a tag `wcag22aa`, o e2e falha em vez de virar auditoria vácua
+    (achado N-7 da rodada 3). Mobile 320 px (alvos ≥ 44 px nas abas) e desktop 1280 px
     medidos na revisão. No jsdom o `target-size` não tem poder de detecção. Dívida
     registrada: botões internos `h-7 w-7` (28 px) dos editores (`U7` de
     `docs/ux/area-webmaster.md`).
