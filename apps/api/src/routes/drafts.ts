@@ -45,7 +45,6 @@ import {
   resolveContentTemplateId,
   resolveOrCreateSourceId,
   syncContentRevisionChildren,
-  type ReviewCommentWithThread,
 } from '../services/content-repository.js';
 import { buildDraftDiff } from '../services/draft-diff.js';
 import type { AppEnv } from '../types.js';
@@ -122,7 +121,7 @@ async function fetchRevisionComments(
   db: CmsDatabase,
   kind: 'content' | 'page',
   revisionId: string,
-): Promise<ReviewCommentWithThread[]> {
+): Promise<ReviewComment[]> {
   const rows = await db
     .select({
       comment: reviewComments,
@@ -1488,19 +1487,11 @@ export function createDraftsRouter(db: CmsDatabase) {
       );
     }
 
-    // Issue #15: `parentCommentId`/`fieldPath` (thread/anchor) são validados aqui,
-    // inline, enquanto o pin de `@estudemarxismo/shared` publicado ainda não traz os
-    // campos no `CreateReviewCommentInputSchema` (adição em [Unreleased]; trocar pela
-    // validação do schema do pacote no follow-up da release).
-    const rawRecord = (raw && typeof raw === 'object' ? raw : {}) as Record<string, unknown>;
-    const parentCommentId =
-      typeof rawRecord.parentCommentId === 'string' && rawRecord.parentCommentId.trim()
-        ? rawRecord.parentCommentId.trim()
-        : undefined;
-    const fieldPath =
-      typeof rawRecord.fieldPath === 'string' && rawRecord.fieldPath.trim()
-        ? rawRecord.fieldPath.trim().slice(0, 200)
-        : undefined;
+    // Issue #15: thread/âncora vêm do contrato publicado (`CreateReviewCommentInputSchema`
+    // 1.4.0 — o schema do pacote valida `parentCommentId`/`fieldPath`). O trim (e o teto
+    // de 200 em `fieldPath`) preserva a normalização já contratada: vazio ⇒ sem âncora.
+    const parentCommentId = parsed.data.parentCommentId?.trim() || undefined;
+    const fieldPath = parsed.data.fieldPath?.trim().slice(0, 200) || undefined;
 
     const commentId = generateUuidV7();
     const now = new Date().toISOString();

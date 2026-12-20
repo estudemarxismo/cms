@@ -1137,20 +1137,6 @@ export function mapRevisionEventToHistory(
 }
 
 /**
- * `ReviewComment` hidratado com **thread/anchor** e **estado de resolução**
- * (Issue #15). Espelha os campos equivalentes do `ReviewCommentSchema` de
- * `@estudemarxismo/shared` enquanto o pin publicado não os traz (mesmo padrão de
- * tipo local + pendência de release).
- */
-export type ReviewCommentWithThread = ReviewComment & {
-  parentCommentId: string | null;
-  fieldPath: string | null;
-  resolvedAt: string | null;
-  resolvedBy: string | null;
-  resolvedByName: string | null;
-};
-
-/**
  * Mapeia uma linha de `review_comments` para o contrato `ReviewComment`
  * (Issue #15: inclui thread/anchor e quem/quando resolveu).
  *
@@ -1165,7 +1151,7 @@ export function mapReviewCommentRow(
   draftId: string,
   authorName?: string | null,
   resolvedByName?: string | null,
-): ReviewCommentWithThread {
+): ReviewComment {
   return {
     id: row.id,
     draftId,
@@ -1473,7 +1459,7 @@ export async function hydrateContentRevisionsAsDrafts(
       latestReviewByRev.set(r.contentRevisionId, r);
     }
   }
-  const latestCommentByRev = new Map<string, ReviewCommentWithThread>();
+  const latestCommentByRev = new Map<string, ReviewComment>();
   for (const c of commentRows) {
     if (c.comment.contentRevisionId && !latestCommentByRev.has(c.comment.contentRevisionId)) {
       latestCommentByRev.set(

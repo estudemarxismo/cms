@@ -1,5 +1,5 @@
 import { and, desc, eq, isNull, ne } from 'drizzle-orm';
-import type { Draft } from '@estudemarxismo/shared';
+import type { Draft, DraftDiff, DraftDiffField, DraftDiffLine } from '@estudemarxismo/shared';
 import type { CmsDatabase } from '../db/client.js';
 import { contentRevisions, pageRevisions } from '../db/schema.js';
 import {
@@ -7,48 +7,6 @@ import {
   hydrateContentRevisionsAsDrafts,
   hydrateWebmasterPageRevisionsAsDrafts,
 } from './content-repository.js';
-
-/** Um campo comparado no diff rascunho × versão publicada (Issue #15). */
-export interface DraftDiffField {
-  /** Caminho do campo (ex.: `title`, `payload.ano`). */
-  field: string;
-  /** Rótulo legível (pt-BR). */
-  label: string;
-  /** Valor na versão publicada (`null` quando não há base). */
-  before: unknown;
-  /** Valor no rascunho. */
-  after: unknown;
-  /** `true` quando o valor mudou entre a base publicada e o rascunho. */
-  changed: boolean;
-}
-
-/** Uma linha do diff de texto (corpo MDX) do rascunho × versão publicada (Issue #15). */
-export interface DraftDiffLine {
-  /** `added` (só no rascunho), `removed` (só na base) ou `unchanged`. */
-  type: 'added' | 'removed' | 'unchanged';
-  /** Número da linha na versão publicada (`null` para linhas adicionadas). */
-  beforeLine: number | null;
-  /** Número da linha no rascunho (`null` para linhas removidas). */
-  afterLine: number | null;
-  /** Conteúdo da linha. */
-  text: string;
-}
-
-/** Resultado completo do diff rascunho × versão publicada (`main`) — Issue #15. */
-export interface DraftDiffResult {
-  /** Id da revisão (rascunho) comparada. */
-  draftId: string;
-  /** Id da revisão publicada usada como base (`null` quando não há base). */
-  baseRevisionId: string | null;
-  /** `true` quando há uma versão publicada para comparar. */
-  hasBase: boolean;
-  /** Diff campo-a-campo. */
-  fields: DraftDiffField[];
-  /** Diff de texto (por linha do corpo MDX). */
-  lines: DraftDiffLine[];
-  /** Resumo quantitativo. */
-  summary: { fieldsChanged: number; linesAdded: number; linesRemoved: number };
-}
 
 /**
  * Rótulos pt-BR dos campos de payload conhecidos (usados na aba "Comparação").
@@ -312,7 +270,7 @@ async function hydrateBaseDraft(
 export async function buildDraftDiff(
   db: CmsDatabase,
   draftId: string,
-): Promise<DraftDiffResult | null> {
+): Promise<DraftDiff | null> {
   const record = await findDraftRecordById(db, draftId);
   if (!record || record.draft.deletedAt) return null;
 
