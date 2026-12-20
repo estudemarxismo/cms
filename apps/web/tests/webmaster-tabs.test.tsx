@@ -526,6 +526,17 @@ describe('Issue #153 — Área do Webmaster em abas', () => {
   });
 
 
+
+  it('M1 — WebmasterTabs sem a prop canManage não renderiza nada (default fail-closed)', () => {
+    const calls: ApiCall[] = [];
+    stubApi(calls);
+    const { container } = render(<WebmasterTabs />);
+    expect(container).toBeEmptyDOMElement();
+    expect(screen.queryByRole('tablist')).not.toBeInTheDocument();
+    expect(calls).toEqual([]);
+    expect(window.location.search).toBe('');
+  });
+
   it('U7 — axe (WCAG A/AA): abas + painel ativo sem violações críticas/sérias', async () => {
     const calls: ApiCall[] = [];
     stubApi(calls);

@@ -131,7 +131,10 @@ function writeWmParam(slug: WebmasterTabSlug | null): void {
 
 /** Props de `WebmasterTabs`. */
 export interface WebmasterTabsProps {
-  /** Gate RBAC defensivo; quando falso nada é renderizado (o backend segue autoritativo). */
+  /**
+   * Gate RBAC defensivo; quando falso (default, fail-closed) nada é renderizado — o
+   * backend segue autoritativo.
+   */
   canManage?: boolean;
 }
 
@@ -167,7 +170,7 @@ export interface WebmasterTabsProps {
  * </ToastProvider>
  * ```
  */
-export function WebmasterTabs({ canManage = true }: WebmasterTabsProps) {
+export function WebmasterTabs({ canManage = false }: WebmasterTabsProps) {
   const [activeTab, setActiveTab] = useState<WebmasterTabSlug>(() =>
     parseWebmasterTab(readWmParam()),
   );
