@@ -163,6 +163,7 @@ Todos os textos abaixo são **finais** (o `@dev` não improvisa rótulos). A col
 | Validação interna e de URL | Pré-publish: `Revisar o cabeçalho / o rodapé / as categorias / o FAQ antes de publicar` + `ValidationSummary` em pt-BR (sem `snake_case`); `?wm=` inválido: *(silencioso → `Modo manutenção`)* | Mantido + **Novo** (spec B1) | Nunca expor chaves cruas (`fonte_url`, `header_main` sem contexto); URL digitada errada não gera alerta |
 | Erro de rede nos painéis + ação | `Falha ao carregar o estado do modo manutenção.` / `Falha ao carregar o cabeçalho.` / `…o rodapé.` / `…as categorias.` / `…o FAQ.` + botão `Tentar de novo` | Mantido (`Webmaster*Panel.tsx`) | `role="alert"` isolado na aba com falha |
 | Falha de chunk na aba + ações | `Falha ao carregar o editor de cabeçalho.` / `…o editor de rodapé.` / `…o editor de categorias.` / `…o editor de FAQ.` + botões `Tentar de novo` e `Recarregar a página` | **Novo** (R2-3) | `role="alert"` isolado na aba; `Recarregar a página` chama `window.location.reload()` para o caso de chunk 404 pós-deploy |
+| Erro de render do editor já carregado | `Falha ao exibir o editor de cabeçalho.` / `…o editor de rodapé.` / `…o editor de categorias.` / `…o editor de FAQ.` | **Novo** (N-1) | Mesma caixa do alerta de chunk, com mensagem distinta; o `componentDidCatch` loga só o nome do erro e o rótulo da aba (sem URL com query nem dado de usuário) |
 
 ## 5. Acessibilidade WCAG 2.2 AA (foco, teclado/`Esc`, `aria-*`, contraste, `reduced-motion`)
 
