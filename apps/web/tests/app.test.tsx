@@ -227,7 +227,13 @@ describe('Fase 2.1, #19 e #20 (Conceito 3) — Navegação superior, RBAC, filtr
 
     // Título do rascunho é clicável para abrir o editor diretamente (#21)
     fireEvent.click(screen.getByRole('button', { name: 'Dossiê Brasil' }));
-    await waitFor(() => expect(screen.getByRole('tab', { name: /Editor & Preview/i })).toBeInTheDocument());
+    // O shell do editor (`DraftEditor`) é chunk lazy: sob carga paralela o default
+    // de 1000 ms do `waitFor` pode estourar antes do chunk montar (flake, refs
+    // t_ee817419). O timeout maior só espera mais — uma tab que não monta falha.
+    await waitFor(
+      () => expect(screen.getByRole('tab', { name: /Editor & Preview/i })).toBeInTheDocument(),
+      { timeout: 5000 },
+    );
   });
 
   it('exibe confirmação de ações de equipe via Toast e permite clonar acervo para o Estúdio', async () => {

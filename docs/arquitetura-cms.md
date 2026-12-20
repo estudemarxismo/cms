@@ -606,6 +606,16 @@ registrada no [ADR-0007](adr/adr-0007-a11y-automatizada-teclado-husky.md).
 Pular pontualmente com `git commit --no-verify` ou `HUSKY=0`. O hook gerado em `.husky/_/`
 é ignorado pelo Git; só `.husky/pre-commit` é versionado.
 
+**Esperas assíncronas de chunk lazy — teto de 5 s (flake de ambiente).** `findBy*` e
+`waitFor` do Testing Library usam `asyncUtilTimeout` default de **1000 ms**. Como o shell
+e o Estúdio carregam `DraftEditor`, `RichMdxEditor`, `MdxPreview` e `DraftHistoryTimeline`
+por chunk lazy (#57), sob o paralelismo default (≈ nº de CPUs, hoje **32 workers**) o chunk
+passa de 1 s e consultas desistem por **tempo**, não por regressão de código. O
+`apps/web/tests/setup.ts` (habilitado em `test.setupFiles`, `vitest.config.ts`) eleva o teto
+para **5000 ms** em jsdom; os casos historicamente flaky ainda declaram `{ timeout: 5000 }`
+inline (#71 e o flake `t_ee817419`). É **teto, não retry**: um elemento que não renderiza
+continua reprovando a mesma asserção, apenas após 5 s.
+
 ---
 
 ## 4. Módulos do MVP

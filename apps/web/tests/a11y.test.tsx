@@ -183,8 +183,16 @@ describe('A11y automatizada (axe-core) — #54', () => {
       </ToastProvider>,
     );
 
-    await screen.findByRole('textbox', { name: 'Editor rico do conteúdo' });
-    await screen.findByTestId('mdx-preview-surface');
+    // Fase 4.7 (#57): o editor rico e o preview chegam por chunk lazy — sob o
+    // paralelismo default (32 workers) o default de 1000 ms do Testing Library
+    // estoura (~1,2-1,3 s medidos). Timeout explícito = espera o chunk, mas um
+    // editor que não renderiza continua falhando (flake, refs t_ee817419).
+    await screen.findByRole(
+      'textbox',
+      { name: 'Editor rico do conteúdo' },
+      { timeout: 5000 },
+    );
+    await screen.findByTestId('mdx-preview-surface', {}, { timeout: 5000 });
 
     const { blocking, all } = await auditA11y(document.body);
     if (all.length) console.log(`[a11y-diag] estudio:\n${formatViolations(all)}`);

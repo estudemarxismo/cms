@@ -53,6 +53,8 @@ CMS estiver em beta — ver
 
 <!-- Correções de bugs. -->
 
+- **Flake de ambiente: esperas de 1 s do Testing Library × chunks lazy sob 32 workers (follow-up de #57, refs #54/#71):** com o paralelismo default (≈ nº de CPUs), o `import()` dinâmico do `RichMdxEditor`/`MdxPreview`/`DraftEditor`/`DraftHistoryTimeline` passava de **1 s** e `findByRole`/`waitFor` desistiam no default de **1000 ms** do Testing Library — falha intermitente (`Unable to find role="textbox" … "Editor rico do conteúdo"`) sem regressão de código, que bloqueava commits no husky. O novo `apps/web/tests/setup.ts` (`test.setupFiles` no `vitest.config.ts`) eleva `asyncUtilTimeout` para **5000 ms** em jsdom e os casos historicamente flaky (`a11y.test.tsx`, `app.test.tsx`) declaram `{ timeout: 5000 }` inline. É **teto, não retry**: um editor que não renderiza continua reprovando a mesma asserção (após 5 s). Reprodução determinística do RED/GREEN: chunk mockado com 1,2 s de latência falhava em 1029 ms antes e passa depois; editor que nunca monta falha em 5045 ms. Doc: `docs/arquitetura-cms.md` (§ a11y, esperas assíncronas).
+
 ### Security
 
 <!-- Correções de vulnerabilidade / endurecimento. -->
