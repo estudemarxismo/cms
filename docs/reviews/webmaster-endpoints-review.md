@@ -96,7 +96,7 @@ Executados no worktree `t_a6e611fd`, branch `docs/reviews-onda2-auth-webmaster-t
 | 2 | Minimização | `OK` | Serializers expõem só campos públicos selecionados (`navigation-serializer.ts:177-243`, `faq-serializer.ts:216-231`, `footer-serializer.ts:273-345`); respostas da API devolvem a entidade, nunca e-mail do ator. Ressalva: W5 (e-mail no PR). |
 | 3 | PII em logs/URLs | `OK` | Logger recebe `reqId`/ação, não payload; `audit_logs` é interno e imutável (`0006`). O e-mail do aprovador só existe no PR (W5, repo privado hoje). |
 | 4 | Dado de menor | `N/A` | Sem dado de menor no ecossistema; estruturas do site não coletam dado de visitante. |
-| 5 | Retenção e descarte | `OK` | Backups têm 14d/4sem (`scripts/backup-sqlite.mjs:38-39`). `users`/`audit_logs`: **3 anos** com anonimização/pseudonimização e auditoria da própria eliminação (`retention.*`) — ADR-0013 §8.2/§8.5 e `docs/runbooks/retencao-e-descarte-lgpd.md` §2/§5. Achado compartilhado A6 (review `autenticacao-e-rbac`) fechado em `14fa5c7`. |
+| 5 | Retenção e descarte | `OK` | Backups têm 14d/4sem (`scripts/backup-sqlite.mjs:38-39`). `users`/`audit_logs`: **3 anos** com anonimização/pseudonimização e auditoria da própria eliminação (`retention.*`) — ADR-0013 §8.2/§8.5 e `docs/runbooks/retencao-e-descarte-lgpd.md` §2/§5. Achado compartilhado A6 (review `autenticacao-e-rbac`) fechado em `edb5309`. |
 | 6 | Direitos do titular | `N/A` | A feature não trata dado de titular externo; conteúdo estrutural não é dado pessoal. |
 | 7 | Fixtures e ambientes não-produção | `PARCIAL` | Testes usam `.test` e DB/clone descartáveis (`webmaster-*-publish.test.ts` com `commitAndPushBranch` mockado) — OK. Desvio compartilhado: banco **dev** local com e-mail real (A7 do review `autenticacao-e-rbac`). |
 

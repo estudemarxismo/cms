@@ -18,7 +18,7 @@ checks:
   gitleaks: N/A
 fechados:
   - achado: L3
-    commit: 14fa5c7
+    commit: edb5309
     teste: "N/A (docs-only) — prova documental: ADR-0013 §8.2/§8.5 + docs/runbooks/retencao-e-descarte-lgpd.md §2/§5, com dry-run real no §9 do runbook; markdownlint-cli2 0 issues"
 ---
 
@@ -75,7 +75,7 @@ Executados no worktree `t_eec2c625`, branch `docs/reviews-retro3-t_eec2c625`, cu
 
 | Achado | Commit | Teste |
 | :--- | :--- | :--- |
-| `L3` (`[SUGESTÃO]`) — retenção, descarte e direitos do titular de `users`/`audit_logs` sem política escrita | `14fa5c7` (ADR-0013 §8 + runbook de retenção, PR #125) | **N/A como teste** (docs-only). Prova: `docs/adr/adr-0013-autenticacao-jwks-rbac.md` §8.2 (finalidade, base legal art. 7º V/VI/IX, prazo de 3 anos, D5-b minimização, D5-c retenção indefinida só do evento pseudonimizado) e §8.5 (procedimento); `docs/runbooks/retencao-e-descarte-lgpd.md` §5 tem o SQL literal e o **§9 o dry-run real** (conta antiga anonimizada, conta recente intacta, 0 e-mail real antes do cutoff, `UPDATE`/`DELETE` ainda abortando, nenhuma linha apagada). Verificação: `markdownlint-cli2@0.24.2` → 0 issues |
+| `L3` (`[SUGESTÃO]`) — retenção, descarte e direitos do titular de `users`/`audit_logs` sem política escrita | `edb5309` (squash do PR #125: ADR-0013 §8 + runbook) + PR #130 (tabela de finalidade/base legal na §8.2) | **N/A como teste** (docs-only). Prova: `docs/adr/adr-0013-autenticacao-jwks-rbac.md` §8.2 (finalidade, base legal art. 7º V/VI/IX, prazo de 3 anos, D5-b minimização, D5-c retenção indefinida só do evento pseudonimizado) e §8.5 (procedimento); `docs/runbooks/retencao-e-descarte-lgpd.md` §5 tem o SQL literal e o **§9 o dry-run real** (conta antiga anonimizada, conta recente intacta, 0 e-mail real antes do cutoff, `UPDATE`/`DELETE` ainda abortando, nenhuma linha apagada). Verificação: `markdownlint-cli2@0.24.2` → 0 issues |
 
 ## Pendências
 
@@ -84,7 +84,7 @@ Executados no worktree `t_eec2c625`, branch `docs/reviews-retro3-t_eec2c625`, cu
 | P1 | `[MÉDIO]` | `audit-logs` entrega e-mail de ator e metadata de `user.created` a `revisor`; sem escopo obrigatório por entidade | `t_d4e07626` | @dev |
 | P2 | `[SUGESTÃO]` | `apps/api/data/cms-dev.db` com e-mail real; decisão D11 pede fixture `.test` | `t_c75451c5` | @dev |
 
-**P3 fechada** (L3 → política de retenção/descarte): ADR-0013 §8 + runbook `retencao-e-descarte-lgpd.md`, commit `14fa5c7` — ver §Fechados.
+**P3 fechada** (L3 → política de retenção/descarte): ADR-0013 §8 + runbook `retencao-e-descarte-lgpd.md`, commit `edb5309` — ver §Fechados.
 
 > Os três cards foram abertos pelo review de auth (`t_a6e611fd`, achados A3/A6/A7, mesmo range). Este review **reusa** os ids e não cria duplicata; o comentário de escopo adicional foi anexado a `t_d4e07626`.
 

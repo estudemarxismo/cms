@@ -18,7 +18,7 @@ checks:
   gitleaks: N/A
 fechados:
   - achado: A6
-    commit: 14fa5c7
+    commit: edb5309
     teste: "N/A (docs-only) — prova documental: ADR-0013 §8.2/§8.5 + docs/runbooks/retencao-e-descarte-lgpd.md §5, com dry-run real registrado no §9 do runbook; markdownlint-cli2 0 issues"
 ---
 
@@ -80,7 +80,7 @@ Executados no worktree `t_a6e611fd`, branch `docs/reviews-onda2-auth-webmaster-t
 
 | Achado | Commit | Teste |
 | :--- | :--- | :--- |
-| `A6` (`[SUGESTÃO]`) — retenção/descarte de `users`/`audit_logs` não documentados | `14fa5c7` (ADR-0013 §8 + runbook de retenção, PR #125) | **N/A como teste** (docs-only). Prova: `docs/adr/adr-0013-autenticacao-jwks-rbac.md` §8.2 fixa finalidade/base legal/prazo (3 anos) e §8.5 o procedimento; `docs/runbooks/retencao-e-descarte-lgpd.md` §5 traz o SQL literal, e o **§9 registra um dry-run real** em cópia do banco (1 conta anonimizada, conta recente intacta, 0 e-mail real antes do cutoff, 2 triggers repostas, `UPDATE`/`DELETE` ainda abortando, nenhuma linha de `audit_logs` apagada). Verificação: `markdownlint-cli2@0.24.2` → 0 issues |
+| `A6` (`[SUGESTÃO]`) — retenção/descarte de `users`/`audit_logs` não documentados | `edb5309` (squash do PR #125: ADR-0013 §8 + runbook) + PR #130 (tabela de finalidade/base legal na §8.2) | **N/A como teste** (docs-only). Prova: `docs/adr/adr-0013-autenticacao-jwks-rbac.md` §8.2 fixa finalidade/base legal/prazo (3 anos) e §8.5 o procedimento; `docs/runbooks/retencao-e-descarte-lgpd.md` §5 traz o SQL literal, e o **§9 registra um dry-run real** em cópia do banco (1 conta anonimizada, conta recente intacta, 0 e-mail real antes do cutoff, 2 triggers repostas, `UPDATE`/`DELETE` ainda abortando, nenhuma linha de `audit_logs` apagada). Verificação: `markdownlint-cli2@0.24.2` → 0 issues |
 
 ## Pendências
 
@@ -93,7 +93,7 @@ Executados no worktree `t_a6e611fd`, branch `docs/reviews-onda2-auth-webmaster-t
 | P5 | `[SUGESTÃO]` | `/api/health` público expõe `checks.repo.path` | `t_6f88eba1` (auth hardening) | @dev |
 | P7 | `[SUGESTÃO]` | LGPD: `apps/api/data/cms-dev.db` com e-mail real (fixture `.test` exigida) | `t_c75451c5` (fixtures dev) | @dev |
 
-**P6 fechada** (A6 → política de retenção): decisão no ADR-0013 §8, procedimento no runbook `retencao-e-descarte-lgpd.md`, commit `14fa5c7` — ver §Fechados.
+**P6 fechada** (A6 → política de retenção): decisão no ADR-0013 §8, procedimento no runbook `retencao-e-descarte-lgpd.md`, commit `edb5309` — ver §Fechados.
 
 ## LGPD
 
