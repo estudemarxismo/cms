@@ -4,7 +4,7 @@ import { createApp } from '../src/app.js';
 import { createDatabase } from '../src/db/client.js';
 import { navigationItems, navigationMenus, publishRequests } from '../src/db/schema.js';
 import type { GitHubPublisherClient } from '../src/git/github-app.js';
-import { PUBLISH_COMMIT_IDENTITY } from '../src/git/publish-identity.js';
+import { PUBLISH_ATTRIBUTION_LINE } from '../src/git/publish-attribution.js';
 import type { SiteRepoService } from '../src/git/site-repo.js';
 
 const WEBMASTER = 'webmaster@estudemarxismo.test';
@@ -151,18 +151,16 @@ describe('Issue #12 — publish estrutural da navegação', () => {
       expect(call.fileContent).toContain('export const START_CTA');
       expect(h.createPullRequest).toHaveBeenCalledOnce();
 
-      // Achado W5 / decisão D2 (ADR-0014): o histórico do GitHub é imutável — o
-      // corpo do PR não carrega dado pessoal e o commit é assinado pelo App.
+      // Achado W5 / decisão D2 (ADR-0014 §8.6): o histórico do GitHub é imutável —
+      // nenhum e-mail no corpo do PR e o commit é assinado pelo App.
       const prInput = h.createPullRequest.mock.calls[0][0] as { body: string };
       expect(prInput.body).not.toContain(WEBMASTER);
-      expect(prInput.body).not.toMatch(/[\w.+-]+@[\w-]+\.[\w.]+/);
-      expect(prInput.body).toContain('auditoria do CMS');
-      const gitInput = h.commitAndPushBranch.mock.calls[0][0] as {
-        authorName: string;
-        authorEmail: string;
-      };
-      expect(gitInput.authorName).toBe(PUBLISH_COMMIT_IDENTITY.name);
-      expect(gitInput.authorEmail).toBe(PUBLISH_COMMIT_IDENTITY.email);
+      expect(prInput.body).not.toMatch(/[\w.+-]+@[\w.-]+\.[A-Za-z]{2,}/);
+      expect(prInput.body).toContain(PUBLISH_ATTRIBUTION_LINE);
+      // D2-c: o contrato de `commitAndPushBranch` não tem onde passar identidade humana.
+      const gitInput = h.commitAndPushBranch.mock.calls[0][0] as Record<string, unknown>;
+      expect(Object.keys(gitInput)).not.toContain('authorName');
+      expect(Object.keys(gitInput)).not.toContain('authorEmail');
 
       // bookkeeping: publish_requests + itens em pr_open
       const prs = await h.db
