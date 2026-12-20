@@ -362,7 +362,14 @@ test('a11y (axe-core): listagem autenticada de rascunhos sem violações sérias
 test('a11y (axe-core): Área do Webmaster (5 abas) com WCAG 2.2 AA em navegador real', async ({
   page,
 }) => {
-  await loginAs(page, E2E_WEBMASTER.name);
+  // O webmaster é semeado no boot com o nome default do seed — localiza pelo e-mail fixture.
+  await gotoLoginScreen(page);
+  await page
+    .locator('li')
+    .filter({ hasText: E2E_WEBMASTER.email })
+    .getByRole('button', { name: /^Entrar como / })
+    .click();
+  await expect(mainNav(page)).toBeVisible();
   await mainNav(page).getByRole('button', { name: 'Webmaster' }).click();
   await expect(page.getByTestId('webmaster-maintenance-panel')).toBeVisible();
 
