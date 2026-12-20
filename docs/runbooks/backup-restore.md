@@ -215,6 +215,14 @@ Com a chave definida, cada snapshot vira `cms-backup-<STAMP>.db.enc`
 (AES-256-GCM: `magic || iv || tag || ciphertext`). A chave é **obrigatória** para subir
 o backup ao R2 (recusamos enviar backup em claro).
 
+A tag tem **16 bytes fixos** e o leitor passa `authTagLength: 16` ao
+`createDecipheriv` (regra Semgrep `javascript.node-crypto.security.gcm-no-tag-length`,
+card `t_7a1b3ad3`): sem a opção o Node inferiria o tamanho da tag a partir do
+`setAuthTag` e aceitaria uma tag **truncada**. O formato **não mudou** (`EMBK1\n ||
+iv 12 || tag 16 || ciphertext`), então snapshots gravados antes da correção continuam
+legíveis — `apps/api/tests/backup-sqlite.test.ts` decifra um fixture gerado pelo
+formato anterior e rejeita um artefato com tag curta.
+
 O artefato cifrado é escrito de forma **atômica**: o corpo vai para `<snapshot>.ct`, o
 cabeçalho + corpo para `<snapshot>.tmp` e só no fim há `rename` para o nome definitivo. Uma
 falha no meio (disco cheio, OOM, `docker stop`) devolve `backup.encrypt_failed` com código

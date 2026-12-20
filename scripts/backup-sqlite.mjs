@@ -252,13 +252,21 @@ export function resolveEncryptionKey(raw) {
 /**
  * Cifra um buffer no formato do script.
  *
+ * O `authTagLength` é declarado explicitamente (16 bytes) — exigência da regra
+ * Semgrep `javascript.node-crypto.security.gcm-no-tag-length`: sem ele o Node
+ * aceitaria uma auth tag de qualquer tamanho no `setAuthTag` do lado da leitura.
+ * O layout (`magic || iv || tag || ciphertext`, tag de 16 bytes) **não muda**,
+ * então snapshots antigos continuam legíveis.
+ *
  * @param {Buffer} plain
  * @param {Buffer} key 32 bytes.
  * @returns {Buffer} `magic || iv || tag || ciphertext`.
+ * @example
+ * encryptBuffer(Buffer.from('db'), Buffer.alloc(32, 7)).subarray(0, 6).toString(); // 'EMBK1\n'
  */
 export function encryptBuffer(plain, key) {
   const iv = randomBytes(IV_LEN);
-  const cipher = createCipheriv('aes-256-gcm', key, iv);
+  const cipher = createCipheriv('aes-256-gcm', key, iv, { authTagLength: TAG_LEN });
   const ciphertext = Buffer.concat([cipher.update(plain), cipher.final()]);
   return Buffer.concat([ENC_MAGIC, iv, cipher.getAuthTag(), ciphertext]);
 }
@@ -266,10 +274,16 @@ export function encryptBuffer(plain, key) {
 /**
  * Decifra um buffer no formato do script e valida o auth tag (GCM).
  *
+ * O `authTagLength` (16 bytes) é obrigatório: fixa o tamanho esperado da tag, de
+ * modo que um artefato com tag truncada (ataque de encurtamento de tag GCM) é
+ * rejeitado — sem ele, o Node inferiria o tamanho a partir do `setAuthTag`.
+ *
  * @param {Buffer} payload
  * @param {Buffer} key 32 bytes.
  * @returns {Buffer}
  * @throws {Error} Se o magic não bate ou o auth tag falha (arquivo corrompido/errado).
+ * @example
+ * decryptBuffer(snapshotCifrado, Buffer.alloc(32, 7)); // Buffer com o SQLite em claro
  */
 export function decryptBuffer(payload, key) {
   if (payload.length < ENC_MAGIC.length + IV_LEN + TAG_LEN) {
@@ -283,7 +297,7 @@ export function decryptBuffer(payload, key) {
   const iv = payload.subarray(off, (off += IV_LEN));
   const tag = payload.subarray(off, (off += TAG_LEN));
   const ciphertext = payload.subarray(off);
-  const decipher = createDecipheriv('aes-256-gcm', key, iv);
+  const decipher = createDecipheriv('aes-256-gcm', key, iv, { authTagLength: TAG_LEN });
   decipher.setAuthTag(tag);
   return Buffer.concat([decipher.update(ciphertext), decipher.final()]);
 }
@@ -306,7 +320,7 @@ export function decryptBuffer(payload, key) {
  */
 async function encryptFile(src, dest, key) {
   const iv = randomBytes(IV_LEN);
-  const cipher = createCipheriv('aes-256-gcm', key, iv);
+  const cipher = createCipheriv('aes-256-gcm', key, iv, { authTagLength: TAG_LEN });
   const tmpBody = `${dest}.ct`;
   const tmpOut = `${dest}.tmp`;
   try {

@@ -650,6 +650,35 @@ para **5000 ms** em jsdom; os casos historicamente flaky ainda declaram `{ timeo
 inline (#71 e o flake `t_ee817419`). É **teto, não retry**: um elemento que não renderiza
 continua reprovando a mesma asserção, apenas após 5 s.
 
+### Base da imagem de produção e CVEs de infraestrutura (card `t_7a1b3ad3`)
+
+A imagem de produção é `FROM node:24-alpine` (buildada pelo Coolify, fora do CI). O
+scan de imagem (`trivy image`, workflow `trivy-image.yml` que entra com o PR #143)
+**bloqueia em CRITICAL** e apenas **reporta** HIGH. Estado medido em 20/12/2026 na tag
+vigente (`node:24-alpine`, publicada pelo upstream em 16/12/2026): **0 CRITICAL ·
+25 HIGH · 12 MEDIUM · 3 LOW**.
+
+| Grupo | Pacote (versão) | Correção | Ação |
+| :--- | :--- | :--- | :--- |
+| Base Alpine | `busybox`, `busybox-binsh`, `ssl_client` 1.38.0-r9 | `1.38.0-r13` já publicado no repositório v3.25 | **Corrigido no build**: `apk upgrade --no-cache` no estágio `runner` (3 HIGH da CVE-2026-124747, 2 MEDIUM e 1 LOW) |
+| Node/npm | `tar` 7.5.22 (npm embutido na base) | só em `tar` 8.x | **Não acionável no repositório** — justificativa abaixo |
+
+**Por que o `tar` não é corrigido aqui.** As 22 CVEs HIGH de `tar` (20 com correção em
+8.0.0, 1 em 8.0.2 e só 1 em 7.5.24) vivem no npm que a imagem do Node embute. Tanto o
+npm **11.21.3** (o da imagem) quanto o **12.2.3** (último) declaram `tar: ^7.5.22`, então
+o conserto depende de o npm adotar `tar` 8 — a única que cabe no range (7.5.24) volta
+quando o npm republicar com a árvore de dependências atualizada. **Remover o npm do runtime não é
+opção**: o motor de publicação roda `npm ci` e `astro check` **dentro do container** no
+cache de deps do site (`apps/api/src/git/site-repo.ts`). Risco residual limitado: o
+`npm ci` instala a partir do `package-lock.json` do site (versões + `integrity`
+fixados) e o processo roda como usuário não-root `node`.
+
+**Quando reavaliar.** (a) Reconstrução upstream da `node:24-alpine`: o `apk upgrade`
+vira no-op e pode ser removido. (b) npm adotando `tar` 8: os HIGH de imagem vão a 0.
+(c) Dispatch manual do `trivy-image.yml` depois do merge do PR #143 (o workflow ainda
+não está na `main`). Até lá o gate noturno reporta HIGH sem bloquear, por decisão
+registrada neste parágrafo.
+
 ---
 
 ## 4. Módulos do MVP

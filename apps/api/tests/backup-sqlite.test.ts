@@ -4,7 +4,8 @@
  * Cobrem: assinatura SigV4 contra **vetores independentes** (suíte oficial
  * aws-sig-v4-test-suite + vetores do transporte R2 do Hermes, computados com
  * botocore — ver `NousResearch/hermes-agent` `tests/scripts/test_release_r2.py`),
- * cifra AES-256-GCM (round-trip + detecção de adulteração), retenção 14 diários
+ * cifra AES-256-GCM (round-trip, detecção de adulteração, `authTagLength` explícito
+ * e leitura de fixture no formato anterior), retenção 14 diários
  * + 4 semanais, e o ciclo real **backup → integridade → restore** em banco
  * descartável (nunca o DB de produção).
  */
@@ -20,6 +21,7 @@ import {
   selectBackupsToPrune,
   resolveConfig,
   resolveEncryptionKey,
+  ENC_MAGIC,
   encryptBuffer,
   decryptBuffer,
   createSnapshot,
@@ -250,6 +252,57 @@ describe('cifra AES-256-GCM', () => {
 
   it('rejeita payload com magic errado', () => {
     expect(() => decryptBuffer(Buffer.alloc(40, 0x41), key)).toThrow(/magic/);
+  });
+});
+
+// ── GCM: `authTagLength` explícito (achado Semgrep [ALTO] gcm-no-tag-length) ─
+
+describe('GCM — authTagLength explícito (gcm-no-tag-length)', () => {
+  const key = Buffer.alloc(32, 7);
+  const IV_BYTES = 12;
+  const TAG_BYTES = 16;
+  /**
+   * Snapshot cifrado pelo formato ANTERIOR da correção (IV fixo de 12 bytes e
+   * `createCipheriv('aes-256-gcm', key, iv)` **sem** `authTagLength`) — é o que os
+   * backups já gravados em produção contêm. Literal e determinístico: não precisa
+   * regenerar (a receita é `randomBytes` trocado por IV fixo, no mesmo layout).
+   */
+  const FIXTURE_HEX =
+    '454d424b310a000102030405060708090a0b0acd64f1d35d4ed4337a17677ba9a0cc' +
+    '6bef88006e61b63d57d38be8872a0595931c752e3801184364aba01d4d7402';
+
+  it('decifra fixture gerada pelo formato anterior (compatibilidade de leitura)', () => {
+    const fixture = Buffer.from(FIXTURE_HEX, 'hex');
+    const plain = Buffer.from('snapshot anterior à correção', 'utf8');
+    expect(fixture.length).toBe(plain.length + ENC_MAGIC.length + IV_BYTES + TAG_BYTES);
+    expect(decryptBuffer(fixture, key).equals(plain)).toBe(true);
+  });
+
+  it('não muda o layout do artefato (magic || iv12 || tag16 || ciphertext)', () => {
+    const plain = Buffer.from('layout do snapshot cifrado');
+    const enc = encryptBuffer(plain, key);
+    expect(enc.subarray(0, ENC_MAGIC.length).equals(ENC_MAGIC)).toBe(true);
+    expect(enc.length).toBe(plain.length + ENC_MAGIC.length + IV_BYTES + TAG_BYTES);
+  });
+
+  it('rejeita auth tag curta (8 bytes) em vez de aceitar tag truncada', () => {
+    const fixture = Buffer.from(FIXTURE_HEX, 'hex');
+    const off = ENC_MAGIC.length;
+    const iv = fixture.subarray(off, off + IV_BYTES);
+    const tag = fixture.subarray(off + IV_BYTES, off + IV_BYTES + TAG_BYTES);
+    const ciphertext = fixture.subarray(off + IV_BYTES + TAG_BYTES);
+    const shortTag = Buffer.concat([ENC_MAGIC, iv, tag.subarray(0, 8), ciphertext]);
+    // Falha na verificação AEAD (não no magic nem no tamanho do payload): a tag
+    // truncada é rejeitada, e não 'completada' com bytes do ciphertext.
+    expect(() => decryptBuffer(shortTag, key)).toThrow(/authenticate|auth tag/i);
+  });
+
+  it('todo createCipheriv/createDecipheriv de GCM no script declara authTagLength', () => {
+    const src = readFileSync(new URL('../../../scripts/backup-sqlite.mjs', import.meta.url), 'utf8');
+    const calls = src.match(/create(?:Cipheriv|Decipheriv)\([^)]*\)/g) ?? [];
+    const gcm = calls.filter((call) => call.includes('aes-256-gcm'));
+    expect(gcm.length).toBeGreaterThanOrEqual(3);
+    expect(gcm.filter((call) => !call.includes('authTagLength'))).toEqual([]);
   });
 });
 
