@@ -225,6 +225,7 @@ sequenceDiagram
 - **Envs novas:** nenhuma. O toggle usa envs já existentes (`CLOUDFLARE_API_TOKEN`, `CLOUDFLARE_ZONE_ID`, `CLOUDFLARE_MAINTENANCE_RULE_ID`, runtime-only no Coolify); o restante usa o GitHub App/clone já configurados.
 - **Migrações:** `apps/api/src/db/migrations/0010_structure_workflow_status.ts` — **destrutiva parcial** (rebuild de `faq_items` para remover `is_published`, com cópia de dados); ledger `schema_migrations` guarda o `sha256` do SQL executado.
 - **Contrato cross-repo:** `nenhum` novo. O contrato com o site é o formato dos módulos TS acima, validado por `astro check` no PR (não há semver de pacote para ele).
+- **PII em superfície do GitHub (decisão D2 do ADR-0014; achado W5):** commits e PRs são **imutáveis** — o que for gravado ali fica para sempre se `estudemarxismo/site` deixar de ser privado. Por isso os 4 publishes estruturais (a) assinam o commit com a identidade técnica do App (`PUBLISH_COMMIT_IDENTITY` em `apps/api/src/git/publish-identity.ts`: `estude-marxismo-cms[bot] <estude-marxismo-cms[bot]@users.noreply.github.com>`) e (b) montam a linha de atribuição do PR com `approvalTraceLine(<ação de auditoria>)` — sem nome nem e-mail do aprovador, apontando para `audit_logs` (interno, só `webmaster`). `publish.ts`/`site-repo.ts` recebem a mesma correção em `t_2c87b011`.
 
 ## 8. Critérios de aceite (testes obrigatórios)
 
@@ -237,6 +238,7 @@ sequenceDiagram
 - [ ] Rodapé: publica `footer.ts`, exige textos e ignora `isVisible=false` (`apps/api/tests/webmaster-footer-publish.test.ts:123`, `:305`).
 - [ ] FAQ: publica `faq.ts`, recusa link interno inválido e exige `webmaster` (`apps/api/tests/webmaster-faq-publish.test.ts:108`, `:158`, `:179`).
 - [ ] Categorias: publica `category-meta.ts` e bloqueia remover categoria referenciada (`apps/api/tests/webmaster-categories-publish.test.ts:95`, `:138`).
+- [ ] Os 4 publishes estruturais não gravam PII do aprovador: corpo do PR sem nome/e-mail (nenhum match de e-mail) e commit assinado por `PUBLISH_COMMIT_IDENTITY` (`apps/api/tests/webmaster-*-publish.test.ts`).
 - [ ] Publish sem motor Git/GitHub ⇒ `503` sem escrever no banco como publicado (`apps/api/tests/webmaster-navigation-publish.test.ts:226`).
 - [ ] `astro check` falha ⇒ `422` e nenhum PR (`apps/api/tests/astro-check-pipeline.test.ts`).
 - [ ] Toggle de manutenção: RBAC, persistência do espelho e auditoria `maintenance.toggled` (`apps/api/tests/webmaster-maintenance.test.ts:160-380`).
@@ -253,6 +255,8 @@ sequenceDiagram
 | D2 | Aberta | **Publicação sobrescreve status:** FAQ e navegação marcam **todos** os itens ativos como `pr_open`, inclusive `archived`/`in_review` (`apps/api/src/routes/webmaster-faq.ts:219-228`). Restringir a `draft`/`in_review`/`changes_requested`? | PO — decidir semântica antes da UI do editor. |
 | D3 | Aberta | **Sem rate limiting de aplicação** nas rotas de escrita (contenção só no edge/Cloudflare). | `@infra` — decisão transversal (também em `autenticacao-e-rbac`). |
 | D4 | Aberta | Navegação/FAQ/rodapé/categorias não usam `PublishDraftInputSchema`/`expectedVersion`: duas publicações concorrentes são serializadas pelo lock, mas não há CAS por versão. | PO — avaliar necessidade de CAS estrutural. |
+| P5 | Premissa | **Nenhum dado pessoal em superfície do repositório `site`** (decisão D2 do ADR-0014 / `t_2c87b011`): o commit é do App e o corpo do PR não repete nome/e-mail do aprovador; a atribuição humana vive em `audit_logs`. | Aplicada nos 4 routers estruturais (`t_1568e16a`); `publish.ts`/`site-repo.ts` na mesma correção (D2). |
+| D5 | Aberta | Atribuição humana por **`login` do GitHub** no corpo do PR (recomendação da D2) não é implementável hoje: `users` não tem handle e o JWT do Cloudflare Access não o fornece. Criar `users.github_login` (migração + provisionamento) e trocar `approvalTraceLine` por `@login`? | PO — decidir junto de `t_2c87b011`; o ponto único de troca é `apps/api/src/git/publish-identity.ts`. |
 | O1 | Observação | `publish_requests.content_revision_id`/`page_revision_id` ficam `NULL` no fluxo estrutural; a tabela é compartilhada e o `scope` distingue. | `@arq` — documentado para o @sec não tratar como inconsistência. |
 
 ## 10. Histórico
@@ -260,3 +264,4 @@ sequenceDiagram
 | Data | Status | Evento | Ref |
 | :--- | :--- | :--- | :--- |
 | 20/12/2026 | implementado | Retro-spec criada pelo `@arq` (Onda 2, lote 2) a partir do código em produção; `risco_efetivo: alto` (auth + PII em auditoria + contrato com o site + rebuild de `faq_items`), ADRs 0012/0004/0002 | `t_f751524f` |
+| 20/12/2026 | implementado | §7/§8/§9: decisão D2 aplicada aos 4 publishes estruturais — commit pela identidade do App e corpo do PR sem nome/e-mail (remediação do achado W5 do review `webmaster-endpoints`) | `t_1568e16a` |

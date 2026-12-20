@@ -56,6 +56,7 @@ CMS estiver em beta — ver
 ### Security
 
 <!-- Correções de vulnerabilidade / endurecimento. -->
+- **Publicação sem PII do aprovador nas superfícies imutáveis do GitHub (decisão D2 do ADR-0014; achado W5 do review `webmaster-endpoints`):** os 4 publishes estruturais (navegação, rodapé, FAQ e categorias) deixam de gravar nome/e-mail do aprovador no corpo do PR e no autor do commit. O commit passa a ser assinado pela identidade técnica do App (`PUBLISH_COMMIT_IDENTITY`, `apps/api/src/git/publish-identity.ts`, `estude-marxismo-cms[bot]@users.noreply.github.com`) e a linha de atribuição usa `approvalTraceLine(<ação de auditoria>)` — sem dado pessoal, apontando para `audit_logs` (interno, só `webmaster`). Motivo: histórico de commits/PRs é imutável e `estudemarxismo/site` pode virar público. Testes: `apps/api/tests/webmaster-{navigation,footer,faq,categories}-publish.test.ts` (corpo sem e-mail + autor do commit).
 
 ---
 
