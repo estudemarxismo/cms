@@ -139,6 +139,8 @@ CMS estiver em beta — ver
 
 - **Política de versionamento a cada commit (Semver):** todo commit de mudança passa a bumpar a versão no **mesmo commit** da alteração — `feat`→**minor**, `fix`/`perf`/`refactor`→**patch**, breaking→**major** (em `0.x`, **minor**), `docs`/`chore`/`ci`/`test`/`style` **sem bump**. Mecânica: `npm version <tipo> --no-git-tag-version`, alinhando raiz + `apps/api` + `apps/web` + lockfile, no commit da mudança (ver [`docs/README.md`](docs/README.md#versionamento-do-produto-semver-a-cada-commit)). (`8d5c923`, `6dd317e`)
 
+- **Publicação sem PII do aprovador nas superfícies imutáveis do GitHub (decisão D2 do ADR-0014; achado W5 do review `webmaster-endpoints`):** os 4 publishes estruturais (navegação, rodapé, FAQ e categorias) deixam de gravar nome/e-mail do aprovador no corpo do PR e no autor do commit. O commit passa a ser assinado pela identidade técnica do App (`PUBLISH_COMMIT_IDENTITY`, `apps/api/src/git/publish-identity.ts`, `estude-marxismo-cms[bot]@users.noreply.github.com`) e a linha de atribuição usa `approvalTraceLine(<ação de auditoria>)` — sem dado pessoal, apontando para `audit_logs` (interno, só `webmaster`). Motivo: histórico de commits/PRs é imutável e `estudemarxismo/site` pode virar público. Testes: `apps/api/tests/webmaster-{navigation,footer,faq,categories}-publish.test.ts` (corpo sem e-mail + autor do commit).
+
 ---
 
 ## [0.2.0] - 2026-12-18
