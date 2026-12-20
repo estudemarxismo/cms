@@ -4,7 +4,7 @@
 
 <p align="center">
   <a href="https://github.com/estudemarxismo/cms/actions/workflows/ci.yml"><img src="https://img.shields.io/badge/CI-GitHub%20Actions-2088FF?style=flat-square&logo=githubactions&logoColor=white" alt="CI — GitHub Actions"></a>
-  <a href="CHANGELOG.md"><img src="https://img.shields.io/badge/vers%C3%A3o-0.11.0-6E6E6E?style=flat-square" alt="Versão"></a>
+  <a href="CHANGELOG.md"><img src="https://img.shields.io/badge/vers%C3%A3o-0.12.0-6E6E6E?style=flat-square" alt="Versão"></a>
   <a href="https://github.com/estudemarxismo/cms"><img src="https://img.shields.io/badge/licen%C3%A7a-Interno%20(privado)-6E6E6E?style=flat-square" alt="Licença"></a>
   <a href="https://nodejs.org"><img src="https://img.shields.io/badge/Node.js-24-339933?style=flat-square&logo=nodedotjs&logoColor=white" alt="Node.js"></a>
   <a href="https://hono.dev"><img src="https://img.shields.io/badge/Hono-4-E36002?style=flat-square&logo=hono&logoColor=white" alt="Hono"></a>
