@@ -16,7 +16,10 @@ checks:
   semgrep: N/A
   trivy: N/A
   gitleaks: N/A
-fechados: []
+fechados:
+  - achado: C1
+    commit: 7f5bbca
+    teste: "apps/api/tests/copyright-audit.test.ts — bloco 'Issue #52 / D1' (5 testes HTTP por papel: escritor 403 em POST/PATCH, escritor salvando desmarcado, revisor atestando, carimbo preservado)"
 ---
 
 # Review — copyright-mia (proveniência canônica, créditos MIA+CC e revisão de direitos)
@@ -27,7 +30,7 @@ fechados: []
 - **Revisor:** @sec · **Rodada:** `1` · **Data:** `20/12/2026`
 - **Tipo:** **retro-review** (o código já está em produção; o veredito vale para o `main@f930896`, que é o `head` do range).
 
-> **Veredito: `APROVADO`** — 0 `[BLOQUEANTE]`, 0 `[ALTO]`, 1 `[MÉDIO]` e 1 `[SUGESTÃO]` com card. As regras de proveniência e de crédito são **fonte única no `@estudemarxismo/shared`**, validadas no **publish** (não na UI), gravadas com responsável e data em transação e auditadas; `copyrightReviewedByName` **não é serializado nem renderizado no site** (verificado no código e no acervo). O único desvio de desenho é o **D1 da spec**: a revisão de direitos é auto-declarável, sem segundo revisor — decisão do PO, registrada como pendência.
+> **Veredito: `APROVADO`** — 0 `[BLOQUEANTE]`, 0 `[ALTO]`, 1 `[MÉDIO]` e 1 `[SUGESTÃO]` com card. As regras de proveniência e de crédito são **fonte única no `@estudemarxismo/shared`**, validadas no **publish** (não na UI), gravadas com responsável e data em transação e auditadas; `copyrightReviewedByName` **não é serializado nem renderizado no site** (verificado no código e no acervo). O único desvio de desenho era o **D1 da spec** (revisão de direitos auto-declarável, sem segundo revisor): **fechado** por decisão de arquitetura — a atestação passou a exigir `revisor`/`webmaster` (ADR-0016 §8; PR #118), com teste HTTP por papel em §Fechados.
 
 ## Checks determinísticos
 
@@ -76,18 +79,19 @@ Executados no worktree `t_eec2c625`, branch `docs/reviews-retro3-t_eec2c625`, cu
 
 ## Fechados
 
-**Vazio por construção.** Retro-review: nenhum achado desta rodada foi corrigido ainda. O mapa passa a ser preenchido quando cada card fechar (commit + teste que prova). Não há `[BLOQUEANTE]`/`[ALTO]` neste domínio.
+**Um achado fechado** (`C1`), por decisão de arquitetura **D1** implementada no PR #118. O contador `findings.medio: 1` do frontmatter permanece como **histórico da rodada 1** (retro-review); a situação atual do achado é a desta seção.
 
 | Achado | Commit | Teste |
 | :--- | :--- | :--- |
-| — *(nenhum ainda; retro-review sem fix)* | | |
+| `C1` (MÉDIO) — `escritor` carimbava `copyright_reviewed_by` na própria obra | `7f5bbca` (gate de papel) · `1e01a1a` (ADR-0016 §8) · `e0a9951` (spec §9 D1) | `apps/api/tests/copyright-audit.test.ts` — bloco **“Issue #52 / D1”**: escritor recebe `403 FORBIDDEN_COPYRIGHT_REVIEW` no `POST` e na transição `false → true` do `PATCH`, nada é persistido; escritor continua salvando desmarcado; revisor atesta e o carimbo é dele; rascunho já atestado preserva o carimbo (B12) |
 
 ## Pendências
 
 | # | Severidade | Descrição | Card | Dono |
 | :--- | :--- | :--- | :--- | :--- |
-| P1 | `[MÉDIO]` | D1: auto-declaração da revisão de direitos sem segundo revisor/papel | `t_81574db9` | @arq |
 | P2 | `[SUGESTÃO]` | Sem teste que prove que `copyrightReviewed*` não é serializado ao site | `t_027058b7` | @dev |
+
+**P1 fechada** (D1 → C1): decisão registrada no ADR-0016 §8, implementada no PR #118 e provada pelo bloco D1 de `apps/api/tests/copyright-audit.test.ts` — ver §Fechados.
 
 ## LGPD
 
@@ -112,7 +116,7 @@ Executados no worktree `t_eec2c625`, branch `docs/reviews-retro3-t_eec2c625`, cu
 | **R** — Repúdio (Repudiation) | Autor/revisor nega que declarou a origem ou que confirmou a revisão. | `copyright_reviewed_by/_at` persistidos; `audit_logs` `draft.copyright_reviewed` na transição; trilha imutável. | `drafts.ts:1019-1035`; `0006_immutable_audit_tables.ts:28-49`; teste `copyright-audit.test.ts:212-255` | `OK`. |
 | **I** — Vazamento (Information disclosure) | Expor nome/e-mail do revisor no site público ou no frontmatter. | `copyrightReviewedByName` só em rota autenticada do CMS; o schema do site não declara o campo e o Zod o descarta; `grep` no acervo e no código do site → 0. | `content-repository.ts:1699-1706`; `content-schemas.ts:519-523`; `serializer.ts:124-160`; `grep -rn copyrightReviewed site/` → 0 | `OK`; cobertura em C2. |
 | **D** — Negação de serviço (Denial of service) | Inflar listas de créditos/URLs para degradar validação; publicar em laço. | Schema limita os campos; publish é single-flight; a execução de `git`/`astro` tem timeout (fechado no card `t_cc264810`). | `content-schemas.ts:142-163`; `services/publish-lock.ts`; review de publish A1 (fechado) | `OK`. |
-| **E** — Elevação de privilégio (Elevation of privilege) | `escritor` marcar a própria obra como “direitos revisados” e publicar sem segunda pessoa; editar proveniência de rascunho de outro autor. | Edição exige `canEditRevision` e, para `escritor`, autoria (`drafts.ts:747-755`); o carimbo é auditado com o ator real. **Risco residual aceito:** a conferência é declarativa, não um gate de dois papéis (D1/C1). | `drafts.ts:723-755`; `publish.ts:833`; spec §9 D1 | **Achado C1** (decisão do PO). |
+| **E** — Elevação de privilégio (Elevation of privilege) | `escritor` marcar a própria obra como “direitos revisados” e publicar sem segunda pessoa; editar proveniência de rascunho de outro autor. | Edição exige `canEditRevision` e, para `escritor`, autoria (`drafts.ts:747-755`); o publish exige papel de publicação; **gate de papel na atestação (D1, ADR-0016 §8)**: `escritor` recebe `403 FORBIDDEN_COPYRIGHT_REVIEW` na transição `false → true` e o carimbo só nasce de `revisor`/`webmaster`. Residual: `revisor`/`webmaster` que também é autor atesta a si mesmo (regra de papel, não de pessoa). | `drafts.ts:73` (`canAttestCopyrightReview`), `:294`, `:845`; `publish.ts:833`; testes do bloco D1 em `apps/api/tests/copyright-audit.test.ts` | **Fechado** (`C1` → D1; PR #118). |
 
 ## Observações de contrato (spec × código)
 
