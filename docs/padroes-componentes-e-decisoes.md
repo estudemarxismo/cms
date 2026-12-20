@@ -143,3 +143,46 @@ Contrato dos **publishes estruturais** das Categorias do Atlas e do FAQ (Fase 3.
 - **FAQ — validação:** `id`/slug único e não vazio, eyebrow/título não vazios, pergunta/resposta não vazias, rótulo e destino **em par**, links internos contra o registro de rotas do portal ⇒ `400 FAQ_VALIDATION_ERROR`.
 - **Fluxo de PR:** `POST /api/webmaster/categories/publish` (branch `editorial/categories-atlas`) e `POST /api/webmaster/faq/publish` (branch `editorial/faq-pagina`), ambos **webmaster-only** → valida → `commitAndPushBranch` (com `astro check`) → `createPullRequest` → `publish_requests` (`scope: 'categories'` / `'faq'`) + auditoria `webmaster.categories.pr_opened` / `webmaster.faq.pr_opened`, aplicando `pr_open` nas linhas (ADR-0012 §2.1.2). Falhas: `422 ASTRO_CHECK_FAILED`, `503 PUBLISH_REGISTRY_AUTH_MISSING`/`PUBLISHER_NOT_CONFIGURED`, `502/409 PUBLISH_GIT_PUSH_*`.
 - **Paridade:** no `site`, `tests/unit/category-meta-data.test.ts` trava a cobertura exata de `CATEGORIAS_PRINCIPAIS`/unicidade/tokens e `tests/unit/faq-data.test.ts` trava a integridade dos grupos/perguntas e a validade dos links. Na UI, `WebmasterCategoriesPanel`/`WebmasterFaqPanel` (`lazy` + `DeferredBoundary`) reusam o modelo/validação espelho em `apps/web/src/lib/category-meta-editor.ts` e `apps/web/src/lib/faq-editor.ts`.
+
+## 9. Tela de Revisão Editorial (issue #15, Fase 3.4)
+
+Contrato da **tela do revisor** (`apps/web/src/components/review/`), que consome o backend
+da #15 (thread, diff e PR/CI) e substitui a revisão "de memória" + canais externos.
+
+- **Componentes (todos exclusivos desta tela):** `ReviewWorkspace` (shell, `React.lazy` +
+  `DeferredBoundary`), `DiffView` (aba Comparação), `ChecklistPanel` (aba Checklist),
+  `ReviewThread` (thread + composer), `PrStatusCard` (PR/CI) e `ReviewPreview` (aba Prévia).
+  Nada de editor/player paralelo: a Prévia reusa `MdxPreview` e o registro
+  `lib/structure-preview.ts` (`STRUCTURE_PREVIEWS`) do editor estruturado.
+- **Abas (APG):** `role="tablist"` + `role="tab"`/`aria-selected`/`aria-controls` +
+  `role="tabpanel"`/`aria-labelledby`/`tabIndex={0}`, com *roving tabindex* e
+  `←`/`→`/`Home`/`End`; os três painéis ficam montados (`hidden` nos inativos). Foco inicial
+  no `h1` (`tabIndex={-1}`); trocar de aba **não** move o foco.
+- **Gate de aprovação (1 clique):** `lib/editorial-review.ts:buildReviewChecklist` monta
+  C1 (campos obrigatórios + direitos autorais, via `validateSiteContentPayload`),
+  C2 (grafo, via `POST /api/drafts/:id/validate-graph`), C3 (comentários abertos) e C4
+  (diferenças). **C1/C2 bloqueiam; C3/C4 avisam** (decisão U1 da UX). O botão
+  "Aprovar e abrir PR" fica desabilitado **com o motivo escrito** (`review-approve-reason`)
+  e `aria-describedby` — nunca um modal de confirmação surpresa.
+- **Sem "publicar direto"/merge no CMS:** o merge continua no GitHub (ADR-0014). O card de
+  PR/CI mostra o estado **conhecido** pelo CMS (`queued`→`success`, sem check-runs ao vivo —
+  spec R14), oferece "Ver no GitHub" e "Atualizar status" (`POST /:id/sync-pr`, revisor/
+  webmaster). Rótulos honestos em `lib/editorial-status.ts:describePrStatus`.
+- **Diff é do servidor (spec R8):** a UI só renderiza `DraftDiff`; linhas têm prefixo
+  textual `+`/`−`/`=` **e** `aria-label` (`linha adicionada|removida|inalterada`) — nunca
+  depende só de cor. Campos em `<dl>` com estado textual "Alterado"/"Sem alteração".
+- **Thread:** raízes em `<ol>` com respostas aninhadas; resolvidos vão para `<details>`
+  (histórico preservado, nada é apagado); corpo renderizado como **texto** (React escapa
+  HTML/Markdown). Composer aceita âncora `fieldPath` (`title`/`bodyMdx`/`payload`), resposta
+  (`parentCommentId`), `Ctrl/Cmd+Enter` para enviar e **só limpa o texto após o 201**.
+  "Resolver" aparece para revisor/webmaster e para o autor (`canResolveComments` espelha o
+  servidor); resolver é idempotente.
+- **Solicitar ajustes:** reusa `RejectReasonPanel` + `POST /api/drafts/:id/status`
+  (`changes_requested` com comentário) — nenhuma transição nova.
+- **Fonte única de status:** `STATUS_LABELS`/`STATUS_BADGE_STYLES` saíram de `App.tsx` para
+  `lib/editorial-status.ts` (listagem e revisão usam o mesmo mapa).
+- **Pitfall de bundle:** o chunk compartilhado do `lucide-react` entra no payload inicial —
+  **não importe ícones novos** nos componentes da revisão (há comentário no
+  `PrStatusCard`); reutilize os já carregados (ex.: `RotateCcw` em vez de `RefreshCw`).
+  A porta de entrada (botão "Revisar" e a linha de PR/CI da listagem) vive no chunk inicial
+  por desenho — ver § Orçamento do bundle em `docs/arquitetura-cms.md`.
