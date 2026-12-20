@@ -66,7 +66,8 @@
 
 | Feature | Veredito | Rodadas | Range | Data |
 | :--- | :--- | :--- | :--- | :--- |
-| — *(nenhum review ainda)* | | | | |
+| [`publicacao-via-pr`](./publicacao-via-pr-review.md) | `REPROVADO` (1 alto) | 1 | `ceb2505..f930896` | 20/12/2026 |
+| [`backup-restore-r2`](./backup-restore-r2-review.md) | `APROVADO` (5 médios) | 1 | `187daf0..f930896` | 20/12/2026 |
 
 ## Referências
 
