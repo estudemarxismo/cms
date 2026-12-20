@@ -4,7 +4,7 @@
 
 <p align="center">
   <a href="https://github.com/estudemarxismo/cms/actions/workflows/ci.yml"><img src="https://img.shields.io/badge/CI-GitHub%20Actions-2088FF?style=flat-square&logo=githubactions&logoColor=white" alt="CI — GitHub Actions"></a>
-  <a href="CHANGELOG.md"><img src="https://img.shields.io/badge/vers%C3%A3o-0.11.0-6E6E6E?style=flat-square" alt="Versão"></a>
+  <a href="CHANGELOG.md"><img src="https://img.shields.io/badge/vers%C3%A3o-0.12.0-6E6E6E?style=flat-square" alt="Versão"></a>
   <a href="https://github.com/estudemarxismo/cms"><img src="https://img.shields.io/badge/licen%C3%A7a-Interno%20(privado)-6E6E6E?style=flat-square" alt="Licença"></a>
   <a href="https://nodejs.org"><img src="https://img.shields.io/badge/Node.js-24-339933?style=flat-square&logo=nodedotjs&logoColor=white" alt="Node.js"></a>
   <a href="https://hono.dev"><img src="https://img.shields.io/badge/Hono-4-E36002?style=flat-square&logo=hono&logoColor=white" alt="Hono"></a>
@@ -21,7 +21,7 @@
 
 - **Frontend (`apps/web`):** React 19 + Vite + Tailwind CSS v4 (identidade visual *Atlas Dialético*).
 - **Backend (`apps/api`):** Node.js 24 + Hono + SQLite (rascunhos, fila de revisão, RBAC e logs) + motor Git/Zod.
-- **Contratos (`@estudemarxismo/shared`):** pacote publicado no GitHub Packages (repositório [`estudemarxismo/schemas`](https://github.com/estudemarxismo/schemas), pin exato `1.3.0` em `apps/api` e `apps/web`) — schemas Zod, papéis (`escritor`, `revisor`, `webmaster`), tipos de conteúdo e áreas do Webmaster (`header`, `footer`, `navigation`, `categories`, `faq`).
+- **Contratos (`@estudemarxismo/shared`):** pacote publicado no GitHub Packages (repositório [`estudemarxismo/schemas`](https://github.com/estudemarxismo/schemas), pin exato `1.4.0` em `apps/api` e `apps/web`) — schemas Zod, papéis (`escritor`, `revisor`, `webmaster`), tipos de conteúdo e áreas do Webmaster (`header`, `footer`, `navigation`, `categories`, `faq`).
 - **Infraestrutura (`docker-compose.yml`):** container `cms` + `cloudflared` (Cloudflare Tunnel sem portas abertas na VPS Oracle), protegido por **Cloudflare Access (Zero Trust)**.
 
 ## Status das Fases
@@ -30,7 +30,7 @@
 - **Fase 1 — Auth, SQLite & Motor Git/Zod:** concluída:
   - Autenticação via `Cf-Access-Jwt-Assertion` (JWKS com `jose`) + RBAC (`escritor`, `revisor`, `webmaster`).
   - Banco SQLite (`node:sqlite` + `drizzle-orm/sqlite-proxy`) com tabelas `users`, `drafts`, `review_comments` e `audit_logs`.
-  - Contratos Zod compartilhados com `estudemarxismo/site` via pacote `@estudemarxismo/shared@1.3.0` (fonte única em `estudemarxismo/schemas`).
+  - Contratos Zod compartilhados com `estudemarxismo/site` via pacote `@estudemarxismo/shared@1.4.0` (fonte única em `estudemarxismo/schemas`).
   - Clone local gerenciado (`SiteRepoService`), serialização `.mdx`/`.json`, trabalho isolado em `git worktree` e abertura/sincronização de Pull Requests via GitHub App (`/api/site/*`, `/api/drafts/:id/publish`, `/api/drafts/:id/sync-pr`).
 
 ## Desenvolvimento local

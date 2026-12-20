@@ -980,7 +980,7 @@ apenas *cita* o MIA era classificável como acervo MIA).
   passou a somar os ids de `copyrightReviewedBy`) e `copyrightReviewedAt` (ISO) —
   todos `null` quando o conteúdo não foi revisado. É o contrato que o editor em
   **modo leitura** consome para exibir **responsável + data**. O trio é tipado pelo
-  **`DraftSchema` do pacote** (`@estudemarxismo/shared@1.3.0`) e o CMS **não mantém
+  **`DraftSchema` do pacote** (`@estudemarxismo/shared@1.4.0`) e o CMS **não mantém
   tipo local espelhando esse contrato** — `copyright-audit.test.ts` falha se um tipo
   local voltar a redeclarar campo já tipado pelo schema publicado.
 - **Modo leitura (`apps/web`).** Com o contrato do `Draft` disponível,
