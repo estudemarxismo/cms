@@ -35,18 +35,19 @@
 
 ## Referências vivas do Design System
 
+- [`docs/design-system/README.md`](../design-system/README.md) — **Design System consolidado**: tokens ↔ CSS (hex + contraste), tipografia, espaçamento, movimento, inventário de componentes com matriz de estados, a11y WCAG 2.2 AA e a decisão D8 (paleta v2.3.0). É a referência principal da §2.
 - [`docs/padroes-componentes-e-decisoes.md`](../padroes-componentes-e-decisoes.md) — inventário de `components/forms/*` e regras de fluxo, salvamento e teclado (`Esc`).
 - [`docs/auditoria-ux-formularios.md`](../auditoria-ux-formularios.md) — achados e lotes P0/P1/P2 de formulários.
 - [`docs/identidade-visual-estudio-modular.md`](../identidade-visual-estudio-modular.md) — identidade visual (*Estúdio Modular*).
 - `apps/web/src/index.css` — tokens reais (`:root` / `@theme`): fonte única do que está no CSS hoje.
 - ADRs de UI: [ADR-0007](../adr/adr-0007-a11y-automatizada-teclado-husky.md) (a11y automatizada e teclado), [ADR-0009](../adr/adr-0009-feedback-visual-sync-acervo.md) (feedback visual), [ADR-0011](../adr/adr-0011-dispatcher-editores-e-estrutura.md) (editores).
 
-> O Design System consolidado (tokens ↔ CSS, inventário com matriz de estados) é a primeira entrega da Onda 2 e passa a ser a referência principal da §2.
+> O [Design System consolidado](../design-system/README.md) (tokens ↔ CSS, inventário com matriz de estados) é a referência principal da §2 de todo documento de UX.
 
 ## Índice de documentos de UX
 
 | Feature | Issue | Status | Spec | Telas |
 | :--- | :--- | :--- | :--- | :--- |
-| — *(nenhum documento ainda)* | | | | |
+| [`fluxo-editorial.md`](./fluxo-editorial.md) | `#34`, `#35`, `#42`, `#54`, `#70` (retro) | `draft` | `N/A` — retro-UX | 10 (login → rascunhos → editor → revisão → publish) |
 
 Ao criar um documento, adicione a linha acima e mantenha `Status` igual ao frontmatter.
