@@ -76,7 +76,7 @@ describe('Fase 1.1 — Autenticação Cloudflare Access (JWT/JWKS) e RBAC', () =
     }
   });
 
-  it('rejeita token expirado, audiência incorreta e emissor inválido com 401', async () => {
+  it('rejeita token expirado, audiência incorreta e emissor inválido com 401 INVALID_ACCESS_TOKEN', async () => {
     const { app, close, signToken } = await setupSignedTestApp();
     try {
       const expired = await signToken('webmaster@estudemarxismo.test', { exp: '-1m' });
@@ -90,13 +90,15 @@ describe('Fase 1.1 — Autenticação Cloudflare Access (JWT/JWKS) e RBAC', () =
           headers: { 'Cf-Access-Jwt-Assertion': token },
         });
         expect(res.status).toBe(401);
+        // O FRONT decide logout pelo `error` (spec §2.3): status sozinho não prova o contrato.
+        expect(((await res.json()) as { error: string }).error).toBe('INVALID_ACCESS_TOKEN');
       }
     } finally {
       close();
     }
   });
 
-  it('retorna 403 para e-mail autenticado no Access mas não cadastrado ou desativado no SQLite', async () => {
+  it('retorna 403 USER_NOT_PROVISIONED/USER_INACTIVE para e-mail autenticado no Access mas não cadastrado ou desativado no SQLite', async () => {
     const { app, close, signToken } = await setupSignedTestApp();
     try {
       const unknownToken = await signToken('desconhecido@estudemarxismo.test');
@@ -104,6 +106,7 @@ describe('Fase 1.1 — Autenticação Cloudflare Access (JWT/JWKS) e RBAC', () =
         headers: { 'Cf-Access-Jwt-Assertion': unknownToken },
       });
       expect(resUnknown.status).toBe(403);
+      expect(((await resUnknown.json()) as { error: string }).error).toBe('USER_NOT_PROVISIONED');
 
       // Cadastra escritor e depois desativa
       const wmToken = await signToken('webmaster@estudemarxismo.test');
@@ -127,6 +130,7 @@ describe('Fase 1.1 — Autenticação Cloudflare Access (JWT/JWKS) e RBAC', () =
         headers: { 'Cf-Access-Jwt-Assertion': inactiveToken },
       });
       expect(resInactive.status).toBe(403);
+      expect(((await resInactive.json()) as { error: string }).error).toBe('USER_INACTIVE');
     } finally {
       close();
     }
@@ -219,6 +223,7 @@ describe('Fase 1.1 — Autenticação Cloudflare Access (JWT/JWKS) e RBAC', () =
         headers: { Cookie: logoutCookie },
       });
       expect(afterLogoutMe.status).toBe(401);
+      expect(((await afterLogoutMe.json()) as { error: string }).error).toBe('LOGGED_OUT');
 
       // Config de dev lista usuários ativos para troca de papel
       const cfgRes = await app.request('/api/auth/config');
@@ -249,6 +254,79 @@ describe('Fase 1.1 — Autenticação Cloudflare Access (JWT/JWKS) e RBAC', () =
       expect(writerMe.user.email).toBe('clara@estudemarxismo.test');
       expect(writerMe.user.role).toBe('escritor');
       expect(writerMe.permissions.canManageUsers).toBe(false);
+    } finally {
+      close();
+    }
+  });
+
+  it('responde 503 AUTH_MISCONFIGURED quando há JWT mas o servidor não tem verificador (B3, fail-closed)', async () => {
+    const { db, close } = createDatabase(':memory:', {
+      initialWebmasterEmail: 'webmaster@estudemarxismo.test',
+    });
+    try {
+      // Sem `verifier` (CF_ACCESS_TEAM_DOMAIN/AUD ausentes): a rota não autentica nem
+      // cai para anônimo — fail-closed com 503, nunca 200.
+      const app = createApp({ db, nodeEnv: 'production' });
+
+      const withToken = await app.request('/api/me', {
+        headers: { 'Cf-Access-Jwt-Assertion': 'token-opaco-sem-verificador' },
+      });
+      expect(withToken.status).toBe(503);
+      expect(((await withToken.json()) as { error: string }).error).toBe('AUTH_MISCONFIGURED');
+
+      // Contraste: sem header nenhum a identidade está ausente (401), não é anônimo.
+      const anonymous = await app.request('/api/me');
+      expect(anonymous.status).toBe(401);
+      expect(((await anonymous.json()) as { error: string }).error).toBe('MISSING_ACCESS_TOKEN');
+    } finally {
+      close();
+    }
+  });
+
+  it('requireRole: FORBIDDEN_ROLE em /api/users para escritor/revisor e no publish para escritor (caso E)', async () => {
+    const { app, close, signToken } = await setupSignedTestApp();
+    try {
+      const wmToken = await signToken('webmaster@estudemarxismo.test');
+      for (const payload of [
+        { email: 'escritor@estudemarxismo.test', name: 'Escritor QA', role: 'escritor' },
+        { email: 'revisor@estudemarxismo.test', name: 'Revisor QA', role: 'revisor' },
+      ]) {
+        const created = await app.request('/api/users', {
+          method: 'POST',
+          headers: { 'Cf-Access-Jwt-Assertion': wmToken, 'Content-Type': 'application/json' },
+          body: JSON.stringify(payload),
+        });
+        expect(created.status).toBe(201);
+      }
+
+      const writerToken = await signToken('escritor@estudemarxismo.test');
+      const revisorToken = await signToken('revisor@estudemarxismo.test');
+
+      // Gestão de usuários é webmaster-only: escritor e revisor recebem FORBIDDEN_ROLE.
+      for (const token of [writerToken, revisorToken]) {
+        const res = await app.request('/api/users', {
+          headers: { 'Cf-Access-Jwt-Assertion': token },
+        });
+        expect(res.status).toBe(403);
+        expect(((await res.json()) as { error: string }).error).toBe('FORBIDDEN_ROLE');
+      }
+
+      // Publish (revisor|webmaster): o middleware barra o escritor ANTES do handler; o
+      // revisor atravessa e o handler responde o 404 do lookup (id inexistente).
+      const publish = (token: string) =>
+        app.request('/api/drafts/inexistente/publish', {
+          method: 'POST',
+          headers: { 'Cf-Access-Jwt-Assertion': token, 'Content-Type': 'application/json' },
+          body: JSON.stringify({ expectedVersion: 1 }),
+        });
+
+      const writerPublish = await publish(writerToken);
+      expect(writerPublish.status).toBe(403);
+      expect(((await writerPublish.json()) as { error: string }).error).toBe('FORBIDDEN_ROLE');
+
+      const revisorPublish = await publish(revisorToken);
+      expect(revisorPublish.status).toBe(404);
+      expect(((await revisorPublish.json()) as { error: string }).error).toBe('DRAFT_NOT_FOUND');
     } finally {
       close();
     }

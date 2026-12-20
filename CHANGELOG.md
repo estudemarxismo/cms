@@ -57,6 +57,11 @@ CMS estiver em beta — ver
 
 <!-- Correções de vulnerabilidade / endurecimento. -->
 
+### Test
+
+<!-- Melhorias na suíte de testes (sem mudança de comportamento do produto). -->
+- **QA de auth: critérios de aceite da spec §8 travados por código de erro (achado A4, refs #35):** a suíte deixa de afirmar só o `status` e passa a provar o contrato `{ error }` que o front usa para decidir logout. `apps/api/tests/auth-and-rbac.test.ts` agora assere `401 INVALID_ACCESS_TOKEN` (expirado/`aud` errado/`iss` errado), `403 USER_NOT_PROVISIONED` e `403 USER_INACTIVE`, `401 LOGGED_OUT` (cookie sentinela do dev), o caso **B3** `503 AUTH_MISCONFIGURED` (JWT presente sem verificador — nunca anônimo; com o contraste `401 MISSING_ACCESS_TOKEN` sem header) e a matriz de `requireRole`: `403 FORBIDDEN_ROLE` para escritor/revisor em `/api/users` e para escritor no publish (o revisor atravessa o middleware e o handler responde `404 DRAFT_NOT_FOUND`). No web, `apps/web/tests/api-auth-failure.test.ts` prova o **R9** nos dois lados: o predicado `isSessionInvalidError` (401 e 403 `USER_INACTIVE`/`USER_NOT_PROVISIONED` ⇒ `true`; `403 FORBIDDEN_ROLE` e erros de outra classe ⇒ `false`) e o disparo real de `onAuthFailure` através do `cmsApi`, incluindo a exclusão do `dev-login` (falha de troca de usuário em dev não desloga) e o unsubscribe do listener. Cada caso foi validado por **mutação reversa** (quebrar o código e ver o teste falhar) antes de commitar.
+
 ---
 
 ## [0.2.0] - 2026-12-18
