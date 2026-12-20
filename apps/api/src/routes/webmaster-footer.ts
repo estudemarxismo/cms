@@ -24,6 +24,7 @@ import {
   type FooterItemRow,
   type FooterTexts,
 } from '../services/footer-serializer.js';
+import { validateStructureHierarchy } from '../services/structure-hierarchy.js';
 import type { AppEnv } from '../types.js';
 
 /** Dependências do router de publicação estrutural do rodapé. */
@@ -164,7 +165,25 @@ export function createWebmasterFooterRouter(options: WebmasterFooterRouterOption
       );
     }
 
-    const structure = buildFooterStructure(rows.map(toSerializerRow), texts);
+    const structureRows = rows.map(toSerializerRow);
+    // Defesa em profundidade: linha corrompida (legada ou escrita direto no banco)
+    // não pode sumir do `footer.ts` em silêncio — o serializer descarta o filho
+    // quando o pai não é uma coluna de topo.
+    const hierarchyErrors = validateStructureHierarchy(structureRows, {
+      parentMustBeTopLevel: true,
+    });
+    if (hierarchyErrors.length > 0) {
+      return c.json(
+        {
+          error: 'FOOTER_VALIDATION_ERROR',
+          message: 'Corrija os problemas do rodapé antes de publicar.',
+          errors: hierarchyErrors,
+        },
+        400,
+      );
+    }
+
+    const structure = buildFooterStructure(structureRows, texts);
     const errors = validateFooterStructure(structure);
     if (errors.length > 0) {
       return c.json(
