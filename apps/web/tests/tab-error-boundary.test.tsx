@@ -26,6 +26,8 @@ function renderInPanel(node: ReactNode) {
   );
 }
 
+const CHUNK_ERROR = new Error('Loading chunk WebmasterFooterPanel failed');
+
 describe('TabErrorBoundary — follow-ups R2-1/R2-3/N-1', () => {
   it('R2-1: com o retry falhando de novo, o foco fica no tabpanel da aba (não em body)', () => {
     // A rejeição do lazy também é logada pelo React; silencia o console do teste.
@@ -33,10 +35,12 @@ describe('TabErrorBoundary — follow-ups R2-1/R2-3/N-1', () => {
     const onRetry = vi.fn();
     renderInPanel(
       <TabErrorBoundary
-        message="Falha ao carregar o editor de rodapé."
+        tabLabel="Rodapé"
+        chunkMessage="Falha ao carregar o editor de rodapé."
+        renderMessage="Falha ao exibir o editor de rodapé."
         onRetry={onRetry}
       >
-        <Boom error={new Error('Loading chunk WebmasterFooterPanel failed')} />
+        <Boom error={CHUNK_ERROR} />
       </TabErrorBoundary>,
     );
 
@@ -61,10 +65,12 @@ describe('TabErrorBoundary — follow-ups R2-1/R2-3/N-1', () => {
     try {
       renderInPanel(
         <TabErrorBoundary
-          message="Falha ao carregar o editor de rodapé."
+          tabLabel="Rodapé"
+          chunkMessage="Falha ao carregar o editor de rodapé."
+          renderMessage="Falha ao exibir o editor de rodapé."
           onRetry={vi.fn()}
         >
-          <Boom error={new Error('Loading chunk WebmasterFooterPanel failed')} />
+          <Boom error={CHUNK_ERROR} />
         </TabErrorBoundary>,
       );
 
@@ -77,5 +83,62 @@ describe('TabErrorBoundary — follow-ups R2-1/R2-3/N-1', () => {
     } finally {
       Object.defineProperty(window, 'location', { configurable: true, value: originalLocation });
     }
+  });
+
+  it('N-1: falha de chunk mostra a mensagem de carregamento; erro de render mostra a mensagem de exibição', () => {
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    const props = {
+      tabLabel: 'Rodapé',
+      chunkMessage: 'Falha ao carregar o editor de rodapé.',
+      renderMessage: 'Falha ao exibir o editor de rodapé.',
+      onRetry: vi.fn(),
+    };
+    const { unmount } = renderInPanel(
+      <TabErrorBoundary {...props}>
+        <Boom error={CHUNK_ERROR} />
+      </TabErrorBoundary>,
+    );
+    expect(screen.getByRole('alert')).toHaveTextContent('Falha ao carregar o editor de rodapé.');
+    unmount();
+
+    renderInPanel(
+      <TabErrorBoundary {...props}>
+        <Boom error={new Error('Cannot read properties of undefined')} />
+      </TabErrorBoundary>,
+    );
+    const alert = screen.getByRole('alert');
+    expect(alert).toHaveTextContent('Falha ao exibir o editor de rodapé.');
+    expect(alert).not.toHaveTextContent('Falha ao carregar');
+  });
+
+  it('N-1: componentDidCatch loga só o nome do erro e o rótulo da aba — sem URL com query nem dado de usuário', () => {
+    const log = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const leakyError = new Error(
+      'Falha ao ler https://central.estudemarxismo.com.br/?wm=footer&token=SEGREDO usuario@x.test',
+    );
+    leakyError.name = 'TypeError';
+    renderInPanel(
+      <TabErrorBoundary
+        tabLabel="Rodapé"
+        chunkMessage="Falha ao carregar o editor de rodapé."
+        renderMessage="Falha ao exibir o editor de rodapé."
+        onRetry={vi.fn()}
+      >
+        <Boom error={leakyError} />
+      </TabErrorBoundary>,
+    );
+
+    // O React também loga o erro capturado no console em modo de teste; filtra só o nosso log.
+    const ours = log.mock.calls.filter((args) =>
+      args.some((arg) => typeof arg === 'string' && arg.startsWith('[TabErrorBoundary]')),
+    );
+    expect(ours).toHaveLength(1);
+    const logged = ours[0].map(String).join(' ');
+    expect(logged).toContain('Rodapé');
+    expect(logged).toContain('TypeError');
+    expect(logged).not.toContain('SEGREDO');
+    expect(logged).not.toContain('wm=');
+    expect(logged).not.toContain('usuario@x.test');
+    expect(logged).not.toContain('central.estudemarxismo');
   });
 });
