@@ -16,6 +16,7 @@ import type { Logger } from '../observability/logger.js';
 import {
   buildNavigationTree,
   serializeNavigationModule,
+  validateNavigationHierarchy,
   validateNavigationTree,
   NAVIGATION_BRANCH_PREFIX,
   NAVIGATION_MODULE_PATH,
@@ -145,8 +146,9 @@ export function createWebmasterNavigationRouter(options: WebmasterNavigationRout
       .orderBy(asc(navigationItems.position), asc(navigationItems.createdAt))
       .all();
 
-    const tree = buildNavigationTree(rows.map(toSerializerRow));
-    const errors = validateNavigationTree(tree);
+    const serializerRows = rows.map(toSerializerRow);
+    const tree = buildNavigationTree(serializerRows);
+    const errors = [...validateNavigationHierarchy(serializerRows), ...validateNavigationTree(tree)];
     if (errors.length > 0) {
       return c.json(
         {

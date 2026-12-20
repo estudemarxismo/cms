@@ -800,9 +800,9 @@ anônimo → `401`).
 | Método | Rota | Papel | Resumo |
 | :--- | :--- | :--- | :--- |
 | `GET` | `/api/webmaster/navigation/menus` | autenticado | lista menus (`?includeDeleted=true`) |
-| `POST` / `PATCH` / `DELETE` | `/api/webmaster/navigation/menus[/:id]` | `webmaster` | cria/atualiza/soft-deleta menu (409 se código duplicado ou com itens ativos) |
+| `POST` / `PATCH` / `DELETE` | `/api/webmaster/navigation/menus[/:id]` | `webmaster` | cria/atualiza/soft-deleta menu (409 se código duplicado ou com itens ativos; `code` restrito a `^[a-z0-9][a-z0-9_-]{0,63}$`) |
 | `GET` | `/api/webmaster/navigation/items` | autenticado | lista itens (`?menuId=`, `?includeDeleted=true`) |
-| `POST` / `PATCH` / `DELETE` | `/api/webmaster/navigation/items[/:id]` | `webmaster` | CRUD do item (400 se apontar para página **e** conteúdo; 409 se tiver subitens) |
+| `POST` / `PATCH` / `DELETE` | `/api/webmaster/navigation/items[/:id]` | `webmaster` | CRUD do item (400 se apontar para página **e** conteúdo; 409 se tiver subitens; `parentId` validado no `POST` **e** no `PATCH`) |
 | `POST` | `/api/webmaster/navigation/items/:id/status` | `webmaster` | transição de `workflow_status` |
 | `GET` | `/api/webmaster/faq/groups` · `/faq/items` | autenticado | listas (`?groupId=`, `?includeDeleted=true`) |
 | `POST` / `PATCH` / `DELETE` | `/api/webmaster/faq/groups[/:id]` | `webmaster` | CRUD do grupo (409 se slug duplicado ou com perguntas) |
@@ -832,6 +832,21 @@ anônimo → `401`).
   — tentar criá-lo/alterá-lo por aqui devolve `409 SETTING_MANAGED_ELSEWHERE`.
 - **`faq_items.is_published` removida** pela migração `0010` (era fonte duplicada de
   verdade): `workflow_status` é a fonte única do ciclo de vida.
+- **Hierarquia do item (`parentId`).** `POST` e `PATCH /navigation/items` compartilham
+  `validateNavigationParent` (`routes/webmaster-structure.ts`): o pai precisa existir (fora
+  do soft-delete), pertencer ao **mesmo menu** e não criar ciclo (auto-pai ou descendente).
+  Pai ausente/de outro menu ⇒ `404 NAVIGATION_ITEM_NOT_FOUND`; ciclo ⇒ `400 VALIDATION_ERROR`
+  (`issues.parentId`). A checagem lê os itens do menu numa única consulta (Map id →
+  `parentId`, sem N+1). Sem ela o serializer promove o item cross-menu ao topo e **descarta**
+  o auto-pai do `navigation.ts` publicado (review W1, `t_a44748cc`). Em profundidade, o
+  **publish** roda `validateNavigationHierarchy` (linhas do menu, inclusive invisíveis)
+  antes de montar a árvore e reprova com `400 NAVIGATION_VALIDATION_ERROR` + `errors[]`
+  qualquer `parentId` fora do menu ou ciclo — nada é commitado nem enviado ao GitHub.
+  Testes: `apps/api/tests/webmaster-navigation-hierarchy.test.ts`.
+- **`navigation_menus.code` é ref de branch.** O código vira sufixo do nome da branch
+  editorial (`editorial/navigation-<code>`, `editorial/footer-<code>`), então o Zod exige
+  `^[a-z0-9][a-z0-9_-]{0,63}$` (`NAVIGATION_MENU_CODE_PATTERN`) — espaço, `..`, `/`,
+  maiúscula ou hífen inicial devolvem `400 VALIDATION_ERROR` em vez de estourar o `git`.
 - **Serialização para o site / publish via PR** (escrever `navigation.ts`,
   `SiteFooter.astro`, FAQ…) é escopo das issues **#12–#14** — este card entrega só o
   estado editorial + auditoria. A estrutura hoje ainda é roteada como payload de
