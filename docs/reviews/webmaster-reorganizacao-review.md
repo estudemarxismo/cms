@@ -1,277 +1,294 @@
 ---
 feature: webmaster-reorganizacao
 issue: "#153"
-range: e9261624f309dad8e730bbb86b942b528641d488..277df93b6ab7a9410fa20df8580e689dd23c01c1
-reviewed_at: 2026-12-20T13:55:00-03:00
-verdict: REPROVADO
-rounds: 1
+pr: "#157"
+range: e9261624f309dad8e730bbb86b942b528641d488..aadeadec5dc1fc7b22ec9249dd3910dbfae01713
+head: aadeadec5dc1fc7b22ec9249dd3910dbfae01713
+reviewed_at: 2026-12-20T14:30:00-03:00
+verdict: APROVADO
+rounds: 2
 findings:
   bloqueante: 0
-  alto: 1
-  medio: 3
-  sugestao: 4
+  alto: 0
+  medio: 4
+  sugestao: 6
 checks:
   tests: PASS
   lint: PASS
   semgrep: PASS
   trivy: PASS
   gitleaks: PASS
-fechados: []
+fechados: [A1, M1, S1, S2, S3, S4]
+parciais: [M2]
 ---
 
 # Review — webmaster-reorganizacao (Área do Webmaster em abas)
 
 - **Spec:** `docs/specs/webmaster-reorganizacao.md` · **UX:** `docs/ux/webmaster-reorganizacao.md`
-- **Issue:** `#153` · **Branch:** `feat/issue-153-webmaster-reorganizacao` · **PR:** `#157` (base `main`, head `277df93`)
-- **Range congelado:** `e9261624f309dad8e730bbb86b942b528641d488..277df93b6ab7a9410fa20df8580e689dd23c01c1` (2 commits: `63ebca0` feat, `277df93` docs release)
-- **Revisor:** @sec · **Rodada:** 1 · **Data:** 20/12/2026 · **Card:** `t_5e1ebecf`
-- **Veredito:** **REPROVADO**. Abertos: 0 `[BLOQUEANTE]`, 1 `[ALTO]`, 3 `[MÉDIO]`, 4 `[SUGESTÃO]`. Circuit breaker: rodada 1 de 3.
+- **Issue:** `#153` · **Branch:** `feat/issue-153-webmaster-reorganizacao` · **PR:** `#157` (base `main`, head `aadeade`)
+- **Range congelado (rodada 2):** `e9261624f309dad8e730bbb86b942b528641d488..aadeadec5dc1fc7b22ec9249dd3910dbfae01713`. Desde a rodada 1 entraram 9 commits: `516296f`, `f56668b`, `4e54e07`, `30f68ac`, `1e9491e` (retrabalho do dev) e `a732b66`, `664328b`, `7dc39d9`, `aadeade` (S1–S4 do card irmão, por fast-forward).
+- **Rodada 1:** `e9261624..277df93`, REPROVADO. Texto integral em `38f7af0`.
+- **Revisor:** @sec · **Rodada:** 2 (circuit breaker: 2 de 3) · **Data:** 20/12/2026 · **Cards:** `t_2c1a3439` (A1/M1/M2) e `t_3bc93f2b` (S1–S4, `done`).
+- **Veredito:** **APROVADO** para o escopo de código do range. Abertos: 0 `[BLOQUEANTE]`, 0 `[ALTO]`, 4 `[MÉDIO]` (R2-1, R2-2, R2-3 e M3), 6 `[SUGESTÃO]` (N-1 a N-6).
+- **Merge:** este parecer não autoriza o merge. Ele continua dependente de M3 (GATE 1 na `main`) e da autorização do PO (GATE 2). Qualquer commit novo no PR depois de `aadeade` invalida este veredito.
 
 ## Resumo executivo
 
-A reorganização está bem feita no essencial. O gate RBAC precede o parse de `?wm=`, o keep-alive fecha as confirmações de `Esc` em aba oculta (U2), não há endpoint novo nem dependência nova, nenhum segredo foi encontrado no range, e os 764 testes passam. Os 5 scanners e o CI remoto estão verdes.
+- **A1 `[ALTO]` fechado, com prova em navegador real.** Com o chunk do Rodapé bloqueado, a falha fica na aba: nav, tablist e as outras abas continuam funcionando, e "Tentar de novo" refaz o download do chunk e monta o painel. O mesmo teste de regressão falha no código de `277df93`.
+- **M1 fechado.** Default `canManage = false` (fail-closed), com teste que falha no pré-fix. O App passa a prop explicitamente (`App.tsx:1302`).
+- **M2 parcial.** A tag `wcag22aa` entrou no axe, mas no jsdom ela não reprova nada: o axe dá `passes` para um alvo de 4 px. A evidência real de alvo (2.5.8) e de contraste veio do navegador, medida por mim.
+- **S1–S4 fechados** (`[SUGESTÃO]` do card irmão). Complexidade dos painéis de volta ao baseline (41 warnings = baseline), CHANGELOG em `### Alterado`, 7 testes unitários do parse e referências da spec §8 corrigidas.
+- **Dois problemas novos, medidos no navegador.** (a) O foco cai em `body` depois de "Tentar de novo" (R2-1). (b) Num deploy com a aba aberta, o chunk antigo dá 404 e o "Tentar de novo" nunca resolve, e a UI não oferece saída além de recarregar a página (R2-3). Os dois são `[MÉDIO]`.
+- **Gates:** todos verdes localmente no `aadeade`. CI remoto 6/6 `success` no mesmo SHA.
 
-Há um defeito de robustez que reprova a rodada. Se o chunk de uma aba lazy não carrega (ex.: deploy novo com a aba aberta), o CMS inteiro desmonta. A UX aprovada exige que esse erro fique isolado na aba (UX §1, UX §3 e spec B3), e nenhum teste cobre o caso. Os MÉDIOS são o default fail-open do novo container, a alegação "WCAG 2.2 AA" sem verificação automatizada e o registro do GATE 1 que não está na `main`.
+## Decisão e critério
 
-Verifiquei por conta própria os critérios visuais que a UX exige e que nenhum teste automatizado cobre: 320 px sem overflow, alvos de 44 px no mobile e contraste das abas. Todos passaram.
+A aprovação exige zero `[BLOQUEANTE]`, zero `[ALTO]` e checks determinísticos verdes. Os três critérios estão atendidos. Os `[MÉDIO]` abertos não bloqueiam; viram follow-up com dono (card criado, seção Pendências) e devem entrar no próximo ciclo.
+
+A severidade foi definida pelo critério de cada achado, não pelo resultado desejado. A1 era `[ALTO]` porque a falha derrubava o CMS inteiro, quebrando o isolamento contratado. R2-1 e R2-3 mantêm o isolamento: a nav e as outras abas seguem funcionando (probes A, B e C), e a UX §1 item 3 diz "tentando novamente **ou** alternando livremente". Por isso são problemas de recuperação e de foco, não de operação bloqueada nem de exposição.
+
+Não há dado de menor no escopo, então "aprova com ressalva" é permitido pela regra. As ressalvas estão listadas abaixo.
 
 ## Checks determinísticos
 
-Ambiente: Windows 11 · Node v26.14.0 · npm 11.6.2 (`engines` `^24.11.0 || ^26.0.0`). `node_modules` por `npm ci` independente no SHA `277df93` (exit 0, 24 s). O token do GitHub Packages veio do `gh auth` e foi passado por variável de ambiente, sem impressão.
+Ambiente: Windows 11 · Node v26.14.0 (dentro de `engines` `^24.11.0 || ^26.0.0`) · `node_modules` no worktree de review `rev-head` no SHA `aadeade`. O diff de `package-lock.json` entre `277df93` e `aadeade` muda só `version` (0.12.0 para 0.13.0). Todas as linhas são no SHA `aadeade`.
 
-Todas as linhas são no SHA `277df93b6ab7a9410fa20df8580e689dd23c01c1`.
-
-| Check | Comando · versão | Saída (exit · contagem) |
+| Check | Comando · versão | Resultado |
 | :--- | :--- | :--- |
-| Testes | `VITEST_MAX_WORKERS=4 npm run test:coverage` · vitest 4.1.12 | exit 0 · 97/97 arquivos · 764/764 testes · cobertura de linhas 81,06% (statements 79,00%, funções 74,08%, branches 70,67%) |
-| Testes (sem workers, como o CI) | `npm run test:coverage` · vitest 4.1.12 | exit 1 · 763/764 · 1 timeout de 15 s em `apps/web/tests/editor-and-preview.test.tsx:109`. Passa isolado e com `VITEST_MAX_WORKERS=4`. Registrado como O2 (fora do range) |
-| Lint | `npm run lint` · eslint 9.39.5 | exit 0 · 0 erros · 42 warnings (`complexity`, ver S1) |
-| Markdown | `npm run lint:md` · markdownlint-cli2 0.24.2 | exit 0 · 71 arquivos · 0 issues |
-| TSDoc dos exports | `npm run check:exports-doc` | exit 0 · 599 exports · 88 arquivos |
-| Typecheck | `npm run typecheck` · tsc 5.9.3 | exit 0 · `noUnusedLocals` ativo (`tsconfig.base.json:10`) |
+| Lint | `npm run lint` · eslint 9.x | exit 0 · **0 erros · 41 warnings** (baseline `e9261624`: 41). Por arquivo: `WebmasterFooterPanel` 17, `WebmasterNavigationPanel` 17, `WebmasterFaqPanel` 17, `App` (AppShell) 54, todos iguais ao baseline. `WebmasterMaintenancePanel` sem warning |
+| Typecheck | `npm run typecheck` · tsc 5.9.x | exit 0 (api e web) |
 | Typecheck E2E | `npm run typecheck:e2e` | exit 0 |
-| Build | `npm run build` · vite 8.4.4 | exit 0 |
-| Bundle (U4) | `npm run check:bundle` | exit 0 · 454,55 kB bruto / 131,67 kB gzip · orçamento 456 / 140 · folga 1,45 kB |
-| Autodoc | `npm run docs:build` e `npm run docs:check` · typedoc | exit 0 e exit 0 · 0 erros e 4 warnings, todos pré-existentes em `routes/drafts` · "4 no baseline, 4 no código" (sem warning novo) |
-| Supply-chain | `npm audit --audit-level=high` · npm 11.6.2 | exit 0 · 0 high · 0 critical · 2 moderate (devDependency `typedoc` → `minimatch`, pré-existente, fora do PR) |
-| Assinaturas | `npm audit signatures` | exit 0 · 379 assinaturas verificadas · 172 attestations |
-| Pin do shared | `node scripts/check-shared-pin.mjs` (local) | N/A local: exige o secret `SHARED_PIN_GUARD_TOKEN`, que só existe no CI. O job remoto "Supply-chain, Lint, Typecheck, Unit & Build" está PASS (run `50647815780`, job `156288079153`). O PR não altera a dependência `@estudemarxismo/shared` (no diff de `package.json` só muda `version`). |
-| E2E Playwright | `npm run test:e2e` (CI) | não rodei localmente. Job remoto "E2E editorial (Playwright + axe-core)" PASS (job `156288078834`). O spec não cobre a seção Webmaster. |
-| Semgrep (gate incremental) | `semgrep scan --metrics=off --config p/default --config p/secrets --config p/owasp-top-ten --config p/typescript --baseline-commit e9261624f309dad8e730bbb86b942b528641d488` · semgrep 1.190.0 (pin do CI) | exit 0 · 217 regras · 14 arquivos alterados · 0 achados (ERROR = 0) |
-| Semgrep (scan completo do head) | mesmo comando, sem baseline · semgrep 1.190.0 | exit 0 · 277 regras · 254 arquivos · 5 achados: 0 ERROR; 1 WARNING em `deploy-cms.yml:49` (falso positivo, O4); 1 MEDIUM em `.npmrc:1` (O3); 3 INFO em `apps/api/src/observability/alert.ts:104` (pré-existentes) |
-| Trivy | `trivy fs --scanners vuln,secret,misconfig --severity CRITICAL,HIGH --exit-code 1 --format json` sobre o export de `277df93` sem `node_modules` · trivy 0.77.0 (binário Windows; SHA-256 `a9edb7f1…5115ceb` conferido com `trivy_0.77.0_checksums.txt`; o CI pina o tarball Linux) | exit 0 · 0 CRITICAL · 0 HIGH (vuln, secret e misconfig) · DB v2 atualizada em 2026-12-20 07:12 UTC |
-| Gitleaks (range) | `gitleaks detect --source . --config .gitleaks.toml --redact --no-banner --log-opts=e9261624f309dad8e730bbb86b942b528641d488..277df93b6ab7a9410fa20df8580e689dd23c01c1` · gitleaks 8.30.1 | exit 0 · "no leaks found" · 43,82 KB escaneados |
-| Gitleaks (histórico completo do head) | `gitleaks detect --source . --config .gitleaks.toml --redact --no-banner` · gitleaks 8.30.1 | exit 0 · "no leaks found" · 7,69 MB escaneados |
-| CI remoto (6 jobs) | `gh pr checks 157` | 6/6 pass: Autodoc (`156288079101`), E2E editorial (`156288078834`), Gitleaks (`156288071484`), Semgrep (`156288071738`), Supply-chain/Lint/Typecheck/Unit e Build (`156288079153`), Trivy (`156288071710`) |
+| Testes | `VITEST_MAX_WORKERS=4 npm run test:coverage` · vitest 4.1.12 | exit 0 · **98/98 arquivos · 773/773 testes**. Cobertura agregada do `lcov`: linhas 81,57%, funções 75,13%, branches 71,46%. O dev reportou 81,56 / 75,11 / 71,45; a diferença de 0,01–0,02 pp é de agregação e não afeta o gate |
+| Build | `npm run build` · vite | exit 0 |
+| Bundle (U4) | `npm run check:bundle` | exit 0 · **455,49 kB bruto / 131,98 kB gzip** · orçamento 456 / 140 · **folga 0,51 kB** (na rodada 1 era 1,45 kB) |
+| TSDoc dos exports | `npm run check:exports-doc` | exit 0 · 599 exports · 88 arquivos |
+| Markdown | `npm run lint:md` · markdownlint-cli2 0.24.2 | exit 0 · 71 arquivos · 0 issues |
+| Autodoc | `npm run docs:check` · typedoc | exit 0 · "Autodoc sem warning novo (4 no baseline, 4 no código)" |
+| Gitleaks (range) | `gitleaks detect --log-opts=e9261624..aadeade --redact --no-banner` · gitleaks 8.30.1 | exit 0 · 11 commits · no leaks found |
+| CI remoto | `gh pr checks 157` | **6/6 success no SHA `aadeade`**: runs `50655842151` (Supply-chain/Lint/Typecheck/Unit & Build, Autodoc e E2E editorial) e `50655842164` (Gitleaks, Semgrep e Trivy) |
+| Semgrep | CI, run `50655842164` | **PASS no CI** (mesmo SHA). Não há binário local nesta sessão; o resultado do CI é o registro deste check |
+| Trivy | CI, run `50655842164` | **PASS no CI** (mesmo SHA). Sem binário local nesta sessão. A superfície de dependência não mudou (lock só com `version`) |
+| Dependências | `npm audit`, `npm audit signatures` | não reexecutados nesta rodada: nenhuma dependência mudou. Os resultados da rodada 1 continuam válidos |
+| Pin do shared | `scripts/check-shared-pin.mjs` | exige secret do CI. Job remoto "Supply-chain, Lint, Typecheck, Unit & Build" PASS no mesmo SHA |
+| E2E Playwright | `npm run test:e2e` | não rodado localmente. Job remoto "E2E editorial" PASS no mesmo SHA. O spec de CI não visita a Área do Webmaster (R2-2) |
 
-Nota sobre o `N/A` local: o pin do shared e o E2E não rodaram aqui. Os dois têm PASS no CI remoto para este mesmo head. Nenhum check foi marcado PASS sem comando colado.
+## Relatório de análise
 
-## Relatório de análise (AppSec + QA)
+### Segurança (OWASP / STRIDE)
 
-**Segurança (OWASP/STRIDE, triagem baixa).**
+- **Autorização.** O gate RBAC precede o parse. `useWebmasterDeepLink.ts:53` retorna antes de `:54`, então `?wm` só é lido com `canManageWebmaster`. A seção só renderiza com a permissão (`App.tsx:1282`, `:1302`). Os testes de escritor, revisor e não autenticado passam. Não há IDOR: a UI não escolhe recurso por id da URL.
+- **Entrada `?wm`.** Allowlist de 5 slugs (`WebmasterTabs.tsx:12`, `:52`, `:133-137`). `TAB_ORDER.includes` evita a armadilha de prototype (`__proto__`, `constructor`), coberta por `webmaster-tab-parse.test.ts:30-34`. O valor cru nunca vai para o DOM: os rótulos vêm de `TAB_LABELS` fixo.
+- **Saída de erro.** `TabErrorBoundary.tsx:62-65` mostra só texto fixo (`message`). Nenhum `error.message` ou stack vai para a tela.
+- **Injeção e XSS.** No diff da rodada 2 (`277df93..aadeade`, em `apps/web/src`), a busca por linhas adicionadas com `fetch(`, `cmsApi`, `console.`, `localStorage`, `sessionStorage`, `document.cookie`, `innerHTML`, `dangerouslySetInnerHTML` e `eval(` não retorna nada.
+- **Open redirect.** `writeWmParam` (`WebmasterTabs.tsx:143-149`) reconstrói só `pathname + search + hash` via `replaceState`.
+- **Backend.** Nenhum arquivo de `apps/api/src` mudou no delta. Sem endpoint, migração ou env nova.
+- **Demais categorias STRIDE.** Triagem N/A (ver seção Triagem). O único elemento de DoS possível é o retry manual: cada clique gera uma requisição de chunk, sem laço automático (probe B: 1 requisição por clique).
 
-- Gate RBAC: `App.tsx:295-297` só ativa a seção quando `session.permissions.canManageWebmaster`. O render da seção é gated em `App.tsx:1288`, e `<WebmasterTabs>` monta em `App.tsx:1308`. Para escritor, revisor ou não autenticado, `?wm=` não monta nada e não dispara GET de webmaster (teste `webmaster-tabs.test.tsx:245-287`).
-- Entrada: `?wm` passa por allowlist de 5 slugs (`WebmasterTabs.tsx:23`, `:26`, `:50-54`). O valor não é refletido no DOM.
-- URL: `writeWmParam` reconstrói apenas `pathname + search + hash` (`WebmasterTabs.tsx:60-66`). Não há redirect aberto.
-- Diff: nenhum `fetch` ou `cmsApi` novo nos componentes; nenhum `console`, `innerHTML`, `eval`, storage ou cookie; nenhum `apps/api/src` alterado (o diff em `apps/api` é só `package.json` e `tests/version.test.ts`).
+### Robustez e concorrência
 
-**Listeners e keep-alive (U2).** O `InlineConfirm` só registra `keydown` no `document` enquanto está montado (`forms/InlineConfirm.tsx:41-52`). O render da confirmação é gated por `isActive` em todos os painéis (`isActive && confirmDeleteId === …`). `useResetWhenHidden` zera o estado quando a aba fica oculta. Resultado: nenhum listener de aba oculta captura `Esc`. Ao sair da seção, o `WebmasterTabs` desmonta e o `visitedTabs` é descartado. Nenhum timer novo foi adicionado nos painéis do Webmaster. O único `setInterval` do repo (`SiteCatalogFeedback.tsx:421`) não é usado por eles.
+- **Correção do A1.** O boundary envolve só o `DeferredBoundary` das 4 abas lazy (`WebmasterTabs.tsx:93-100`). A `React.lazy` é recriada no retry (`:91` cria, `:95` recria com `setPanel(() => lazy(load))`). `setPanel` e `setState({ failed: false })` (`TabErrorBoundary.tsx:47-50`) entram na mesma transição, então não há render intermediário com o erro antigo.
+- **Retry no navegador.** Verifiquei se um `import()` que falhou pode ser refeito na mesma página. No Chromium 160, a segunda tentativa faz nova requisição e resolve (probe de semântica, abaixo): o cache de módulo não guarda a falha. O retry funciona para falha transitória. Firefox e WebKit não foram testados.
+- **Falha silenciosa.** `TabErrorBoundary` não tem `componentDidCatch`. Nenhum erro chega a log ou telemetria. A mensagem "Falha ao carregar o editor de …" também cobre erros de render que não são de chunk. Ver N-1.
+- **Idempotência e timeouts.** Nenhuma escrita nova. As publicações continuam nos painéis, com o keep-alive já testado (B5).
 
-**Robustez e concorrência.** Não encontrei race nem falha silenciosa no código novo. Achado A1 (falha de chunk) em "Achados".
+### Qualidade dos testes
 
-**Qualidade dos testes.** A suíte `webmaster-tabs.test.tsx` (11 casos) faz asserts de comportamento: ARIA completo, contador de GET, `replaceState`, teclado com wrap, `Esc` com U2, B5 com publish pendente e StrictMode. O afterEach restaura a URL (U5, linha 23). Não há teste de B3 (erro de chunk), e o axe não roda WCAG 2.2 (M2).
+- **B3 (A1), `webmaster-tabs.test.tsx:122-173`.** Falha no pré-fix com `Unable to find role="alert"` e passa no head. Asserta texto, `nav`, o tablist com 5 abas, a aba de origem visível, outra aba abrindo e o retry montando o painel. Não é teste superficial.
+- **M1, `:533-541`.** Falha no pré-fix (tablist montado) e passa no head. Asserta DOM vazio, zero chamadas e URL sem `wm`.
+- **U7, `:543-561`.** Checa a configuração (`WCAG_FILTER` contém `wcag22aa`) e roda o axe sobre o painel. O resultado do axe não tem poder de detecção em 2.2 (R2-2).
+- **Ordem.** O comentário em `:127-130` diz que B3 "precisa ser o 1º caso do arquivo". Não se confirma: com B3 movido para o fim, 13/13 passam; com ordem embaralhada (seeds 1, 7 e 42), 13/13 em cada seed. Ver N-3.
+- **Cascata observada.** No pré-fix, a falha do B3 faz três outros testes darem timeout (deep-link, "sair da seção" e StrictMode). Isolados, os três passam. A suíte vaza estado depois de uma falha. Não é defeito do head, mas aumenta o ruído de diagnóstico se o B3 voltar a falhar.
+- **S3, `webmaster-tab-parse.test.ts`.** 7 casos, com comportamento e não constante: 5 slugs válidos, 8 entradas inválidas, 4 chaves de prototype e 4 casos de `readWmParam` (ausente, vazio, parâmetros parecidos e hash, `window` ausente).
 
-**Aderência ao contrato.** UX §7.1 itens 1 a 8 estão cobertos. O item 7 (320 px, zoom e contraste) foi verificado por mim (seção "Evidências do @sec"). A matriz completa está em "Casos de teste". Mais um ponto: a spec §9 P1 dizia para manter `WEBMASTER_LABELS` como fonte única, e a UX posterior pede remover a constante. O PR seguiu a UX, com `TAB_LABELS` local (`WebmasterTabs.tsx:32-38`). Isso é consistente com a UX, então não é achado.
+### Aderência ao contrato (UX, spec, AGENTS)
 
-**Performance.** Só a aba ativa monta na 1ª pintura (teste `webmaster-tabs.test.tsx:121-182`). O keep-alive é limitado a 5 painéis. O bundle fica em 454,55 kB de 456 kB. A complexidade cresceu em 4 painéis (S1).
+| Contrato | Onde | Situação |
+| :--- | :--- | :--- |
+| UX §1 item 3: falha de chunk isolada, "pode corrigir tentando novamente **ou** alternar livremente" (`docs/ux/webmaster-reorganizacao.md:101`) | B3, probes A e C | **Atendido**: isolamento e troca de aba medidos. O "tentando novamente" funciona para falha transitória (probe A), mas não para chunk 404 pós-deploy (R2-3) |
+| UX §3, troca de aba, coluna Error (`:135`) | probes A e C | **Atendido** |
+| Spec B3 (`docs/specs/webmaster-reorganizacao.md:103`) | B3 e probes | **Atendido** |
+| UX §1 item 4: foco permanece no botão da aba ao trocar (`:96`) | probes A e B | **Atendido** na troca. No retry o foco não é especificado e cai em `body` (R2-1). É violação do princípio de foco (WCAG 2.4.3), não do texto literal |
+| Spec §8 itens 2 e 3 (`:152`, `:153`) | S4 e S3 | **Atendido**. Resíduo em `:91` (N-4) |
+| AGENTS §4: categoria `Alterado` no CHANGELOG | `CHANGELOG.md:35` | **Atendido** |
 
-**Autodoc (checklist 7).** `WebmasterTabs` (`WebmasterTabs.tsx:74-102`) e `useResetWhenHidden` (`useResetWhenHidden.ts:3-22`) têm TSDoc com `@example`. O `@example` de `WebmasterTabs` mostra `ToastProvider` envolvendo o componente, o que bate com o uso real no App. `check:exports-doc` e `docs:check` passam sem warning novo. Não há `[ALTO]` de Autodoc.
+### Performance
 
-**Concisão.** Há 4 blocos `DeferredBoundary` quase iguais e um `switch` de 5 casos (`WebmasterTabs.tsx:177-208`). A entrada do CHANGELOG é um parágrafo longo (S2).
+- Só a aba ativa monta na primeira pintura. Medido: ao abrir `/?wm=maintenance`, o chunk do Rodapé tem 0 requisições (probe A, `hitsBefore: 0`).
+- Bundle: as mudanças de A1 e S1 somaram +0,94 kB brutos no chunk inicial (454,55 para 455,49 kB). A folga caiu para 0,51 kB (N-5).
+- Lazy preservado: `check:bundle` reporta 21 chunks sob demanda, 780,47 kB.
 
-## Achados
+### Acessibilidade (medida por mim em navegador real)
 
-### Rodada 1 — 2026-12-20 — REPROVADO
+- Chromium 160.0.8195.19 via Playwright 1.66.0, sobre `apps/web/dist` do head, viewport 1280×900. axe-core 4.14.1 com as tags `wcag2a, wcag2aa, wcag21a, wcag21aa, wcag22aa` e `color-contrast` ativo.
+- **Estado de erro** (chunk 404, alerta visível): 0 violações e 0 incompletos (probe B). Inclui o contraste do alerta.
+- **Estado normal** (aba Rodapé aberta): 0 violações. Há 1 nó `color-contrast` "incomplete": um link do shell (`Sugerir melhoria / contribuir (GitHub)`), parcialmente sob outro elemento. Não pertence ao escopo deste PR (probe D).
+- **Alvo 2.5.8** (target-size, layout real): passa nos dois estados, em desktop 1280 px. O mobile 320 px foi medido na rodada 1 (alvos de 44 px).
+- **Foco:** R2-1 (medido).
+- **Não verificado:** leitor de tela real (NVDA, JAWS, VoiceOver); zoom de 200% em navegador real; Firefox e WebKit; teclado além do que os testes cobrem.
 
-| # | Severidade | Local (`arquivo:linha`) | Achado | Evidência |
-| :--- | :--- | :--- | :--- | :--- |
-| A1 | `[ALTO]` | `apps/web/src/components/WebmasterTabs.tsx:9-20` (lazy), `:183-206` (DeferredBoundary por aba); `apps/web/src/components/DeferredBoundary.tsx:27-47` | Falha de chunk de uma aba derruba o CMS inteiro. `DeferredBoundary` é só `<Suspense>` e não há ErrorBoundary em `apps/web/src`. A UX exige isolamento por aba: UX §1 "caminhos de erro" item 3 (`docs/ux/webmaster-reorganizacao.md:101`), UX §3 "Troca de aba", coluna Error (`:135`), e spec B3 (`docs/specs/webmaster-reorganizacao.md:103`). Nenhum teste cobre o caso. | Probe jsdom descartável: `import()` do `WebmasterFooterPanel` rejeitado, clique em "Rodapé" → nav, tablist e corpo desmontam (`afterClick: nav false, tablist false, body vazio`). Vitest reporta `Uncaught Exception: ChunkLoadError … WebmasterFooterPanel`. Controle sem a falha: `footerMounted true`, nav e tablist presentes. Detalhes em BR-1. |
-| M1 | `[MÉDIO]` | `apps/web/src/components/WebmasterTabs.tsx:103` | `canManage = true` no container é fail-open. Contradiz a própria doc (`:70`, "quando falso nada é renderizado"). Hoje o App passa `permissions.canManageWebmaster` (`App.tsx:1308`), então não há exposição atual; é precondição de uso futuro. Os painéis também têm default `true`, mas isso já existia. | Leitura de código. Ver BR-2. O backend continua autoritativo para escritas. |
-| M2 | `[MÉDIO]` | `apps/web/tests/helpers/a11y.ts:14-17` e `:29-31`; `apps/web/tests/webmaster-tabs.test.tsx:476-490`; `CHANGELOG.md:37`; corpo do PR #157 | "WCAG 2.2 AA" é alegado, mas o axe roda só com `wcag2a`, `wcag2aa`, `wcag21a` e `wcag21aa`, e `color-contrast` está desligado. Critérios 2.4.11 e 2.5.8 não são verificados por automação. | Leitura do helper. Os valores medidos por mim estão em "Evidências do @sec", e passam. |
-| M3 | `[MÉDIO]` (processo) | `origin/main:docs/specs/webmaster-reorganizacao.md:3` (`status: draft`); `origin/main:docs/ux/webmaster-reorganizacao.md:3` (`status: draft`) | O registro do GATE 1 (commit `fb2934a`, `status: aprovado`) existe só em `origin/docs/gate1-webmaster-aprovado`. Não está na `main`. O PR body afirma "GATE 1 aprovado". GATE 2 depende de a spec estar aprovada na `main` (AGENTS §3). | `git merge-base --is-ancestor fb2934a origin/main` retorna NO. Não é achado de código. |
-| S1 | `[SUGESTÃO]` | `WebmasterMaintenancePanel.tsx`, `WebmasterFooterPanel.tsx`, `WebmasterFaqPanel.tsx`, `WebmasterNavigationPanel.tsx`, `App.tsx` | Complexidade ciclomática do ESLint (warn acima de 15). Base `e926162` para head `277df93`: Maintenance sem warning para 16 (novo warning); Footer 17 para 18; Faq 17 para 18; Navigation 17 para 19; `App` (AppShell) 54 para 55. Causa: o gating `isActive &&` em cada painel. | ESLint 9.39.5 por stdin nos dois revisions, mesma config. |
-| S2 | `[SUGESTÃO]` | `CHANGELOG.md:35` (`### Changed`), `:37` (entrada) | A categoria em inglês contraria AGENTS §4 (`Alterado`), e o card do dev pedia `Alterado`. A entrada é longa e repete o corpo do PR (concisão). | Leitura do arquivo. |
-| S3 | `[SUGESTÃO]` | `docs/specs/webmaster-reorganizacao.md:153` (§8 item 3); `apps/web/tests/webmaster-tabs.test.tsx:224-243` | A spec pede "teste unitário do parse". `parseWebmasterTab` e `readWmParam` só têm cobertura de integração. | Leitura. |
-| S4 | `[SUGESTÃO]` | `docs/specs/webmaster-reorganizacao.md:152` (§8 item 2) | A spec cita `lazy-code-splitting.test.tsx` como regressão do lazy do Webmaster. Esse teste cobre só o editor rico. A prova real é o contador de GET (`webmaster-tabs.test.tsx:166-178`). | Leitura de `apps/web/tests/lazy-code-splitting.test.tsx`. |
+## Achados da rodada 2
 
-### Fechados
+| # | Sev | Local | Achado | Evidência | Correção mínima |
+| :--- | :--- | :--- | :--- | :--- | :--- |
+| R2-1 | `[MÉDIO]` | `TabErrorBoundary.tsx:47-50` (`handleRetry`); `WebmasterTabs.tsx:93-100` | Depois de "Tentar de novo", o botão sai do DOM e o foco vai para `body`. Quem usa teclado ou leitor de tela perde a posição e precisa percorrer a página de novo, mesmo quando o retry tem sucesso | Probe A: `focusAfterRetry: "body"` (sucesso). Probe B: foco antes `button#wm-tab-footer`, depois `body` (falha). BR-1 | Depois de `onRetry`, mover o foco para o `role=tabpanel` da aba (já tem `tabIndex=0`, `WebmasterTabs.tsx:318`) ou para o alerta. Teste jsdom que confira `document.activeElement` após o retry |
+| R2-2 | `[MÉDIO]` (M2 parcial) | `apps/web/tests/helpers/a11y.ts:19-22` (tag `wcag22aa`); `webmaster-tabs.test.tsx:543-561` (U7); `CHANGELOG.md:37`; `docs/arquitetura-cms.md:623-627`; `e2e/editorial-flow.spec.ts:331` e `:350` | (a) No jsdom, `wcag22aa` roda só `target-size`, e o axe dá PASS para um alvo de 4 px: a execução não tem poder de detecção em 2.2. (b) A lista de critérios manuais não cobre 2.5.7, 3.2.6, 3.3.7 e 3.3.8 (WCAG 2.2 AA), que não são automatizados nem registrados. (c) O e2e de CI não visita a Área do Webmaster e audita só tags 2.1. A frase do CHANGELOG "axe das abas com `wcag22aa` sem violação" é verdadeira e não prova nada | jsdom: `{"violations":[],"passes":["target-size"]}` para `<button style="min-height:1px;width:4px">`. Navegador real: 0 violações (probes B e D). BR-3 | (1) Qualificar U7 e o CHANGELOG: 2.5.8 só é medido em navegador real. (2) Registrar 2.4.11, 2.5.7, 2.5.8 (mobile e desktop), 3.2.6, 3.3.7 e 3.3.8 como manual ou N/A, com justificativa. (3) Incluir a Área do Webmaster (abas) no e2e de CI com `wcag22aa`, em navegador real |
+| R2-3 | `[MÉDIO]` | `TabErrorBoundary.tsx:57-75` (alerta); `docs/ux/webmaster-reorganizacao.md:101` | Num deploy com a aba aberta, o hash do chunk antigo sai do servidor. O chunk dá 404, e o "Tentar de novo" nunca resolve, porque cada tentativa volta 404. Não há ação de recarregar a página no alerta, então a única saída é F5, e a UI não orienta o usuário a fazê-lo | Probe B: requisições 1, 2 e 3, todas 404. O alerta volta em cada tentativa, sem laço automático. BR-2 | Após falha de chunk, oferecer "Recarregar a página" (`window.location.reload()`) no alerta, ao lado de "Tentar de novo". Ajustar a UX §1 item 3 para o caso 404 |
+| M3 | `[MÉDIO]` (processo) | `docs/specs/webmaster-reorganizacao.md` e `docs/ux/webmaster-reorganizacao.md` na `main` | GATE 1 (spec e UX com `status: aprovado`) ainda não está na `main`. Verificado em 20/12 via `gh api … ?ref=main`: `status: draft`. É pré-requisito do GATE 2 (AGENTS §3). Não é achado de código | `gh api repos/estudemarxismo/cms/contents/docs/specs/webmaster-reorganizacao.md?ref=main` retorna `status: draft` | Levar o registro do GATE 1 para a `main` antes do merge deste PR. Card `t_3122b387` |
 
-Nenhum achado foi fechado nesta rodada (rodada inicial).
-
-**Justificativa da severidade de A1 (`[ALTO]`).** Três critérios, todos verificados no código e no diff:
-
-1. Contrato aprovado não cumprido. UX §1 (caminho 3), UX §3 (coluna Error) e spec B3 exigem que a falha de chunk fique isolada na aba. O PR não implementa nem testa isso.
-2. Alcance por uso ordinário, sem atacante. O deploy é automático a cada CI verde em `main` (`.github/workflows/deploy-cms.yml`), e o build gera chunks com hash (`dist/assets/*-<hash>.js`). Uma aba aberta durante um deploy pede o chunk antigo, que sai do servidor. A primeira troca para uma aba lazy derruba o CMS inteiro, e o webmaster só recupera recarregando a página.
-3. Perda de estado em memória. O keep-alive (B5) promete preservar as demais abas. Com a árvore desmontada, campos em edição e a publicação em andamento são perdidos.
-
-Não há vazamento de dado nem quebra de fronteira de autorização, então a classificação não é `[BLOQUEANTE]`.
-
-**Ponto de decisão para o maestro e o PO:** se o cenário de deploy com aba aberta for considerado raro e aceito como risco, A1 cai para `[MÉDIO]` e o veredito passaria a `APROVADO`, com a pendência no card `t_2c1a3439`. O @sec **não recomenda** essa reclassificação, pelo critério 1 (contrato aprovado).
-
-```yaml
-fechados: []
-```
-
-### Positivos verificados (sem achado)
-
-- Gate RBAC anterior ao parse de `?wm` (App.tsx:295-297 e :1288). Teste de escritor, revisor e não autenticado em `webmaster-tabs.test.tsx:245-287`.
-- U2 correto: `InlineConfirm` só ouve `keydown` quando montado; render gated por `isActive`; `useResetWhenHidden` zera o estado. Teste em `:374-413`.
-- `noUnusedLocals` ativo e typecheck verde. `WEBMASTER_AREAS` e `WEBMASTER_LABELS` removidos sem órfão.
-- Bundle 454,55 kB de 456 kB (folga 1,45 kB).
-- Nenhum segredo no range nem no histórico. Nenhuma env, migração ou dependência nova. Lockfile só com bump de `version`.
-- Versão bumpada 0.12.0 para 0.13.0 (feat para minor, D5), coerente em `package.json` raiz, `apps/api`, `apps/web` e lock.
-- StrictMode, B5 (publish pendente com troca de aba) e U5 (restauração de URL no afterEach) cobertos.
-
-## Pendências (card obrigatório)
-
-| # | Severidade | Descrição | Card | Dono |
-| :--- | :--- | :--- | :--- | :--- |
-| P1 | `[ALTO]` (bloqueia merge) | A1: ErrorBoundary por aba, com `role=alert` e "Tentar de novo", e teste de regressão | `t_2c1a3439` | `@dev` |
-| P2 | `[MÉDIO]` | M1: default `canManage` fail-closed em `WebmasterTabs.tsx:103`, com teste | `t_2c1a3439` | `@dev` |
-| P3 | `[MÉDIO]` | M2: axe com `wcag22aa` no teste de abas e alegação de WCAG ajustada ao que foi medido | `t_2c1a3439` | `@dev` |
-| P4 | `[MÉDIO]` | M3: levar o registro do GATE 1 (spec e UX `status: aprovado`) para a `main` antes do GATE 2 | `t_3122b387` | `@documentador` |
-| P5 | `[SUGESTÃO]` | S1 a S4: complexidade dos painéis, categoria e concisão do CHANGELOG, teste unitário do parse, referência ao teste de lazy | `t_3bc93f2b` | `@dev` |
-
-### Fora do range (não entram no veredito)
-
-| # | Severidade | Descrição | Card | Dono |
-| :--- | :--- | :--- | :--- | :--- |
-| O1 | `[MÉDIO]` (pré-existente) | Leituras sem `requireRole('webmaster')` em `apps/api/src/routes/webmaster.ts:127` (GET `/maintenance`) e `webmaster-structure.ts:477, 641, 892, 1094, 1292`. A escrita está protegida. Escritor ou revisor autenticado lê o estado do modo manutenção. | `t_22cb8c5d` | `@dev` (+ decisão do PO) |
-| O2 | flake | `test:coverage` sem `VITEST_MAX_WORKERS` estourou 15 s em `editor-and-preview.test.tsx:109` (1 de 764). Passa isolado e com W=4. O CI roda sem a variável. | `t_9fe1208b` | `@infra` |
-| O3 | `[MÉDIO]` (Semgrep, pré-existente) | `.npmrc:1` sem `min-release-age` (`npm-missing-minimum-release-age`). | `t_9fe1208b` | `@infra` |
-| O4 | falso positivo | Semgrep WARNING `deploy-cms.yml:49` (`workflow-run-target-code-checkout`). O job roda só com `workflow_run.event == 'push'` e faz checkout do `head_sha` de push em `main` (código confiável). Sem ação. | n/a | n/a |
-| O5 | INFO (pré-existente) | Semgrep INFO `alert.ts:104` (`replaceAll` usado como escape HTML). Não é do #153. | n/a | n/a |
-
-## LGPD (7 itens)
-
-| # | Item | Resultado | Evidência / motivo do N/A |
+| # | Sev | Local | Sugestão |
 | :--- | :--- | :--- | :--- |
-| 1 | Base legal e finalidade | N/A | Nenhum tratamento novo de dado pessoal. A feature reorganiza a UI de módulos já existentes. Nenhuma chamada de API foi adicionada (0 linhas `fetch` ou `cmsApi` novas em `apps/web/src/components`). |
-| 2 | Minimização | N/A | Nenhum dado novo exibido ou coletado. `?wm` aceita só 5 slugs fixos (`WebmasterTabs.tsx:23`, `:26`). |
-| 3 | PII em logs e URLs | OK | `?wm` é enum sem identificador. `writeWmParam` usa `replaceState`, sem histórico (`WebmasterTabs.tsx:60-66`). O diff não adiciona `console.*` nem logger. |
-| 4 | Dado de menor | N/A | Sem dado de menor no ecossistema (AGENTS §4). |
-| 5 | Retenção e descarte | N/A | Nenhum dado persistido. `visitedTabs` vive só em memória e é descartado ao desmontar a seção (`WebmasterTabs.tsx:107-109`, cleanup em `:120-125`). |
-| 6 | Direitos do titular | N/A | Sem dado pessoal novo. |
-| 7 | Fixtures e ambientes não-produção | OK | Fixtures com TLD `.test` (`webmaster-tabs.test.tsx:33-43`). As evidências de QA usam `webmaster@estudemarxismo.test` e nome fictício. |
+| N-1 | `[SUGESTÃO]` | `TabErrorBoundary.tsx:38-75` | Sem `componentDidCatch`, falha de chunk em produção não aparece em nenhum log. Adicionar log mínimo (nome do erro e rótulo da aba, sem URL com query e sem dado de usuário) e separar a mensagem de chunk da de erro de render |
+| N-2 | `[SUGESTÃO]` | `WebmasterFooterPanel.tsx`, `WebmasterNavigationPanel.tsx`, `WebmasterCategoriesPanel.tsx`, `WebmasterFaqPanel.tsx` (default `canManage = true`, pré-existente) | Hoje o container passa a prop, então não há exposição. Defesa em profundidade: default `false`, igual ao container |
+| N-3 | `[SUGESTÃO]` | `apps/web/tests/webmaster-tabs.test.tsx:127-130` | O comentário diz que B3 precisa ser o primeiro caso do arquivo. A prova em contrário está nesta rodada (B3 por último: 13/13). Corrigir o comentário ou manter com a evidência de ordem |
+| N-4 | `[SUGESTÃO]` | `docs/specs/webmaster-reorganizacao.md:91` | Ainda cita `lazy-code-splitting.test.tsx` como regressão de "1/5 montado". O S4 corrigiu só o §8. Trocar pela prova de contagem de GET em `webmaster-tabs.test.tsx` |
+| N-5 | `[SUGESTÃO]` | `scripts/check-bundle-budget.mjs` (orçamento do chunk inicial) | Folga de 0,51 kB. A próxima mudança no chunk inicial quebra `check:bundle`. Planejar o orçamento ou tirar o boundary do chunk inicial |
+| N-6 | `[SUGESTÃO]` | `TabErrorBoundaryProps`, `WebmasterTabsProps`, `WebmasterDeepLinkContext`, `WebmasterTabSlug` | Interfaces de props têm TSDoc por campo, sem `@example`. O Autodoc do repo cobre só `apps/api/src` e `apps/web/src/lib` (`docs/padroes-componentes-e-decisoes.md:101`), então não é `[ALTO]`. Todas as funções, hooks e componentes exportados novos têm `@example` (verificado). Opcional |
 
-Repositório público desde 20/12/2026 (`gh repo view estudemarxismo/cms`: `PUBLIC`). Por isso PII e segredo foram tratados com severidade de exposição pública. Nenhum dado real aparece neste parecer.
+Fora do veredito (observação): o `ValidationSummary` com `role="alert"` monta ao abrir um rodapé vazio. É pré-existente e anuncia de forma assertiva ao trocar de aba.
 
-## Triagem de risco e STRIDE
+### Por que M2 continua aberto (parcial), e não fechado
 
-Triagem `risco_provisorio: baixo` confirmada. As cinco perguntas estão sem SIM:
+A tag foi adicionada e a alegação foi reescrita. Mas, no jsdom, a execução de `wcag22aa` não consegue reprovar nada. A única medição real de 2.5.8 e de contraste é a minha (navegador), e o CI não roda a Área do Webmaster. Por isso o achado fica como R2-2, com correção específica.
 
-| Pergunta | Resposta | Evidência |
-| :--- | :--- | :--- |
-| Muda autenticação, autorização, papéis ou sessão? | Não | `apps/api/src` não alterado. Gate `canManageWebmaster` preservado e anterior ao parse (`App.tsx:295-297`, `:1288`). |
-| Trata PII novo ou dado de menor? | Não | Nenhum campo ou coleta novos. Nenhum `fetch` novo. |
-| Muda contrato cross-repo? | Não | `@estudemarxismo/shared` continua em 1.4.0 (diff de `package.json` só muda `version`). |
-| Mexe em dinheiro? | Não | n/a |
-| Migração destrutiva ou irreversível? | Não | Nenhuma migração no diff. |
+## Fechados nesta rodada
 
-**STRIDE: N/A — risco baixo (triagem sem SIM).** A verificação de S e E (RBAC e deep-link) está no relatório de análise, sem STRIDE completo.
+| Item | Sev original | Commits (subject, conferido por `git log --grep` no range) | Evidência |
+| :--- | :--- | :--- | :--- |
+| A1 | `[ALTO]` | `516296f test(A1): … (RED)`, `f56668b fix(A1): isola falha de chunk por aba com TabErrorBoundary`, `1e9491e test(A1): documenta …` | RED: B3 falha no pré-fix (`Unable to find role="alert"`). GREEN: B3 passa no head. Probes A, B e C no Chromium: isolamento, troca de aba, retry que refaz o download e monta o painel. Axe no estado de erro: 0 violações |
+| M1 | `[MÉDIO]` | `4e54e07 fix(M1): default fail-closed de canManage no WebmasterTabs` | `WebmasterTabs.tsx:192` (`canManage = false`) e `:276` (`return null`). M1 falha no pré-fix (isolado) e passa no head. `App.tsx:1302` passa a prop, então não há regressão funcional |
+| S1 | `[SUGESTÃO]` | `a732b66 refactor(S1): …` | Lint por arquivo volta ao baseline: Footer 17, Navigation 17, FAQ 17, AppShell 54, Maintenance sem warning. Total 41 = baseline. `isActive !== false` preserva o default `true`, e `whenActiveTab` tem a mesma semântica de `isActive && …` |
+| S2 | `[SUGESTÃO]` | `aadeade docs(S2): categoria Alterado …` | `CHANGELOG.md:35` = `### Alterado`; entrada encurtada. A alegação de WCAG segue pendente de R2-2 |
+| S3 | `[SUGESTÃO]` | `664328b test(S3): …` | 7 casos em `webmaster-tab-parse.test.ts`, todos passam |
+| S4 | `[SUGESTÃO]` | `7dc39d9 docs(S4): …` | `docs/specs/webmaster-reorganizacao.md:152` aponta para `webmaster-tabs.test.tsx`. Resíduo em `:91` (N-4) |
+| M2 | `[MÉDIO]` | `30f68ac fix(M2): …` | **Parcial**: tag adicionada e alegação ajustada, mas a evidência é fraca. Ver R2-2 |
 
-## Plano de correção priorizado
-
-1. **P1, A1 `[ALTO]`:** ErrorBoundary por aba (só em volta das 4 abas lazy), com `role="alert"` e "Tentar de novo". Teste de regressão: import rejeitado gera alerta na aba, tablist e nav intactos, outra aba abre, retry remonta. Ver card `t_2c1a3439`.
-2. **P2, M1 `[MÉDIO]`:** default `canManage = false` em `WebmasterTabs.tsx:103`, com teste de render sem props. Mesmo card.
-3. **P3, M2 `[MÉDIO]`:** teste de abas com `wcag22aa`. Ajustar a alegação de WCAG no CHANGELOG e no corpo do PR ao que foi medido. Mesmo card.
-4. **P4, M3 `[MÉDIO]`:** levar o registro do GATE 1 para a `main` antes do GATE 2. Card `t_3122b387`.
-5. **P5, S1 a S4 `[SUGESTÃO]`:** não bloqueia. Card `t_3bc93f2b`.
-6. **Fora do range:** O1 (`t_22cb8c5d`), O2 e O3 (`t_9fe1208b`).
-
-**Critério para nova rodada:** novo head com commits `fix(A1): …`, `test(A1): …`, `fix(M1): …` e `fix(M2): …`. O CI precisa estar verde nos 6 jobs. A nova rodada do @sec roda sobre o novo range (rodada 2). Antes de pedir re-review, o dev roda `lint`, `typecheck`, `typecheck:e2e`, `test:coverage`, `build`, `check:bundle`, `check:exports-doc`, `lint:md` e `docs:check`.
-
-## Casos de teste (matriz critério para teste)
-
-| Critério (spec §8 e UX §7.1, casos B e U) | Onde é provado | Situação |
-| :--- | :--- | :--- |
-| Spec §8.1: paridade 1:1 com os 5 painéis | `webmaster-tabs.test.tsx:121-182` e `:184-222` | OK |
-| Spec §8.2: só a aba ativa monta na 1ª pintura, lazy no resto | `:121-182` (nenhum GET de editor na abertura) | OK (prova por contagem de GET, ver S4) |
-| Spec §8.3 e B1: deep-link `?wm` e fallback | `:184-222`, `:224-243` e `:492-517` (StrictMode) | OK (integração, ver S3) |
-| Spec §8.4 e B2: RBAC antes do parse | `:245-287` (escritor, revisor, não autenticado). `app.test.tsx` inalterado e verde | OK |
-| Spec §8.5, B5 e R6: keep-alive e publish pendente | `:289-321` e `:415-459` | OK |
-| Spec §8.6 e B6: teclado e ARIA | `:323-372` (roving tabindex, ←/→/Home/End, wrap); ARIA em `:121-165` | OK |
-| Spec §8.7: suítes dos painéis verdes sem alteração | Diff não toca os 5 testes. Suíte 764/764 | OK |
-| Spec B3: erro de chunk na aba, isolado, com retry | Nenhum teste | FALHA (A1) |
-| Spec B4: erro de API isolado no painel | Suítes dos painéis, inalteradas | OK |
-| UX §7.1-1: zero pilha vertical, lista estática removida | `:121-137`; `WEBMASTER_AREAS` ausente em `App.tsx` | OK |
-| UX §7.1-2: cabeçalho atualizado | `:126-136` | OK |
-| UX §7.1-3: ordem e grupos das abas | `:139-148` | OK |
-| UX §7.1-4: 1/5 e keep-alive | `:166-178` e `:289-321` | OK |
-| UX §7.1-5: deep-link seguro | `:184-287` | OK |
-| UX §7.1-6: teclado, foco e Esc | `:121-130` (foco no h2), `:323-372`, `:374-413` | OK |
-| UX §7.1-7: responsividade, movimento e contraste | Verificado por mim com Playwright em 320 e 1280 px, e contraste computado (ver abaixo). Sem teste automatizado. | OK (verificação manual registrada) |
-| UX §7.1-8: regressão | Suíte 764/764 | OK |
-| UX U2: Esc de InlineConfirm em aba oculta | `:374-413` | OK |
-| UX U3: maintenance síncrono | `WebmasterTabs.tsx:6-8` (código) | OK |
-| UX U4: bundle | `check:bundle` 454,55 kB de 456 kB | OK |
-| UX U5: restaurar URL no afterEach | `webmaster-tabs.test.tsx:19-24` | OK |
-| UX U7 e WCAG 2.2 AA alegado | `:476-490`, mas só com WCAG 2.1 A/AA | PARCIAL (M2) |
+Commits de fechamento: os quatro subjects pedidos pelo card (`fix(A1)`, `test(A1)`, `fix(M1)` e `fix(M2)`) estão no range, conferidos com `git log --grep`.
 
 ## Bug reports
 
-**BR-1 (A1, `[ALTO]`): falha de chunk derruba o CMS.**
+**BR-1 (R2-1, `[MÉDIO]`): foco cai em `body` depois de "Tentar de novo".**
 
-- Ambiente: `apps/web` em `277df93`, Vitest 4.1.12 com jsdom. Probe descartável (não commitado).
-- Passos: (1) entrar como webmaster; (2) abrir "Webmaster" (aba padrão "Modo manutenção"); (3) com o chunk `WebmasterFooterPanel` falhando (import rejeitado), clicar na aba "Rodapé".
-- Esperado (UX §1 item 3, UX §3, spec B3): alerta `role="alert"` com "Tentar de novo" dentro da aba Rodapé. Nav, tablist e as outras abas continuam clicáveis.
-- Obtido: nav, tablist, painel de manutenção e corpo somem (`afterClick: nav false, tablist false, maintenancePanel false, bodyHead ""`). Vitest reporta erro não capturado: `ChunkLoadError (probe): Loading chunk WebmasterFooterPanel failed`.
-- Controle (mesmo fluxo sem falha): `footerMounted true`, nav e tablist presentes.
-- Evidência (saída real dos dois probes, dados sintéticos):
+- Ambiente: Chromium 160.0.8195.19 (Playwright 1.66.0), app do head `aadeade` servido de `apps/web/dist`, viewport 1280×900. Dados sintéticos (`webmaster@estudemarxismo.test`).
+- Passos: (1) abrir `/?wm=maintenance` como webmaster; (2) falhar a primeira requisição do chunk do Rodapé (`WebmasterFooterPanel-*.js`) com erro de rede; (3) clicar na aba "Rodapé"; (4) focar "Tentar de novo" (Tab) e ativar (Enter ou clique).
+- Esperado: o foco permanece na área da aba, ou no alerta, para o teclado continuar de onde estava.
+- Obtido: `document.activeElement` = `body`, tanto quando o retry tem sucesso (probe A) quanto quando falha (probe B).
+- Script: `probe-app-chunk.mjs`, cenários A e B. Saída em `probe-app-chunk.out.json`.
 
-```json
-{"probe":"footer-chunk-failure","thrown":null,"steps":{"beforeClick":{"nav":true,"tablist":true},"afterClick":{"nav":false,"tablist":false,"maintenancePanel":false,"roleAlert":false,"bodyHead":""}},"consoleErrorsHead":[]}
-{"control":"footer-no-failure","footerMounted":true,"navStill":true,"tablistStill":true}
-```
+**BR-2 (R2-3, `[MÉDIO]`): não há recuperação na UI depois de deploy.**
 
-Reprodução em navegador real (bloqueando o chunk na aba de rede) não foi feita. Recomendo que o dev a faça no teste de regressão.
+- Passos: (1) abrir `/?wm=maintenance`; (2) responder 404 para o chunk do Rodapé (simula hash antigo após deploy); (3) clicar "Rodapé"; (4) clicar "Tentar de novo" duas vezes.
+- Esperado (UX §1 item 3): o "tentando novamente" recupera, ou há um caminho de recuperação claro.
+- Obtido: três requisições, todas 404. O alerta volta a cada tentativa. Não há ação "Recarregar a página" nem orientação. A troca para outras abas funciona.
+- Script: `probe-app-chunk.mjs`, cenário B.
 
-**BR-2 (M1, `[MÉDIO]`): default fail-open do container.**
+**BR-3 (R2-2, `[MÉDIO]`): axe com `wcag22aa` no jsdom não reprova alvo pequeno.**
 
-- Passo: `render(<WebmasterTabs />)` sem props.
-- Esperado (doc de `WebmasterTabs.tsx:70`): nada é renderizado.
-- Obtido por leitura de código: `WebmasterTabs.tsx:103` tem `canManage = true`, então o tablist monta. Não reproduzido em teste. Precondição: uso futuro sem a prop. Hoje o App passa a prop.
+- Passos: (1) em jsdom, inserir `<button style="min-height:1px;width:4px">x</button>`; (2) rodar `axe.run` com `runOnly: {type: 'tag', values: ['wcag22aa']}`.
+- Esperado: violação de `target-size` (alvo de 4 px abaixo do mínimo de 24 px do 2.5.8).
+- Obtido: `{"violations":[],"passes":["target-size"]}`. O teste U7 herda essa cegueira.
+- No navegador real, a checagem mede. No head: 0 violações em desktop 1280 px (probes B e D).
 
-## Evidências do @sec (verificação própria)
+## Evidências do @sec (verificação própria, rodada 2)
 
-- **Playwright (Chromium 1259, Playwright 1.66.0)** sobre `apps/web/dist` do head, com API stub de dados fictícios (`webmaster@estudemarxismo.test`):
-  - 320 px: `documentScrollWidth` 320 = `documentClientWidth` 320 (sem overflow). As 5 abas com 44,0 px de altura. 3 linhas de abas. Nenhum overflow interno (tablist 254 = 254).
-  - 1280 px: sem overflow. Abas com 38 px de altura. 1 linha.
-  - Screenshot a 320 px: texto legível, sem truncamento. A aba ativa tem borda inferior, cor e negrito (não depende só de cor). Os rótulos "OPERAÇÃO" e "CONTEÚDO DO SITE" separam os grupos. O divisor vertical some no mobile, como a UX prevê.
-- **Contraste** (fórmula WCAG 2.x sobre cores computadas): ativa `#C41E3A` sobre `#FAEBED` 5,06:1 (mín. 4,5); inativa `#3D3A36` sobre branco 11,31:1; hover sobre `#F3ECE1` 9,64:1; foco `#C41E3A` sobre branco 5,84:1 (mín. 3:1 não-texto); rótulos `#665F57` 6,29:1. Todos PASS e iguais aos números da UX.
+- **Semântica do retry no navegador** (`probe-module-cache.mjs`, Chromium 160): o `import()` de `/chunk.js` falha na 1ª tentativa (HTTP 500). A 2ª tentativa na mesma página faz nova requisição (`serverHits` 1 para 2) e resolve. Recarregar a página também resolve (`serverHits` 3).
+- **App real com bloqueio de chunk** (`probe-app-chunk.mjs`, `apps/web/dist` do head, API stub com as mesmas rotas dos testes, dados sintéticos):
+  - A (falha 1×, clique): alerta isolado; nav e tablist com 5 abas; painel de manutenção montado; outra aba abre; o alerta persiste ao voltar; o retry refaz o download (hits 1 para 2) e remove o alerta do boundary.
+  - B (404 sempre): o retry falha de novo (hits 1, 2, 3), o alerta volta, sem laço. Axe no erro: 0 violações.
+  - C (deep-link `?wm=footer`, falha 1×): alerta no carregamento; nav intacta; o retry monta o painel (hits 2).
+  - D (controle sem falha): 1 requisição do chunk; sem alerta do boundary. Axe no estado normal: 0 violações, 1 incompleto de contraste fora do escopo.
+- **RED/GREEN** (testes do `aadeade` contra o código pré-fix de `277df93`, em worktree descartável com `git archive`): 8 de 13 passam. Falham B3 (`Unable to find role="alert"`) e M1 (isolado). No head: 13/13.
+- **Ordem:** shuffle com seeds 1, 7 e 42: 13/13 em cada uma. B3 movido para o fim (cópia descartável): 13/13.
+- **jsdom `wcag22aa`:** `passes: ["target-size"]` para alvo de 4 px (BR-3).
+- **Gitleaks** no range: 11 commits, sem vazamentos.
+- Nenhum arquivo de `src/` ou `tests/` foi editado pelo @sec. Os probes ficaram em scratch, fora do repositório.
 
-**Não verificado por mim (limites declarados):** leitor de tela real (NVDA, JAWS, VoiceOver); zoom de 200% em navegador real; reprodução de A1 em navegador real; teste manual de teclado fora da suíte.
+**Limites declarados:** só Chromium; leitor de tela e zoom de 200% não testados; Semgrep e Trivy só pelo CI (mesmo SHA).
 
-## Checklist de release (estado atual)
+## LGPD (7 itens, rodada 2)
 
-- [ ] A1 fechado com `fix(A1)` e `test(A1)` no novo head (P1). **Pendente**.
-- [ ] M1 e M2 fechados (P2, P3). **Pendente**.
-- [ ] M3: registro do GATE 1 na `main` (P4). **Pendente**.
-- [ ] CI verde nos 6 jobs no novo head. **Pendente** (depende do push).
-- [ ] `check:bundle` continua dentro de 456 kB após o ErrorBoundary. **Pendente**.
-- [x] CHANGELOG em `[Unreleased]` e bump 0.13.0 (D5 feat para minor). Ajuste de categoria em S2.
-- [x] `.env.example` sem mudança, nenhuma env nova (diff).
-- [x] Nenhuma migração (diff).
-- [x] Contrato cross-repo sem mudança (shared 1.4.0 inalterado).
-- [ ] Re-review do @sec em nova rodada sobre o novo range. **Pendente**.
-- [ ] GATE 2: merge squash só com `APROVADO` e autorização do PO. **Não executado pelo @sec**.
+| # | Item | Resultado | Evidência / motivo |
+| :--- | :--- | :--- | :--- |
+| 1 | Base legal e finalidade | N/A | Sem tratamento novo de dado pessoal. O delta muda só UI, retry e foco. Nenhum `fetch` ou `cmsApi` novo no diff |
+| 2 | Minimização | N/A | Nada coletado. `?wm` aceita 5 slugs fixos |
+| 3 | PII em logs, erros e URLs | OK | Nenhum `console.`, logger ou `componentDidCatch` no delta. O boundary mostra texto fixo. `?wm` é enum. N-1 trata observabilidade, sem PII |
+| 4 | Dado de menor | N/A | Sem dado de menor no ecossistema (AGENTS §4) |
+| 5 | Retenção e descarte | N/A | `visitedTabs` e o estado do retry vivem só em memória |
+| 6 | Direitos do titular | N/A | Sem dado pessoal novo |
+| 7 | Fixtures e ambientes não-produção | OK | Probes e testes usam `webmaster@estudemarxismo.test` (TLD `.test`) e nome fictício |
+
+Repositório público desde 20/12/2026. Por isso fixtures e evidências foram tratadas com severidade de exposição pública. Nenhum dado real aparece neste parecer.
+
+## Triagem de risco e STRIDE
+
+Triagem `risco_provisorio: baixo` mantida. As cinco perguntas continuam sem SIM: nenhuma mudança de autenticação ou autorização (`apps/api/src` intacto no delta); nenhum PII novo; nenhum contrato cross-repo mudou (`@estudemarxismo/shared` 1.4.0, e o diff de `package.json` só muda `version`); sem dinheiro; sem migração. STRIDE: N/A (triagem sem SIM).
+
+## Plano de correção priorizado
+
+1. **R2-1 `[MÉDIO]`:** foco após o retry, movido para o `tabpanel` ou o alerta. Teste jsdom com `activeElement`. Ver BR-1.
+2. **R2-2 `[MÉDIO]`:** evidência de WCAG 2.2. (a) Qualificar U7 e o CHANGELOG. (b) Registrar os critérios manuais que faltam (2.5.7, 3.2.6, 3.3.7, 3.3.8), com N/A justificado. (c) Incluir a Área do Webmaster no e2e de CI com `wcag22aa`. Ver BR-3.
+3. **R2-3 `[MÉDIO]`:** "Recarregar a página" no alerta de chunk, e ajuste da UX §1 item 3 para o caso 404. Ver BR-2.
+4. **M3 `[MÉDIO]` (processo):** GATE 1 na `main` antes do GATE 2. Card `t_3122b387`.
+5. **N-1 a N-6 `[SUGESTÃO]`:** próximo ciclo. Não bloqueiam.
+
+**Se o código mudar antes do merge**, este veredito cai: ele vale para `e9261624..aadeade`. Nova rodada do @sec sobre o novo range.
+
+## Casos de teste (matriz da rodada 2)
+
+| Caso | Onde é provado | Situação |
+| :--- | :--- | :--- |
+| Falha de chunk isolada na aba (B3, A1) | teste B3 e probes A e C | OK |
+| Retry refaz o download e monta o painel | teste B3 e probe A | OK (Chromium) |
+| Retry que falha de novo, sem laço | probe B | OK |
+| Deploy com chunk 404 (recuperação) | probe B | **FALHA** (R2-3) |
+| Foco após o retry | probes A e B | **FALHA** (R2-1) |
+| Deep-link com falha de chunk | probe C | OK |
+| Controle sem falha | probe D | OK |
+| M1: `<WebmasterTabs />` sem prop não monta | teste M1 (RED e GREEN) | OK |
+| U7: axe `wcag22aa` com poder de detecção | jsdom (BR-3) | **FALHA** de evidência (R2-2) |
+| Axe real: 0 violações no erro e no normal | probes B e D | OK |
+| Target-size 2.5.8 em desktop | probes B e D | OK (1280 px) |
+| S1: complexidade igual ao baseline | lint por arquivo | OK |
+| S3: parse estrito | `webmaster-tab-parse.test.ts` | OK |
+| Independência de ordem | shuffle em 3 seeds, B3 por último | OK (N-3) |
+| Orçamento de bundle | `check:bundle` | OK, folga 0,51 kB (N-5) |
+
+## Checklist de release (estado no head `aadeade`)
+
+- [x] CI remoto 6/6 `success` no head (runs `50655842151` e `50655842164`).
+- [x] Gates locais verdes: lint, typecheck, typecheck:e2e, test:coverage com W=4, build, check:bundle, check:exports-doc, lint:md, docs:check.
+- [x] Gitleaks no range sem vazamentos.
+- [x] CHANGELOG em `[Unreleased]` com `### Alterado`. Bump para 0.13.0 coerente no lock (só `version`).
+- [x] Sem migração, sem env nova, sem mudança cross-repo.
+- [ ] M3: GATE 1 na `main`. **Pendente** (`status: draft`).
+- [ ] R2-1, R2-2 e R2-3: card de follow-up com dono (criado nesta rodada).
+- [ ] Monitoramento de falha de chunk (N-1): **ausente**.
+- [ ] GATE 2: merge só com `APROVADO` e autorização do PO. **Não executado pelo @sec.**
 
 ## Política de segredos e acessos
 
-- Segredos: gitleaks limpo no range e no histórico. Nenhum segredo, token ou e-mail real neste parecer. O token do `gh` foi usado só como variável de ambiente para `npm ci`, e não foi impresso.
-- Acessos: UI gated por `canManageWebmaster` (App.tsx:295-297, :1288). Backend desta feature não mudou. As leituras sem RBAC são pré-existentes (O1).
-- Escopo: nenhum arquivo de `src/` ou `tests/` foi editado pelo @sec. Os probes foram removidos do worktree de review antes deste commit.
+- **Segredos:** gitleaks limpo no range (11 commits). Nenhum segredo, token ou e-mail real neste parecer. Tokens do `gh` não foram impressos.
+- **Acessos:** a UI é gated por `canManageWebmaster` (`App.tsx:295`, `:1282`, `:1302`). O backend desta feature não mudou. As leituras sem `requireRole` são pré-existentes (O1, fora do range).
+- **Escopo do revisor:** nenhum arquivo de `src/` ou `tests/` foi editado pelo @sec. Worktree de review no SHA `aadeade`, limpo.
+
+## Pendências (cards)
+
+| # | Sev | Descrição | Card | Dono |
+| :--- | :--- | :--- | :--- | :--- |
+| R2-1, R2-2, R2-3 e N-1 a N-6 | `[MÉDIO]` / `[SUGESTÃO]` | Follow-ups deste parecer | card novo criado nesta rodada | `@dev` |
+| M3 | `[MÉDIO]` (processo) | GATE 1 na `main` | `t_3122b387` | `@documentador` |
+
+### Fora do range (não entram no veredito)
+
+| # | Sev | Descrição | Card | Dono |
+| :--- | :--- | :--- | :--- | :--- |
+| O1 | `[MÉDIO]` (pré-existente) | Leituras de `/api/webmaster/*` sem `requireRole` (decisão de PO registrada no card) | `t_22cb8c5d` | `@dev` + PO |
+| O2, O3 | flake e `.npmrc` (Semgrep MEDIUM) | `test:coverage` sem W=4 e `.npmrc` sem `min-release-age` | `t_9fe1208b` | `@infra` |
+| O4, O5 | falso positivo e INFO pré-existente | Semgrep em `deploy-cms.yml:49` e `alert.ts:104` | n/a | n/a |
+
+## Rodada 1 (resumo)
+
+REPROVADO em `277df93`: A1 `[ALTO]`; M1, M2 e M3 `[MÉDIO]`; S1 a S4 `[SUGESTÃO]`. Texto integral em `38f7af0`.
 
 ---
 
-Assinado: @sec (AppSec + QA). Veredito `REPROVADO` no range `e9261624..277df93`. Pendências com card: `t_2c1a3439` (ALTO e MÉDIO, bloqueante), `t_3bc93f2b` (SUGESTÃO), `t_3122b387` (MÉDIO de processo). Fora do range: `t_22cb8c5d` e `t_9fe1208b`.
+Assinado: @sec (AppSec + QA). Veredito **APROVADO** no range `e9261624..aadeade`, escopo de código. Abertos: 0 `[BLOQUEANTE]`, 0 `[ALTO]`, 4 `[MÉDIO]`, 6 `[SUGESTÃO]`.
