@@ -18,6 +18,27 @@
 unset GIT_DIR GIT_INDEX_FILE GIT_WORK_TREE GIT_COMMON_DIR GIT_PREFIX \
       GIT_OBJECT_DIRECTORY GIT_ALTERNATE_OBJECT_DIRECTORIES GIT_IMPLICIT_WORK_TREE
 
+# ── Secret scan (Gitleaks) — metodologia v2, Onda 0 ─────────────────────────
+# Segredo commitado é [BLOQUEANTE]: verifica só o que está STAGED, antes do
+# commit existir. Sai com 1 (bloqueia o commit) se achar algo; o valor é
+# redigido por `--redact`. Regras = .gitleaks.toml (default ruleset).
+#
+# Se o binário não estiver instalado, avisa e segue — o CI (security.yml) é o
+# gate autoritativo. Instalação: https://github.com/gitleaks/gitleaks/releases
+# (v8.x; ex. v8.30.1 — mesma versão pinada no CI).
+if command -v gitleaks >/dev/null 2>&1; then
+  gitleaks protect --staged --config .gitleaks.toml --redact --no-banner || {
+    echo ""
+    echo "✖ Gitleaks encontrou possível segredo no staged. Commit BLOQUEADO."
+    echo "  Rode 'gitleaks protect --staged --config .gitleaks.toml -v' para detalhes."
+    echo "  Segredo real → rotacione a credencial + abra card @infra. Falso positivo"
+    echo "  → allowlist estreita com justificativa em .gitleaks.toml (não use --no-verify)."
+    exit 1
+  }
+else
+  echo "⚠ gitleaks não encontrado — secret scan local pulado (o CI cobre)." >&2
+fi
+
 npm run lint
 npm run typecheck
 npm test

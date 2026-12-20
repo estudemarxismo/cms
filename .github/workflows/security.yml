@@ -1,0 +1,80 @@
+# Estude Marxismo — CMS · Secret scan determinístico (Gitleaks)
+#
+# Gate do review do @sec (metodologia v2, Onda 0): segredo commitado é
+# [BLOQUEANTE]. Roda em todo push para `main` (histórico COMPLETO = baseline)
+# e em todo PR (apenas o diff `base..head`), sempre com `--redact` para nunca
+# imprimir o valor do segredo nos logs.
+#
+# Determinismo: o binário é pinado por VERSÃO + CHECKSUM SHA-256 do tarball.
+# Nada de `latest` nem de action de terceiro não auditada.
+#
+# Comando equivalente para reproduzir localmente (ver card t_aa477665):
+#   gitleaks detect --source . --config .gitleaks.toml --redact \
+#     --report-format json --report-path gitleaks-report.json
+#
+# Nota: `detect` é o nome estável do subcomando nesta série 8.x; a partir do
+# v8.19 o Gitleaks expõe o equivalente moderno `gitleaks git`. `detect` e
+# `protect --staged` continuam funcionando no v8.30.1 (validado no baseline).
+
+name: Security — Secret scan (gitleaks)
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+concurrency:
+  group: secret-scan-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  gitleaks:
+    name: Gitleaks (secret scan)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout (histórico completo — necessário para o baseline)
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+
+      - name: Instalar Gitleaks v8.30.1 (pin por versão + checksum SHA-256)
+        run: |
+          set -euo pipefail
+          VER="8.30.1"
+          SHA="551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb"
+          curl -sSfL -o gitleaks.tgz \
+            "https://github.com/gitleaks/gitleaks/releases/download/v${VER}/gitleaks_${VER}_linux_x64.tar.gz"
+          echo "${SHA}  gitleaks.tgz" | sha256sum -c -
+          tar -xzf gitleaks.tgz gitleaks
+          sudo install -m 0755 gitleaks /usr/local/bin/gitleaks
+          gitleaks version
+
+      - name: Scan (PR = diff base..head · push = histórico completo)
+        env:
+          PR_BASE: ${{ github.event.pull_request.base.sha }}
+          PR_HEAD: ${{ github.event.pull_request.head.sha }}
+        run: |
+          set -euo pipefail
+          args=(detect --source . --config .gitleaks.toml --redact --no-banner
+                --report-format json --report-path gitleaks-report.json -v)
+          if [ -n "${PR_BASE:-}" ] && [ -n "${PR_HEAD:-}" ]; then
+            echo "::group::Scan do diff do PR (${PR_BASE}..${PR_HEAD})"
+            args+=(--log-opts="${PR_BASE}..${PR_HEAD}")
+          else
+            echo "::group::Scan do histórico completo (baseline)"
+          fi
+          gitleaks "${args[@]}"
+
+      - name: Publicar relatório JSON (sempre, mesmo com achado)
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: gitleaks-report
+          path: gitleaks-report.json
+          if-no-files-found: warn
+          retention-days: 30
