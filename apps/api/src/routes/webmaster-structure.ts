@@ -17,6 +17,7 @@ import {
   MANAGED_SETTING_GROUP,
   SITE_SETTING_GROUPS,
   SITE_SETTING_VALUE_TYPES,
+  canEditStructureRow,
   isStructureTransitionAllowed,
   structureAuditAction,
   structureTransitionReason,
@@ -233,6 +234,51 @@ function notFound(c: Context<AppEnv>, error: string, message: string) {
 /** Resposta `409` com o contrato `{ error, message }`. */
 function conflict(c: Context<AppEnv>, error: string, message: string) {
   return c.json({ error, message }, 409);
+}
+
+/**
+ * `409 REVISION_LOCKED_STRUCTURE` quando a linha estrutural já saiu do CMS rumo ao
+ * repositório do site (`pr_open`/`published`); `null` quando a mutação é permitida.
+ *
+ * O corpo traz o caminho de reabertura (mesmo princípio do `REVISION_LOCKED` dos
+ * drafts) — sem isso o operador não saberia como voltar a editar.
+ *
+ * @param c Contexto Hono.
+ * @param currentStatus `workflow_status` (de preferência fresco) da linha.
+ * @returns A resposta 409 pronta ou `null`.
+ * @example
+ * ```ts
+ * const locked = revisionLocked(c, existing.workflowStatus);
+ * if (locked) return locked;
+ * ```
+ */
+function revisionLocked(c: Context<AppEnv>, currentStatus: string): Response | null {
+  const check = canEditStructureRow(currentStatus);
+  return check.allowed
+    ? null
+    : c.json({ error: 'REVISION_LOCKED_STRUCTURE', message: check.reason }, 409);
+}
+
+/**
+ * Devolve a resposta de conflito de estado quando a linha já está `pr_open`/`published`
+ * — leitura FRESCA feita dentro da transação de escrita (um publish concorrente pode
+ * ter mudado o estado entre a leitura do início do handler e o `BEGIN IMMEDIATE`, como
+ * na Errata 2 do ADR-0010).
+ *
+ * @param c Contexto Hono.
+ * @param row Linha recarregada dentro da transação (ou `undefined` se sumiu).
+ * @returns A resposta 409 ou `null` quando a escrita pode prosseguir.
+ * @example
+ * ```ts
+ * const locked = freshRevisionLock(c, await db.select(…).get());
+ * if (locked) return locked;
+ * ```
+ */
+function freshRevisionLock(
+  c: Context<AppEnv>,
+  row: { workflowStatus: string } | undefined,
+): Response | null {
+  return row ? revisionLocked(c, row.workflowStatus) : null;
 }
 
 /** Valida a chave de `site_settings`; devolve o motivo ou `null` quando aceita. */
@@ -597,6 +643,11 @@ export function createWebmasterStructureRouter(db: CmsDatabase) {
       return notFound(c, 'NAVIGATION_ITEM_NOT_FOUND', 'Item de navegação não encontrado.');
     }
 
+    // W2 do review webmaster: em `pr_open`/`published` a linha já foi enviada ao
+    // repositório do site — editar aqui faria o CMS divergir do arquivo versionado.
+    const locked = revisionLocked(c, existing.workflowStatus);
+    if (locked) return locked;
+
     const body = await readJson(c, UpdateNavigationItemInputSchema);
     if (!body.ok) return body.response;
     const data = body.data;
@@ -612,7 +663,24 @@ export function createWebmasterStructureRouter(db: CmsDatabase) {
 
     const actor = c.get('user');
     const now = new Date().toISOString();
-    await withTransaction(db, async () => {
+    const refusal = await withTransaction(db, async (): Promise<Response | null> => {
+      // Errata 2 do ADR-0010: o estado é revalidado DENTRO da transação de escrita —
+      // um publish concorrente pode ter marcado a linha como `pr_open` entre a leitura
+      // do início do handler e o `BEGIN IMMEDIATE`.
+      const fresh = await db
+        .select({
+          workflowStatus: navigationItems.workflowStatus,
+          deletedAt: navigationItems.deletedAt,
+        })
+        .from(navigationItems)
+        .where(eq(navigationItems.id, id))
+        .get();
+      if (!fresh || fresh.deletedAt) {
+        return notFound(c, 'NAVIGATION_ITEM_NOT_FOUND', 'Item de navegação não encontrado.');
+      }
+      const freshLock = freshRevisionLock(c, fresh);
+      if (freshLock) return freshLock;
+
       await db
         .update(navigationItems)
         .set({
@@ -638,7 +706,9 @@ export function createWebmasterStructureRouter(db: CmsDatabase) {
         entityId: id,
         metadata: { fields: Object.keys(data) },
       });
+      return null;
     });
+    if (refusal) return refusal;
 
     const updated = (await db.select().from(navigationItems).where(eq(navigationItems.id, id)).get())!;
     return c.json({ item: mapNavigationItem(updated) });
@@ -650,6 +720,10 @@ export function createWebmasterStructureRouter(db: CmsDatabase) {
     if (!existing || existing.deletedAt) {
       return notFound(c, 'NAVIGATION_ITEM_NOT_FOUND', 'Item de navegação não encontrado.');
     }
+
+    // W2: soft-delete de linha já publicada também faria o CMS divergir do arquivo.
+    const locked = revisionLocked(c, existing.workflowStatus);
+    if (locked) return locked;
 
     const child = await db
       .select({ id: navigationItems.id })
@@ -666,7 +740,15 @@ export function createWebmasterStructureRouter(db: CmsDatabase) {
 
     const actor = c.get('user');
     const now = new Date().toISOString();
-    await withTransaction(db, async () => {
+    const refusal = await withTransaction(db, async (): Promise<Response | null> => {
+      const fresh = await db
+        .select({ workflowStatus: navigationItems.workflowStatus })
+        .from(navigationItems)
+        .where(eq(navigationItems.id, id))
+        .get();
+      const freshLock = freshRevisionLock(c, fresh);
+      if (freshLock) return freshLock;
+
       await db
         .update(navigationItems)
         .set({ deletedAt: now, deletedBy: actor.id, updatedAt: now })
@@ -680,7 +762,9 @@ export function createWebmasterStructureRouter(db: CmsDatabase) {
         entityId: id,
         metadata: { label: existing.label, softDelete: true },
       });
+      return null;
     });
+    if (refusal) return refusal;
 
     return c.json({ deleted: true, softDeleted: true, id, deletedAt: now });
   });
@@ -779,6 +863,10 @@ export function createWebmasterStructureRouter(db: CmsDatabase) {
       return notFound(c, 'FAQ_GROUP_NOT_FOUND', 'Grupo de FAQ não encontrado.');
     }
 
+    // W2: grupo já publicado (`pr_open`/`published`) é somente-leitura.
+    const locked = revisionLocked(c, existing.workflowStatus);
+    if (locked) return locked;
+
     const body = await readJson(c, UpdateFaqGroupInputSchema);
     if (!body.ok) return body.response;
     const data = body.data;
@@ -794,7 +882,21 @@ export function createWebmasterStructureRouter(db: CmsDatabase) {
 
     const actor = c.get('user');
     const now = new Date().toISOString();
-    await withTransaction(db, async () => {
+    const refusal = await withTransaction(db, async (): Promise<Response | null> => {
+      const fresh = await db
+        .select({
+          workflowStatus: faqGroups.workflowStatus,
+          deletedAt: faqGroups.deletedAt,
+        })
+        .from(faqGroups)
+        .where(eq(faqGroups.id, id))
+        .get();
+      if (!fresh || fresh.deletedAt) {
+        return notFound(c, 'FAQ_GROUP_NOT_FOUND', 'Grupo de FAQ não encontrado.');
+      }
+      const freshLock = freshRevisionLock(c, fresh);
+      if (freshLock) return freshLock;
+
       await db
         .update(faqGroups)
         .set({
@@ -814,7 +916,9 @@ export function createWebmasterStructureRouter(db: CmsDatabase) {
         entityId: id,
         metadata: { fields: Object.keys(data) },
       });
+      return null;
     });
+    if (refusal) return refusal;
 
     const updated = (await db.select().from(faqGroups).where(eq(faqGroups.id, id)).get())!;
     return c.json({ group: mapFaqGroup(updated) });
@@ -827,6 +931,10 @@ export function createWebmasterStructureRouter(db: CmsDatabase) {
       return notFound(c, 'FAQ_GROUP_NOT_FOUND', 'Grupo de FAQ não encontrado.');
     }
 
+    // W2: grupo já publicado (`pr_open`/`published`) é somente-leitura.
+    const locked = revisionLocked(c, existing.workflowStatus);
+    if (locked) return locked;
+
     const inUse = await db
       .select({ id: faqItems.id })
       .from(faqItems)
@@ -838,7 +946,15 @@ export function createWebmasterStructureRouter(db: CmsDatabase) {
 
     const actor = c.get('user');
     const now = new Date().toISOString();
-    await withTransaction(db, async () => {
+    const refusal = await withTransaction(db, async (): Promise<Response | null> => {
+      const fresh = await db
+        .select({ workflowStatus: faqGroups.workflowStatus })
+        .from(faqGroups)
+        .where(eq(faqGroups.id, id))
+        .get();
+      const freshLock = freshRevisionLock(c, fresh);
+      if (freshLock) return freshLock;
+
       await db
         .update(faqGroups)
         .set({ deletedAt: now, deletedBy: actor.id, updatedAt: now })
@@ -852,7 +968,9 @@ export function createWebmasterStructureRouter(db: CmsDatabase) {
         entityId: id,
         metadata: { slug: existing.slug, softDelete: true },
       });
+      return null;
     });
+    if (refusal) return refusal;
 
     return c.json({ deleted: true, softDeleted: true, id, deletedAt: now });
   });
@@ -951,6 +1069,10 @@ export function createWebmasterStructureRouter(db: CmsDatabase) {
       return notFound(c, 'FAQ_ITEM_NOT_FOUND', 'Pergunta de FAQ não encontrada.');
     }
 
+    // W2: pergunta já publicada (`pr_open`/`published`) é somente-leitura.
+    const locked = revisionLocked(c, existing.workflowStatus);
+    if (locked) return locked;
+
     const body = await readJson(c, UpdateFaqItemInputSchema);
     if (!body.ok) return body.response;
     const data = body.data;
@@ -966,7 +1088,21 @@ export function createWebmasterStructureRouter(db: CmsDatabase) {
 
     const actor = c.get('user');
     const now = new Date().toISOString();
-    await withTransaction(db, async () => {
+    const refusal = await withTransaction(db, async (): Promise<Response | null> => {
+      const fresh = await db
+        .select({
+          workflowStatus: faqItems.workflowStatus,
+          deletedAt: faqItems.deletedAt,
+        })
+        .from(faqItems)
+        .where(eq(faqItems.id, id))
+        .get();
+      if (!fresh || fresh.deletedAt) {
+        return notFound(c, 'FAQ_ITEM_NOT_FOUND', 'Pergunta de FAQ não encontrada.');
+      }
+      const freshLock = freshRevisionLock(c, fresh);
+      if (freshLock) return freshLock;
+
       await db
         .update(faqItems)
         .set({
@@ -988,7 +1124,9 @@ export function createWebmasterStructureRouter(db: CmsDatabase) {
         entityId: id,
         metadata: { fields: Object.keys(data) },
       });
+      return null;
     });
+    if (refusal) return refusal;
 
     const updated = (await db.select().from(faqItems).where(eq(faqItems.id, id)).get())!;
     return c.json({ item: mapFaqItem(updated) });
@@ -1001,9 +1139,21 @@ export function createWebmasterStructureRouter(db: CmsDatabase) {
       return notFound(c, 'FAQ_ITEM_NOT_FOUND', 'Pergunta de FAQ não encontrada.');
     }
 
+    // W2: pergunta já publicada (`pr_open`/`published`) é somente-leitura.
+    const locked = revisionLocked(c, existing.workflowStatus);
+    if (locked) return locked;
+
     const actor = c.get('user');
     const now = new Date().toISOString();
-    await withTransaction(db, async () => {
+    const refusal = await withTransaction(db, async (): Promise<Response | null> => {
+      const fresh = await db
+        .select({ workflowStatus: faqItems.workflowStatus })
+        .from(faqItems)
+        .where(eq(faqItems.id, id))
+        .get();
+      const freshLock = freshRevisionLock(c, fresh);
+      if (freshLock) return freshLock;
+
       await db
         .update(faqItems)
         .set({ deletedAt: now, deletedBy: actor.id, updatedAt: now })
@@ -1017,7 +1167,9 @@ export function createWebmasterStructureRouter(db: CmsDatabase) {
         entityId: id,
         metadata: { groupId: existing.groupId, softDelete: true },
       });
+      return null;
     });
+    if (refusal) return refusal;
 
     return c.json({ deleted: true, softDeleted: true, id, deletedAt: now });
   });
@@ -1092,9 +1244,25 @@ export function createWebmasterStructureRouter(db: CmsDatabase) {
     if (!valueCheck.ok) return validationError(c, { valueText: [valueCheck.reason ?? 'Valor inválido.'] });
 
     const existing = await db.select().from(siteSettings).where(eq(siteSettings.key, key)).get();
+    if (existing) {
+      // W2: configuração já publicada (`pr_open`/`published`) é somente-leitura. Criar
+      // uma chave NOVA continua permitido — ela nasce `draft` e não está no arquivo do site.
+      const locked = revisionLocked(c, existing.workflowStatus);
+      if (locked) return locked;
+    }
     const actor = c.get('user');
     const now = new Date().toISOString();
-    await withTransaction(db, async () => {
+    const refusal = await withTransaction(db, async (): Promise<Response | null> => {
+      const fresh = existing
+        ? await db
+            .select({ workflowStatus: siteSettings.workflowStatus })
+            .from(siteSettings)
+            .where(eq(siteSettings.key, key))
+            .get()
+        : undefined;
+      const freshLock = freshRevisionLock(c, fresh);
+      if (freshLock) return freshLock;
+
       if (existing) {
         await db
           .update(siteSettings)
@@ -1131,7 +1299,9 @@ export function createWebmasterStructureRouter(db: CmsDatabase) {
         entityId: key,
         metadata: { created: !existing, groupCode: data.groupCode, valueType: data.valueType },
       });
+      return null;
     });
+    if (refusal) return refusal;
 
     const saved = (await db.select().from(siteSettings).where(eq(siteSettings.key, key)).get())!;
     return c.json({ setting: mapSiteSetting(saved) }, existing ? 200 : 201);
@@ -1154,6 +1324,8 @@ export function createWebmasterStructureRouter(db: CmsDatabase) {
 
     // ADR-0012 §2.1.5: `site_settings` não tem soft-delete — `archived` é o estado
     // terminal que substitui a remoção; a linha permanece para auditoria.
+    // W2 não se aplica aqui: este DELETE é a TRANSIÇÃO para `archived` (permitida mesmo
+    // a partir de `published`), não uma edição do conteúdo já enviado ao site.
     const actor = c.get('user');
     const now = new Date().toISOString();
     await withTransaction(db, async () => {

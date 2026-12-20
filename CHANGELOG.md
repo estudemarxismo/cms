@@ -52,6 +52,7 @@ CMS estiver em beta — ver
 ### Fixed
 
 <!-- Correções de bugs. -->
+- **Estrutura do Webmaster — edição bloqueada em `pr_open`/`published` (achado W2 do review `webmaster-endpoints-review.md`):** depois do publish estrutural a linha passava a `pr_open`, mas `PATCH`/`PUT` continuavam aceitando edição — o CMS mostrava o valor novo e o Pull Request/branch permanecia com o antigo, então o site recebia o valor antigo no merge (estado mentiroso, o mesmo que os drafts bloqueiam com `REVISION_LOCKED`). Agora `PATCH`/`DELETE` de `navigation_items`, `faq_groups`/`faq_items` e o `PUT` de `site_settings` respondem **`409 REVISION_LOCKED_STRUCTURE`** em `pr_open`/`published` (sem escrever nem auditar update), com o caminho de reabertura na mensagem: `POST .../:id/status` com `{"status":"changes_requested"}` a partir de `pr_open` ou `archived → draft` a partir de `published`, seguido de nova publicação (o publish reusa a branch e atualiza o PR). O estado é relido **dentro** da transação de escrita (ADR-0010 Errata 2), fechando a corrida publish→save; o `DELETE /settings/:key` continua permitido (é a transição para `archived`). Testes: `apps/api/tests/structure-revision-lock.test.ts` (HTTP em `pr_open`/`published`, `draft`/`in_review`/`changes_requested` editáveis, reabertura + republicação e corrida P→S determinística).
 
 ### Security
 
