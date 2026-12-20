@@ -1,4 +1,4 @@
-import { Component, type ReactNode } from 'react';
+import { Component, createRef, type ReactNode } from 'react';
 
 /** Props de `TabErrorBoundary`. */
 export interface TabErrorBoundaryProps {
@@ -38,15 +38,19 @@ interface TabErrorBoundaryState {
 export class TabErrorBoundary extends Component<TabErrorBoundaryProps, TabErrorBoundaryState> {
   override state: TabErrorBoundaryState = { failed: false };
 
+  private alertRef = createRef<HTMLDivElement>();
+
   /** Qualquer erro de render (inclusive promise rejeitada do `lazy`) vira o alerta da aba. */
   static getDerivedStateFromError(): TabErrorBoundaryState {
     return { failed: true };
   }
 
-  /** Limpa o erro e pede ao pai uma instância nova do `lazy`. */
+  /** Limpa o erro, pede ao pai uma instância nova do `lazy` e devolve o foco ao tabpanel. */
   private handleRetry = () => {
+    // O botão "Tentar de novo" sai do DOM no retry; sem isto o foco cai em `body` (R2-1).
+    const panel = this.alertRef.current?.closest<HTMLElement>('[role="tabpanel"]') ?? null;
     this.props.onRetry();
-    this.setState({ failed: false });
+    this.setState({ failed: false }, () => panel?.focus());
   };
 
   /**
@@ -58,6 +62,7 @@ export class TabErrorBoundary extends Component<TabErrorBoundaryProps, TabErrorB
     if (!this.state.failed) return this.props.children;
     return (
       <div
+        ref={this.alertRef}
         role="alert"
         data-testid="wm-tab-load-error"
         className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-950"
