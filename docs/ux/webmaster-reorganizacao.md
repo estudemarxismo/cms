@@ -98,7 +98,7 @@ flowchart TD
 - **Caminhos de erro e recuperação:**
   1. **Acesso sem permissão com `?wm=categories` na URL:** o gate RBAC roda antes do parse (`App.tsx:1296`). Nenhum componente Webmaster monta, nenhuma chamada `/api/webmaster/*` é disparada e nenhum erro falso é exibido; o usuário vê apenas as seções do seu papel (`escritor`/`revisor`) ou `/login` se não autenticado (`App.tsx:293-295`, `:310-311`).
   2. **Slug inválido (`?wm=invalido` ou `?wm=`):** cai silenciosamente em `maintenance` e normaliza a URL para `?wm=maintenance` via `replaceState`, sem banner nem toast de erro.
-  3. **Falha de chunk ou de API em uma aba:** `role="alert"` + botão `Tentar de novo` ficam isolados dentro daquela aba. O usuário pode corrigir tentando novamente **ou** alternar livremente para qualquer outra aba que continue saudável.
+  3. **Falha de chunk ou de API em uma aba:** `role="alert"` fica isolado dentro daquela aba com duas ações: `Tentar de novo` (recria o `lazy` — resolve falha transitória de rede) e `Recarregar a página` (`window.location.reload()` — saída para chunk 404 após um deploy, quando o hash antigo não existe mais no servidor). O usuário pode ainda alternar livremente para qualquer outra aba que continue saudável.
   4. **Troca de aba durante `Publicar via PR` (`busy` = 30–90 s):** graças ao *keep-alive* (`hidden`), a requisição não é abortada ao consultar outra aba; ao voltar, o banner de sucesso (`Ver Pull Request`) ou erro espera o usuário no painel de origem.
   5. **Tecla `Esc` na seção:** `Esc` cancela primeiro um `InlineConfirm` aberto na aba ativa; confirmações deixadas em abas ocultas são fechadas/desabilitadas ao trocar de aba para nunca capturar `Esc` à distância; sem confirmação aberta, `Esc` não muda de aba nem fecha a seção.
 
@@ -162,6 +162,8 @@ Todos os textos abaixo são **finais** (o `@dev` não improvisa rótulos). A col
 | Botões de ação nos painéis | `Ativar manutenção` / `Desativar manutenção` · `Item de menu` · `CTA` · `Coluna` · `Grupo` · `Publicar via PR` | Mantido (`docs/ux/area-webmaster.md` §4.1) | Preservar exatamente para compatibilidade com testes e leitura |
 | Validação interna e de URL | Pré-publish: `Revisar o cabeçalho / o rodapé / as categorias / o FAQ antes de publicar` + `ValidationSummary` em pt-BR (sem `snake_case`); `?wm=` inválido: *(silencioso → `Modo manutenção`)* | Mantido + **Novo** (spec B1) | Nunca expor chaves cruas (`fonte_url`, `header_main` sem contexto); URL digitada errada não gera alerta |
 | Erro de rede nos painéis + ação | `Falha ao carregar o estado do modo manutenção.` / `Falha ao carregar o cabeçalho.` / `…o rodapé.` / `…as categorias.` / `…o FAQ.` + botão `Tentar de novo` | Mantido (`Webmaster*Panel.tsx`) | `role="alert"` isolado na aba com falha |
+| Falha de chunk na aba + ações | `Falha ao carregar o editor de cabeçalho.` / `…o editor de rodapé.` / `…o editor de categorias.` / `…o editor de FAQ.` + botões `Tentar de novo` e `Recarregar a página` | **Novo** (R2-3) | `role="alert"` isolado na aba; `Recarregar a página` chama `window.location.reload()` para o caso de chunk 404 pós-deploy |
+| Erro de render do editor já carregado | `Falha ao exibir o editor de cabeçalho.` / `…o editor de rodapé.` / `…o editor de categorias.` / `…o editor de FAQ.` | **Novo** (N-1) | Mesma caixa do alerta de chunk, com mensagem distinta; o `componentDidCatch` loga só o nome do erro e o rótulo da aba (sem URL com query nem dado de usuário) |
 
 ## 5. Acessibilidade WCAG 2.2 AA (foco, teclado/`Esc`, `aria-*`, contraste, `reduced-motion`)
 

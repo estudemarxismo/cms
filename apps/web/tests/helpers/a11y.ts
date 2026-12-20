@@ -7,13 +7,18 @@
 import axe, { type AxeResults, type RunOptions, type Result } from 'axe-core';
 
 /**
- * Conjunto de regras = WCAG 2.1 níveis A + AA (mesma tag base do gate e2e).
- * Nível AAA e regras de "best-practice" ficam fora: não são exigidas pela
+ * Conjunto de regras = WCAG 2.1 A/AA + WCAG 2.2 AA
+ * (`wcag22aa`; no axe-core 4.14.1 a tag mapeia só `target-size`/2.5.8; mesma tag base do
+ * gate e2e). Nível AAA e regras de "best-practice" ficam fora: não são exigidas pela
  * política do projeto.
+ *
+ * Fora do alcance da automação em jsdom (**verificação manual/Playwright**, registrada em
+ * `docs/arquitetura-cms.md`): 2.4.11 (foco não obscurecido) e a medição de 2.5.8 em layout
+ * real — o jsdom não tem layout nem pintura, então o `target-size` ali não mede pixels.
  */
 export const WCAG_FILTER: RunOptions['runOnly'] = {
   type: 'tag',
-  values: ['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa'],
+  values: ['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa'],
 };
 
 /**
@@ -22,9 +27,9 @@ export const WCAG_FILTER: RunOptions['runOnly'] = {
  *
  * - `color-contrast`: o jsdom não tem layout nem motor de pintura/composição,
  *   então o contraste real de texto×fundo não é computável — o axe devolve
- *   `incomplete`, nunca violação. A verificação de contraste é feita no e2e
- *   (Playwright + `@axe-core/playwright`, que renderiza um navegador real) e
- *   está materializada nos tokens WCAG 2.2 AA do design system.
+ *   `incomplete`, nunca violação. O contraste é verificado manualmente e no e2e
+ *   (Playwright + `@axe-core/playwright`, navegador real) e está materializado nos
+ *   tokens WCAG 2.2 AA do design system.
  */
 export const DISABLED_RULES: RunOptions['rules'] = {
   'color-contrast': { enabled: false },

@@ -328,7 +328,7 @@ test('a11y (axe-core): tela de login sem violações sérias/críticas', async (
   await gotoLoginScreen(page);
 
   const results = await new AxeBuilder({ page })
-    .withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa'])
+    .withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa'])
     .analyze();
 
   const blocking = results.violations.filter(
@@ -347,7 +347,7 @@ test('a11y (axe-core): listagem autenticada de rascunhos sem violações sérias
   await expect(page.getByRole('heading', { name: 'Meus Rascunhos' })).toBeVisible();
 
   const results = await new AxeBuilder({ page })
-    .withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa'])
+    .withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa'])
     .analyze();
 
   const blocking = results.violations.filter(
@@ -357,4 +357,119 @@ test('a11y (axe-core): listagem autenticada de rascunhos sem violações sérias
     .map((v) => `${v.id} [${v.impact}] ${v.nodes.length} nó(s): ${v.help}`)
     .join('\n');
   expect(blocking, `Violações sérias/críticas de a11y na listagem:\n${report}`).toHaveLength(0);
+});
+
+test('a11y (axe-core): Área do Webmaster (5 abas) com WCAG 2.2 AA em navegador real', async ({
+  page,
+}) => {
+  // O webmaster é semeado no boot com o nome default do seed — localiza pelo e-mail fixture.
+  await gotoLoginScreen(page);
+  await page
+    .locator('li')
+    .filter({ hasText: E2E_WEBMASTER.email })
+    .getByRole('button', { name: /^Entrar como / })
+    .click();
+  await expect(mainNav(page)).toBeVisible();
+  await mainNav(page).getByRole('button', { name: 'Webmaster' }).click();
+  await expect(page.getByTestId('webmaster-maintenance-panel')).toBeVisible();
+
+  const expectNoBlockingViolations = async (state: string): Promise<void> => {
+    const results = await new AxeBuilder({ page })
+      .withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa'])
+      .analyze();
+    const blocking = results.violations.filter(
+      (violation) => violation.impact === 'serious' || violation.impact === 'critical',
+    );
+    const report = blocking
+      .map((v) => `${v.id} [${v.impact}] ${v.nodes.length} nó(s): ${v.help}`)
+      .join('\n');
+    expect(
+      blocking,
+      `Violações sérias/críticas de a11y na Área do Webmaster (${state}):\n${report}`,
+    ).toHaveLength(0);
+    // Prova de que a auditoria não foi vácuo: no Chromium real a tag `wcag22aa` mapeia só
+    // `target-size` (2.5.8). Se uma versão futura do axe-core remapear a tag, a regra some
+    // de `passes` — e o teste falha aqui, em vez de a auditoria passar vazia em silêncio (N-7).
+    expect(
+      results.passes.map((rule) => rule.id),
+      `A regra target-size (wcag22aa) não rodou na Área do Webmaster (${state}) — auditoria sem poder de detecção.`,
+    ).toContain('target-size');
+  };
+
+  // A tag `wcag22aa` (2.5.8/target-size) só mede pixels em navegador real: o jsdom não tem
+  // layout e dá PASS até para alvo de 4 px (R2-2). Cada aba é auditada no estado visível.
+  await expectNoBlockingViolations('Modo manutenção');
+  const lazyTabs = [
+    ['Cabeçalho e menus', 'webmaster-navigation-panel'],
+    ['Rodapé', 'webmaster-footer-panel'],
+    ['Categorias', 'webmaster-categories-panel'],
+    ['FAQ', 'webmaster-faq-panel'],
+  ] as const;
+  for (const [tabName, panelTestId] of lazyTabs) {
+    await page.getByRole('tab', { name: tabName }).click();
+    await expect(page.getByTestId(panelTestId)).toBeVisible();
+    await expectNoBlockingViolations(tabName);
+  }
+});
+
+test('a11y (axe-core): ValidationSummary com ≥2 itens (Categorias vazias) sem violação de target-size (2.5.8)', async ({
+  page,
+}) => {
+  // Estado de erro que o seed canônico (6 categorias com descrição) nunca produz: com o
+  // catálogo vazio (instalação nova / migração sem seed) o summary renderiza 7 itens
+  // (1 "sem categorias" + 6 canônicas ausentes). Era aqui que os links de 16 px falhavam
+  // `target-size` (2.5.8 AA) — o e2e de 5 abas audita só o estado válido.
+  await page.route(/\/api\/catalog\/categories$/, (route) =>
+    route.fulfill({
+      status: 200,
+      contentType: 'application/json',
+      body: JSON.stringify({ categories: [] }),
+    }),
+  );
+  await gotoLoginScreen(page);
+  await page
+    .locator('li')
+    .filter({ hasText: E2E_WEBMASTER.email })
+    .getByRole('button', { name: /^Entrar como / })
+    .click();
+  await expect(mainNav(page)).toBeVisible();
+  await mainNav(page).getByRole('button', { name: 'Webmaster' }).click();
+  await expect(page.getByTestId('webmaster-maintenance-panel')).toBeVisible();
+
+  await page.getByRole('tab', { name: 'Categorias' }).click();
+  const panel = page.getByTestId('webmaster-categories-panel');
+  await expect(panel).toBeVisible();
+  const summary = panel.getByTestId('categories-validation-summary');
+  await expect(summary).toBeVisible();
+  const links = summary.getByRole('link');
+  await expect(links).toHaveCount(7);
+
+  // 2.5.8 só mede pixels em navegador real: a caixa de cada link do summary precisa ter
+  // ≥ 24×24 CSS px (antes do fix: 16 px de altura e 4 px de vão entre itens).
+  const boxes = await links.evaluateAll((anchors) =>
+    anchors.map((anchor) => {
+      const rect = anchor.getBoundingClientRect();
+      return { href: anchor.getAttribute('href'), width: rect.width, height: rect.height };
+    }),
+  );
+  for (const box of boxes) {
+    expect(box.height, `altura do alvo ${box.href}`).toBeGreaterThanOrEqual(24);
+    expect(box.width, `largura do alvo ${box.href}`).toBeGreaterThanOrEqual(24);
+  }
+
+  const results = await new AxeBuilder({ page })
+    .withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa'])
+    .analyze();
+  const blocking = results.violations.filter(
+    (violation) => violation.impact === 'serious' || violation.impact === 'critical',
+  );
+  const report = blocking
+    .map((v) => `${v.id} [${v.impact}] ${v.nodes.length} nó(s): ${v.help}`)
+    .join('\n');
+  expect(
+    blocking,
+    `Violações sérias/críticas de a11y no estado de erro (Categorias vazias):\n${report}`,
+  ).toHaveLength(0);
+  // A regra precisa ter rodado de fato — senão a auditoria vira um vácuo silencioso.
+  expect(results.passes.map((p) => p.id)).toContain('target-size');
 });

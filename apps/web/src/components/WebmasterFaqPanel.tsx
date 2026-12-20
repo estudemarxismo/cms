@@ -18,6 +18,7 @@ import {
   type FaqItemDto,
 } from '../lib/faq-editor.js';
 import { FormField, InlineConfirm, ValidationSummary, type ValidationSummaryItem } from './forms/index.js';
+import { useResetWhenHidden, whenActiveTab } from './useResetWhenHidden.js';
 import { useToast } from './ToastProvider.js';
 
 /** Estado do resultado da última publicação via PR. */
@@ -35,10 +36,21 @@ interface PublishOutcome {
  * espelhada (mesmas regras do serializador do backend) e **publicação via Pull
  * Request** (gera `src/data/faq.ts` no repo `site`).
  *
- * @param props.canManage Quando falso, o painel não é renderizado (RBAC defensivo na UI).
+ * @param props.canManage Quando falso (default, fail-closed), o painel não é renderizado (RBAC defensivo na UI).
+ * @param props.isActive Quando falso (aba oculta no keep-alive), fecha as confirmações
+ *   pendentes para o `InlineConfirm` não capturar `Esc` fora da aba ativa (UX U2).
  * @returns O painel do editor de FAQ, ou `null` sem permissão.
  */
-export function WebmasterFaqPanel({ canManage = true }: { canManage?: boolean }) {
+export function WebmasterFaqPanel({
+  canManage = false,
+  isActive,
+}: {
+  canManage?: boolean;
+  isActive?: boolean;
+}) {
+  // Default `true` sem parâmetro default na desestruturação (que somaria +1 no ESLint
+  // `complexity`); `!== false` mantém o painel utilizável sem a prop.
+  const tabActive = isActive !== false;
   const { notify } = useToast();
   const [groups, setGroups] = useState<FaqGroupDto[]>([]);
   const [items, setItems] = useState<FaqItemDto[]>([]);
@@ -68,8 +80,14 @@ export function WebmasterFaqPanel({ canManage = true }: { canManage?: boolean })
   }, []);
 
   useEffect(() => {
+    // Default fail-closed (N-2): sem permissão o painel não renderiza e não faz GET.
+    if (!canManage) return;
     void load();
-  }, [load]);
+  }, [canManage, load]);
+
+  // U2 (keep-alive, issue #153): aba oculta fecha a confirmação pendente — o
+  // `InlineConfirm` ouve `keydown` no `document` e capturaria `Esc` à distância.
+  useResetWhenHidden<string | null>(tabActive, null, setConfirmDeleteId);
 
   const preview = useMemo(() => buildFaqPreview(groups, items), [groups, items]);
   const issues = useMemo(() => validateFaqPreview(preview), [preview]);
@@ -279,7 +297,7 @@ export function WebmasterFaqPanel({ canManage = true }: { canManage?: boolean })
                         busy={busy}
                         canMoveUp={groupIndex > 0}
                         canMoveDown={groupIndex < orderedGroups.length - 1}
-                        confirmingDeleteId={confirmDeleteId}
+                        confirmingDeleteId={whenActiveTab(tabActive, confirmDeleteId)}
                         onRequestDelete={setConfirmDeleteId}
                         onCancelDelete={() => setConfirmDeleteId(null)}
                         onDeleteGroup={() => void handleDeleteGroup(group.id, children.map((c) => c.id))}

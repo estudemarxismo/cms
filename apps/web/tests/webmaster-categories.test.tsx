@@ -80,7 +80,7 @@ function stubApi(state: ApiState) {
 function renderPanel() {
   return render(
     <ToastProvider>
-      <WebmasterCategoriesPanel />
+      <WebmasterCategoriesPanel canManage />
     </ToastProvider>,
   );
 }
@@ -150,5 +150,17 @@ describe('Issue #14 — painel do editor de Categorias', () => {
     expect(outcome).toHaveTextContent(/Pull Request #14/i);
     const link = within(outcome).getByRole('link', { name: /Ver Pull Request/i });
     expect(link).toHaveAttribute('href', 'https://github.com/estudemarxismo/site/pull/14');
+  });
+
+  it('N-2: sem a prop canManage não renderiza nada (default fail-closed) e não dispara GET', () => {
+    const state: ApiState = { categories: [...BASE_CATEGORIES], calls: [] };
+    stubApi(state);
+    render(
+      <ToastProvider>
+        <WebmasterCategoriesPanel />
+      </ToastProvider>,
+    );
+    expect(screen.queryByTestId('webmaster-categories-panel')).not.toBeInTheDocument();
+    expect(state.calls).toEqual([]);
   });
 });
