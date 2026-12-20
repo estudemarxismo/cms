@@ -311,44 +311,56 @@ ciclo é marcado degradado).
    cada ping traz `ok` e `degraded`. Validado em produção: `{"msg":"backup.healthcheck_ping","ok":true}`
    (§2.4); os casos degradado (`/fail`) e timeout são cobertos por `apps/api/tests/backup-sqlite.test.ts`.
 
-### 3.4 Lifecycle, versioning e Object Lock do bucket R2 (B8)
+### 3.4 Retenção e imutabilidade do bucket R2 (B8)
 
 **Problema.** Sem política no bucket, os objetos crescem **indefinidamente** (a retenção GFS da
 §6 só vale para o disco local) e o token R2 — que hoje é **`Object Read & Write`** — pode
 **apagar todos os backups**. Uma credencial comprometida, portanto, destrói o offsite *e* a
 origem do restore.
 
-> **Ordem obrigatória:** só habilite uma regra de expiração **depois** de confirmar que o drill
-> de restore lê o objeto **mais recente** — o drill de §2.4 já valida isso. Ativar lifecycle
-> antes de confirmar arrisca apagar o objeto do qual o drill depende.
+> **Correção de premissa (20/12/2026).** A primeira versão desta seção assumia semântica do
+> **AWS S3** — "Object Lock só liga na criação do bucket" + passo de versioning. **O Cloudflare
+> R2 não tem Object Lock do S3 nem versioning**: `PutBucketVersioning` e
+> `PutObjectLockConfiguration` não são implementados. O equivalente do R2 é a **Bucket lock
+> rule** (prefixo + retenção), que vale para um bucket **já existente** e cobre objetos
+> existentes e futuros. Doc: <https://developers.cloudflare.com/r2/buckets/bucket-locks/>.
 
-**Passo 1 — Lifecycle (retenção offsite ≈ GFS local).** No painel Cloudflare → **R2** →
-bucket `estudemarxismo-cms-backups` → **Settings → Object lifecycle rules** → **Add rule**:
+**Aplicado (20/12/2026, painel Cloudflare — ação do dono).** Bucket `estudemarxismo-cms-backups`
+→ **Settings → Bucket lock rules** → regra **`lock-backups-35d`**:
 
 | Campo | Valor |
 | :--- | :--- |
 | Prefix | `backups/` |
-| Action | *Delete objects* |
-| Age | **35 dias** |
+| Retenção | **35 dias** |
 
-35 dias cobrem com folga as 4 semanas do tier semanal + 14 diários (o local mantém ~14–18
-arquivos; o bucket passa a manter o equivalente, com margem para um restore atrasado). O
-offsite deixa de crescer sem limite.
+A bucket lock **tem precedência sobre o lifecycle**: enquanto a retenção vale, `DELETE` e
+*overwrite* dos objetos sob `backups/` são bloqueados (resposta `409 ObjectLockedByBucketPolicy`),
+mesmo com o token `Object Read & Write`. Os backups ficam **imutáveis por ~35 dias** — uma
+credencial comprometida não consegue destruir o offsite recente.
 
-**Passo 2 — Versioning.** Habilite **versioning** no bucket (Settings → Object versioning). Com
-versioning, um `DELETE` cria um *delete marker* em vez de destruir os bytes — recuperável. **Não
-é** proteção suficiente contra o token comprometido (ele também apaga versões), mas eleva o
-custo do acidente.
+**Evidência (sonda do worker, 20/12/2026).** Com o token `Object Read & Write` de produção:
 
-**Passo 3 — Object Lock (retenção mínima contra credencial comprometida).** Object Lock (modo
-*governance*/*compliance* com retenção mínima, ex.: **35 dias**) impede a exclusão dos objetos
-enquanto a retenção vale — nem `Object Read & Write` consegue apagar. **Limitação do R2:** o
-Object Lock só pode ser habilitado **na criação do bucket**. Como o bucket atual já existe,
-migrar exige criar um bucket **novo** com Object Lock e reapontar `BACKUP_R2_BUCKET` — decisão do
-dono (card de follow-up `t_51eae19c`), não um ajuste de rotina.
+- `PUT backups/_lockprobe-<ts>.txt` → **200**; `DELETE` do mesmo objeto → **409
+  `ObjectLockedByBucketPolicy`** ⇒ a regra cobre `backups/` (o objeto-sonda fica retido ~35 d).
+- `PUT _lockprobe-outside-<ts>.txt` (fora de `backups/`) → **200**; `DELETE` → **204** ⇒ a regra é
+  **por prefixo** (`backups/`), não o bucket inteiro.
+- Leitura da config pelo token object-scoped (`GetBucketVersioning`,
+  `GetBucketLifecycleConfiguration`, `GetObjectLockConfiguration`) → **403 `AccessDenied`**: a
+  confirmação viável pelo worker é a **sonda de objeto**; a leitura da config exige token
+  **Admin**.
 
-> **Donos:** passos 1–2 são operação de infra (bucket/console); o passo 3 (bucket novo com Object
-> Lock) é decisão do dono (**Pedro**) por ser irreversível. Registrar o que foi aplicado aqui.
+**Decisão (dono).** Object Lock = **bucket lock rule aplicada no bucket existente**; a opção de
+criar um bucket **novo** com Object Lock foi **descartada** (não se aplica ao R2). **Sem
+versioning** (o R2 não implementa) e **sem mudança** de `BACKUP_R2_BUCKET`/token/Coolify.
+
+**Lifecycle (expiração/retenção do offsite ≈ GFS local).** Segue sendo o mecanismo que
+**expira** o offsite (Settings → Object lifecycle rules; prefix `backups/`, *Delete objects*,
+**35 dias**). Como a bucket lock tem precedência, a expiração só age **após** os 35 dias de
+retenção — a ordem é segura. O worker **não lê** a config de lifecycle (token object-scoped →
+403); a evidência do que está ativo no painel vem do dono.
+
+> **Ordem obrigatória:** só habilite uma regra de expiração **depois** de confirmar que o drill
+> de restore lê o objeto **mais recente** — o drill de §2.4 já valida isso.
 
 ---
 
@@ -443,8 +455,10 @@ sudo -n docker exec $C node -e "const{DatabaseSync}=require('node:sqlite');\
 - O tier semanal preserva o snapshot mais recente de cada semana ISO **além** da janela
   diária, então na prática ficam ~14–18 arquivos. Deletados são logados em
   `backup.retention_applied`.
-- **Offsite:** a retenção do **bucket R2** é aplicada pelo **lifecycle** do bucket (35 dias em
-  `backups/`, §3.4) — a §6 acima só governa o disco local. Alinhe os dois ao mexer nos números.
+- **Offsite:** o **bucket R2** combina duas políticas em `backups/` (§3.4): a **bucket lock rule**
+  `lock-backups-35d` (imutabilidade — bloqueia `DELETE`/overwrite por 35 dias) e o **lifecycle**
+  (expiração após 35 dias; a lock tem precedência, então só age depois da retenção). A §6 acima
+  governa apenas o disco local. Alinhe os três ao mexer nos números.
 - O snapshot **recém-criado** vai sempre como `protect` para `selectBackupsToPrune`: a
   retenção nunca exclui o arquivo que o ciclo acabou de gerar. (Antes dessa correção,
   `BACKUP_RETENTION_DAILY=0` apagava o snapshot em seguida — ver achado **B2** do review
