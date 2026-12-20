@@ -9,7 +9,7 @@ import { WebmasterMaintenancePanel } from './WebmasterMaintenancePanel.js';
 // encapsular a montagem sob demanda junto do estado das abas.
 
 /** Slugs válidos do deep-link `?wm=<slug>` da Área do Webmaster. */
-type WebmasterTabSlug = 'maintenance' | 'header' | 'footer' | 'categories' | 'faq';
+export type WebmasterTabSlug = 'maintenance' | 'header' | 'footer' | 'categories' | 'faq';
 
 /** Slugs das abas com painel carregado por `React.lazy` (fora do chunk inicial). */
 type LazyTabSlug = Exclude<WebmasterTabSlug, 'maintenance'>;
@@ -101,8 +101,18 @@ function LazyTabPanel({
   );
 }
 
-/** Lê o `wm` da query string atual (null quando ausente). */
-function readWmParam(): string | null {
+/**
+ * Lê o `wm` da query string atual (deep-link da Área do Webmaster, issue #153).
+ *
+ * @returns O valor cru de `wm` (pode ser `''`); `null` quando ausente ou fora do browser.
+ *
+ * @example
+ * ```ts
+ * // URL: /?wm=footer
+ * readWmParam(); // 'footer'
+ * ```
+ */
+export function readWmParam(): string | null {
   if (typeof window === 'undefined') return null;
   return new URLSearchParams(window.location.search).get('wm');
 }
@@ -110,8 +120,17 @@ function readWmParam(): string | null {
 /**
  * Parse estrito do deep-link: só os 5 slugs valem; ausente/vazio/desconhecido cai em
  * `maintenance` (determinístico, sem erro — spec B1).
+ *
+ * @param raw Valor cru de `wm` (tipicamente `readWmParam()`), ou `null`.
+ * @returns O slug canônico da aba; `'maintenance'` para todo valor fora dos 5 slugs.
+ *
+ * @example
+ * ```ts
+ * parseWebmasterTab('faq'); // 'faq'
+ * parseWebmasterTab('outro'); // 'maintenance'
+ * ```
  */
-function parseWebmasterTab(raw: string | null): WebmasterTabSlug {
+export function parseWebmasterTab(raw: string | null): WebmasterTabSlug {
   return raw !== null && (TAB_ORDER as readonly string[]).includes(raw)
     ? (raw as WebmasterTabSlug)
     : 'maintenance';
