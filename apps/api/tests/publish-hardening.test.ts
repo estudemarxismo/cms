@@ -476,7 +476,7 @@ describe('#45 — webhook GitHub (merge → published)', () => {
     }
   });
 
-  it('rejeita assinatura inválida com 401', async () => {
+  it('rejeita assinatura inválida com 401 INVALID_SIGNATURE', async () => {
     const ctx = await setupApp();
     try {
       const body = prMergedBody(999, 'editorial/glossario-x');
@@ -490,6 +490,9 @@ describe('#45 — webhook GitHub (merge → published)', () => {
         body,
       });
       expect(res.status).toBe(401);
+      const json = (await res.json()) as { error: string; message: string };
+      expect(json.error).toBe('INVALID_SIGNATURE');
+      expect(json.message).toBeTruthy();
     } finally {
       ctx.close();
     }
@@ -505,11 +508,13 @@ describe('#45 — webhook GitHub (merge → published)', () => {
         body,
       });
       expect(eventRes.status).toBe(202);
+      expect(((await eventRes.json()) as { reason: string }).reason).toBe('ignored_event');
 
       const notMerged = JSON.stringify({
         action: 'closed',
         number: 1,
         pull_request: { number: 1, merged: false, head: { ref: 'editorial/glossario-y' } },
+        repository: { full_name: 'estudemarxismo/site' },
       });
       const actionRes = await ctx.app.request('/api/webhooks/github', {
         method: 'POST',
@@ -517,12 +522,15 @@ describe('#45 — webhook GitHub (merge → published)', () => {
         body: notMerged,
       });
       expect(actionRes.status).toBe(202);
+      expect(((await actionRes.json()) as { reason: string }).reason).toBe(
+        'publish_request_not_found',
+      );
     } finally {
       ctx.close();
     }
   });
 
-  it('responde 503 quando GITHUB_WEBHOOK_SECRET não está configurado', async () => {
+  it('responde 503 WEBHOOK_NOT_CONFIGURED quando GITHUB_WEBHOOK_SECRET não está configurado', async () => {
     const { db, close } = createDatabase(':memory:', { initialWebmasterEmail: WEBMASTER });
     try {
       const app = createApp({
@@ -542,6 +550,9 @@ describe('#45 — webhook GitHub (merge → published)', () => {
         body,
       });
       expect(res.status).toBe(503);
+      const json = (await res.json()) as { error: string; message: string };
+      expect(json.error).toBe('WEBHOOK_NOT_CONFIGURED');
+      expect(json.message).toMatch(/GITHUB_WEBHOOK_SECRET/);
     } finally {
       close();
     }

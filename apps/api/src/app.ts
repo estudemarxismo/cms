@@ -60,6 +60,12 @@ export interface CreateAppOptions {
   devAuthEmail?: string;
   siteRepo?: SiteRepoService;
   githubClient?: GitHubPublisherClient;
+  /**
+   * Repositório GitHub onde o publicador abre PRs (`owner/repo`) — usado como escopo
+   * de origem do webhook (achado A4). Ausente → o router deriva do `siteRepo.remoteUrl`;
+   * sem nenhum dos dois o webhook fica inativo (`503 WEBHOOK_REPOSITORY_NOT_CONFIGURED`).
+   */
+  githubRepository?: string;
   runAstroCheck?: boolean;
   mediaDir?: string;
   githubWebhookSecret?: string;
@@ -369,6 +375,7 @@ export function createApp(options: CreateAppOptions = {}) {
     createWebhooksRouter({
       db,
       siteRepo: options.siteRepo,
+      expectedRepository: options.githubRepository,
       webhookSecret: options.githubWebhookSecret,
       logger,
     }),

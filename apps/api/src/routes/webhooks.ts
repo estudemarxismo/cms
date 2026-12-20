@@ -21,6 +21,10 @@ import type { AppEnv } from '../types.js';
  * - exige `GITHUB_WEBHOOK_SECRET`; ausente → 503 e rota inativa (nunca aceitar
  *   payload sem verificação de origem).
  * - valida `X-Hub-Signature-256` (HMAC-SHA256 do corpo cru) em tempo constante.
+ * - confere o **repositório de origem** (`payload.repository.full_name` contra o
+ *   `owner/repo` do publicador): PR de outro repositório — mesmo com o mesmo número —
+ *   é `202 ignored_repository` e não transita rascunho nenhum; sem repositório
+ *   configurado a rota fica inativa (`503 WEBHOOK_REPOSITORY_NOT_CONFIGURED`).
  * - idempotente: reenvio do GitHub para um PR já processado é no-op.
  *
  * **A rota é pública na APLICAÇÃO, mas precisa de política de *Bypass* no
@@ -77,10 +81,64 @@ export function verifyGitHubSignature(
   return timingSafeEqual(received, wanted);
 }
 
+/** Formatos de remoto GitHub reconhecidos na derivação de `owner/repo` (HTTPS e SSH). */
+const GITHUB_REMOTE_PATTERNS: readonly RegExp[] = [
+  /^https?:\/\/github\.com\/([^/]+)\/([^/]+?)(?:\.git)?\/?$/i,
+  /^ssh:\/\/git@github\.com\/([^/]+)\/([^/]+?)(?:\.git)?\/?$/i,
+  /^git@github\.com:([^/]+)\/([^/]+?)(?:\.git)?\/?$/i,
+];
+
+/**
+ * Extrai `owner/repo` de uma URL de remoto do GitHub (HTTPS, `ssh://` ou `git@`).
+ *
+ * Fonte do escopo de repositório do webhook (achado A4 do review de 20/12): em vez de
+ * hard-code, o repositório esperado é derivado do remoto do clone do site — a mesma
+ * configuração que o publicador usa para abrir o PR.
+ *
+ * @param remoteUrl URL do remoto do site (aceita `undefined`/vazia).
+ * @returns `owner/repo` quando a URL é de um repositório GitHub; `undefined` caso contrário.
+ * @example
+ * parseGitHubRepositoryFullName('https://github.com/estudemarxismo/site.git');
+ * // → 'estudemarxismo/site'
+ */
+export function parseGitHubRepositoryFullName(
+  remoteUrl: string | undefined | null,
+): string | undefined {
+  const raw = remoteUrl?.trim();
+  if (!raw) return undefined;
+  for (const pattern of GITHUB_REMOTE_PATTERNS) {
+    const match = pattern.exec(raw);
+    if (match) return `${match[1]}/${match[2]}`;
+  }
+  return undefined;
+}
+
+/**
+ * Resolve o repositório de origem esperado nos eventos do webhook.
+ *
+ * Prioriza a configuração explícita do publicador (`expectedRepository`, `owner/repo`);
+ * sem ela, deriva do remoto do clone do site. Ausente dos dois lados → `undefined` e a
+ * rota fica inativa (`503`), nunca processa payload sem conferir a origem.
+ *
+ * @param options Dependências do router de webhooks.
+ * @returns `owner/repo` esperado ou `undefined` quando não há configuração utilizável.
+ */
+function resolveExpectedRepository(options: WebhooksRouterOptions): string | undefined {
+  const explicit = options.expectedRepository?.trim();
+  if (explicit) return explicit;
+  return parseGitHubRepositoryFullName(options.siteRepo?.remoteUrl);
+}
+
 /** Dependências do router de webhooks. */
 export interface WebhooksRouterOptions {
   db: CmsDatabase;
   siteRepo?: SiteRepoService;
+  /**
+   * Repositório GitHub esperado em `payload.repository.full_name` (`owner/repo`).
+   * Default: derivado de `siteRepo.remoteUrl`; sem nenhum dos dois o webhook fica
+   * inativo (`503 WEBHOOK_REPOSITORY_NOT_CONFIGURED`).
+   */
+  expectedRepository?: string;
   /** Default: `process.env.GITHUB_WEBHOOK_SECRET`. */
   webhookSecret?: string;
   logger?: WebhookLogger;
@@ -208,6 +266,7 @@ async function handleClosedWithoutMerge(
  *   de estados, grava `revision_events` + `audit_log` e poda a branch `editorial/*`;
  * - `action: closed` + `merged: false` → transita `pr_open → changes_requested`
  *   (rascunho volta para ajustes, não fica preso em `pr_open`);
+ * - PR de outro repositório / payload sem `repository` → `202 ignored_repository`;
  * - demais eventos/ações → `202` ignorado.
  *
  * Idempotente para reenvios. **Precisa de política de *Bypass* no Cloudflare Access**
@@ -225,6 +284,9 @@ export function createWebhooksRouter(options: WebhooksRouterOptions) {
   const router = new Hono<AppEnv>();
   const logger: WebhookLogger = options.logger ?? console;
   const secret = (options.webhookSecret ?? process.env.GITHUB_WEBHOOK_SECRET ?? '').trim();
+  // A4 (review de 20/12): escopo de repositório resolvido UMA vez na montagem do
+  // router — config explícita do publicador ou o remoto do clone do site.
+  const expectedRepository = resolveExpectedRepository(options);
 
   /* eslint-disable-next-line complexity -- legado (complexidade 23 > 20): refatoração pendente (#71). */
   router.post('/github', async (c) => {
@@ -252,6 +314,23 @@ export function createWebhooksRouter(options: WebhooksRouterOptions) {
       );
     }
 
+    // Fail-closed (A4): sem saber QUAL repositório é o do publicador não há como
+    // conferir a origem do PR — a rota não processa nada até ser configurada.
+    if (!expectedRepository) {
+      logger.warn(
+        '[webhook] repositório esperado não configurado: nenhuma config do publicador nem ' +
+          'siteRepo.remoteUrl utilizável — a rota está inativa (503).',
+      );
+      return c.json(
+        {
+          error: 'WEBHOOK_REPOSITORY_NOT_CONFIGURED',
+          message:
+            'Webhook do GitHub sem repositório de origem configurado (config do publicador ou clone do site ausente).',
+        },
+        503,
+      );
+    }
+
     const event = c.req.header('x-github-event');
     if (event !== 'pull_request') {
       return c.json({ handled: false, reason: 'ignored_event', event: event ?? null }, 202);
@@ -262,6 +341,25 @@ export function createWebhooksRouter(options: WebhooksRouterOptions) {
       payload = JSON.parse(rawBody) as GitHubPullRequestPayload;
     } catch {
       return c.json({ error: 'INVALID_PAYLOAD', message: 'Corpo JSON inválido.' }, 400);
+    }
+
+    // A4 (review de 20/12): o PR só pode transitar um rascunho se vier do MESMO
+    // repositório onde o publicador abre PRs. GitHub sempre manda `repository`;
+    // ausência do bloco é tratada como origem desconhecida ⇒ ignorada.
+    const sourceRepository = payload.repository?.full_name?.trim() || null;
+    if (
+      !sourceRepository ||
+      sourceRepository.toLowerCase() !== expectedRepository.toLowerCase()
+    ) {
+      logger.warn('webhook.ignored_repository', {
+        sourceRepository,
+        expectedRepository,
+        prNumber: typeof payload.number === 'number' ? payload.number : null,
+      });
+      return c.json(
+        { handled: false, reason: 'ignored_repository', repository: sourceRepository },
+        202,
+      );
     }
 
     const pr = payload.pull_request;

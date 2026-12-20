@@ -204,7 +204,7 @@ O CMS valida `X-Hub-Signature-256 = sha256=<hmac>` sobre o **corpo cru**, em tem
 
 ```bash
 SECRET='<GITHUB_WEBHOOK_SECRET>'
-BODY='{"action":"closed","pull_request":{"number":123,"merged":true,"head":{"ref":"editorial/textos-x"}}}'
+BODY='{"action":"closed","pull_request":{"number":123,"merged":true,"head":{"ref":"editorial/textos-x"}},"repository":{"full_name":"estudemarxismo/site"}}'
 
 # HMAC-SHA256 do corpo cru, no formato sha256=<hex>
 SIG="sha256=$(printf '%s' "$BODY" | openssl dgst -sha256 -hmac "$SECRET" | sed 's/^.* //')"
@@ -219,9 +219,9 @@ curl -s -o /dev/null -w '%{http_code}\n' -X POST \
 
 | Resposta | Significa |
 | :--- | :--- |
-| **`202`** | Assinatura **válida** e corpo aceito; o PR sintético não existe → `202 publish_request_not_found` (esperado). |
-| **`503`** | `GITHUB_WEBHOOK_SECRET` **ausente** no CMS (`apps/api/src/routes/webhooks.ts:76`). |
-| **`401`** | Secret **divergente** entre App e CMS (`:93`). |
+| **`202`** | Assinatura **válida** e corpo aceito; o PR sintético não existe → `202 publish_request_not_found` (esperado). Com `repository.full_name` de outro repo (ou ausente) a resposta é `202 ignored_repository` — o webhook só processa PR do repositório do publicador (achado A4). |
+| **`503`** | (a) `GITHUB_WEBHOOK_SECRET` **ausente** no CMS (`apps/api/src/routes/webhooks.ts`, `WEBHOOK_NOT_CONFIGURED`); (b) repositório de origem não configurado (`WEBHOOK_REPOSITORY_NOT_CONFIGURED` — sem config do publicador nem `remoteUrl` do clone). |
+| **`401`** | Secret **divergente** entre App e CMS (`INVALID_SIGNATURE`). |
 
 ---
 

@@ -69,6 +69,12 @@ const verifier =
 // por um stub sem rede. O guard de boot acima já recusa esse modo em produção.
 const e2eMockGithub = isE2EMockGithubActive(process.env.E2E_MOCK_GITHUB);
 
+// Repositório do site onde o publicador abre PRs (fonte ÚNICA do escopo): o cliente
+// do GitHub App e o webhook (achado A4) leem daqui — nada de `owner/repo` duplicado.
+const githubOwner = 'estudemarxismo';
+const githubRepo = 'site';
+const githubRepository = `${githubOwner}/${githubRepo}`;
+
 const githubClient = e2eMockGithub
   ? createE2EMockGitHubClient()
   : githubAppId && githubInstallationId && githubPrivateKeyBase64
@@ -76,8 +82,8 @@ const githubClient = e2eMockGithub
         appId: githubAppId,
         installationId: githubInstallationId,
         privateKeyBase64: githubPrivateKeyBase64,
-        owner: 'estudemarxismo',
-        repo: 'site',
+        owner: githubOwner,
+        repo: githubRepo,
       })
     : undefined;
 
@@ -163,6 +169,7 @@ const app = createApp({
   devAuthEmail: process.env.DEV_AUTH_EMAIL,
   siteRepo,
   githubClient,
+  githubRepository,
   // Etapa 0.10 (#45): `astro check` LIGADO por padrão. Desligue explicitamente com
   // RUN_ASTRO_CHECK=false (ex.: ambiente de desenvolvimento sem toolchain do site).
   runAstroCheck: runAstroCheckEnabled,

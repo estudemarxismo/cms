@@ -32,7 +32,10 @@ import {
   type SiteRepoService,
 } from '../git/site-repo.js';
 import { findDraftRecordById, recordRevisionEvent } from '../services/content-repository.js';
-import { canPublishViaPullRequest } from '../services/editorial-workflow.js';
+import {
+  canPublishViaPullRequest,
+  isWorkflowTransitionAllowed,
+} from '../services/editorial-workflow.js';
 import { validateDraftRecordGraphIntegrity } from '../services/graph-integrity.js';
 import type { AlertSink } from '../observability/alert.js';
 import { describeGitPushError } from '../observability/errors.js';
@@ -826,6 +829,7 @@ async function commitPublishBookkeeping(
  * ```http
  * POST /api/drafts/:id/publish → 200 { "published": true, "branchName": "editorial/…", "pr": { "number": 12, "url": "…" } }
  * POST /api/drafts/:id/sync-pr → 200 { "pr": { … }, "status": "published" | "pr_open" }
+ * POST /api/drafts/:id/sync-pr (merge fora da máquina de estados) → 202 { "handled": false, "reason": "invalid_transition", "fromStatus": "archived" }
  * ```
  */
 export function createPublishRouter(options: PublishRouterOptions) {
@@ -1137,6 +1141,21 @@ export function createPublishRouter(options: PublishRouterOptions) {
     const now = new Date().toISOString();
 
     if (pr.merged && record.draft.status !== 'published') {
+      // A5 (review de 20/12): o merge é fato externo, mas a TRANSIÇÃO é decisão do
+      // CMS — mesma máquina de estados do webhook. `archived`/`draft` (ou qualquer
+      // status sem aresta para `published`) não saltam; o PR/branch ficam intactos.
+      if (!isWorkflowTransitionAllowed(record.draft.status, 'published')) {
+        return c.json(
+          {
+            handled: false,
+            reason: 'invalid_transition',
+            fromStatus: record.draft.status,
+            prNumber: pr.number,
+          },
+          202,
+        );
+      }
+
       const actor = c.get('user');
       // Etapa 0.3 (#38): transição para `published` + publish_requests + evento +
       // auditoria em UMA transação. `getPullRequest` (rede) já rodou FORA do BEGIN.

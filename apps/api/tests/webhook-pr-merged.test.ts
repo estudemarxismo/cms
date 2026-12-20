@@ -230,6 +230,9 @@ describe('P0 — webhook PR #54 (merged) flips pr_open → published', () => {
           merged_at: '2026-12-18T02:41:53Z',
           head: null,
         },
+        // A4 (review de 20/12): o escopo do repositório é obrigatório — o GitHub
+        // sempre envia `repository`, e o handler recusa o payload sem ele.
+        repository: { full_name: 'estudemarxismo/site' },
       });
       const res = await ctx.app.request('/api/webhooks/github', {
         method: 'POST',
@@ -306,6 +309,7 @@ describe('P0 — webhook PR fechado SEM merge devolve o rascunho para ajustes', 
         action: 'closed',
         number: 999,
         pull_request: { number: 999, merged: false, head: { ref: 'editorial/inexistente' } },
+        repository: { full_name: 'estudemarxismo/site' },
       });
       const res = await ctx.app.request('/api/webhooks/github', {
         method: 'POST',

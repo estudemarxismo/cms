@@ -174,6 +174,14 @@ fora do catálogo — é o que torna uma referência "quebrada" detectável.
    pela máquina de estados (`editorial-workflow`) e grava `revision_events` + `audit_log`.
    Idempotente: reenvio do GitHub é no-op (não duplica eventos).
 
+   **Escopo de repositório (achado A4, 20/12):** o payload só é processado se
+   `repository.full_name` for o repositório do publicador (`owner/repo` vindo da config do
+   GitHub App e injetado em `createApp({ githubRepository })` — sem hard-code na rota, com
+   fallback para o `remoteUrl` do clone do site). PR de **outro repositório** — mesmo com o
+   mesmo `pr_number` — é `202 ignored_repository` e **nada** é escrito; payload sem o bloco
+   `repository` idem (fail-closed). Sem repositório configurado a rota fica inativa
+   (`503 WEBHOOK_REPOSITORY_NOT_CONFIGURED`).
+
    **Tabela evento → transição** (evento `pull_request`):
 
    | `action` | `merged` | Transição | Efeito |
