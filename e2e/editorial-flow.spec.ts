@@ -387,6 +387,13 @@ test('a11y (axe-core): Área do Webmaster (5 abas) com WCAG 2.2 AA em navegador 
       blocking,
       `Violações sérias/críticas de a11y na Área do Webmaster (${state}):\n${report}`,
     ).toHaveLength(0);
+    // Prova de que a auditoria não foi vácuo: no Chromium real a tag `wcag22aa` mapeia só
+    // `target-size` (2.5.8). Se uma versão futura do axe-core remapear a tag, a regra some
+    // de `passes` — e o teste falha aqui, em vez de a auditoria passar vazia em silêncio (N-7).
+    expect(
+      results.passes.map((rule) => rule.id),
+      `A regra target-size (wcag22aa) não rodou na Área do Webmaster (${state}) — auditoria sem poder de detecção.`,
+    ).toContain('target-size');
   };
 
   // A tag `wcag22aa` (2.5.8/target-size) só mede pixels em navegador real: o jsdom não tem
