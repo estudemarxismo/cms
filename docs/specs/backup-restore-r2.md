@@ -62,7 +62,7 @@ data: 20/12/2026
 | :--- | :--- | :--- | :--- |
 | Artefato de snapshot | nome `cms-backup-YYYYMMDDTHHMMSSZ.db` (claro) ou `.db.enc` (cifrado) — regex `scripts/backup-sqlite.mjs:74` | — | nome é o índice da retenção; arquivo fora do padrão é ignorado (`scripts/backup-sqlite.mjs:539`) |
 | Formato cifrado | `EMBK1\n` (magic, 6 bytes) \|\| `iv` (12) \|\| `tag` (16) \|\| `ciphertext` — `scripts/backup-sqlite.mjs:77-83,259-289` | — | GCM: tag de autenticação cobre o corpo inteiro |
-| Resultado do ciclo (`runBackup`) | `{ ok, code?, file?, sizeBytes?, encrypted?, uploaded?, pruned? }` — `scripts/backup-sqlite.mjs:624,695` | `ok`, `code` (`SOURCE_MISSING`, `SNAPSHOT_FAILED`, `INTEGRITY_FAILED`), `uploaded`, `pruned` | `ok:false` ⇒ `process.exitCode = 1` (`scripts/backup-sqlite.mjs:759`) |
+| Resultado do ciclo (`runBackup`) | `{ ok, code?, file?, sizeBytes?, encrypted?, uploaded?, pruned? }` — `scripts/backup-sqlite.mjs:720,805` | `ok`, `code` (`SOURCE_MISSING`, `SNAPSHOT_FAILED`, `INTEGRITY_FAILED`), `uploaded`, `pruned` | `ok:false` ⇒ `process.exitCode = 1` (`scripts/backup-sqlite.mjs:805`) |
 | Logs | uma linha JSON por evento (`ts`, `level`, `msg`, campos) — `scripts/backup-sqlite.mjs:85-112` | `backup.snapshot_ok`, `backup.uploaded`, `backup.integrity_failed`, `backup.retention_applied`, … | é a evidência operacional do ciclo |
 | Ping do monitor | `GET <healthchecks>` no sucesso, `GET <healthchecks>/fail` na falha — `scripts/backup-sqlite.mjs:630-634` | — | dead-man switch |
 | Resultado do restore | `{ ok, code?, encrypted?, sizeBytes?, integrity? }` — `scripts/restore-sqlite.mjs:59-114` | `restore.integrity_ok`, `restore.written` | — |
@@ -76,7 +76,7 @@ O backup é um script de CLI: não há HTTP. Os "códigos" abaixo são o contrat
 | `SOURCE_MISSING` | 1 | banco de origem inexistente — `scripts/backup-sqlite.mjs:639-642` | `backup.source_missing` |
 | `SNAPSHOT_FAILED` | 1 | API de backup falhou (ex.: permissão no volume `/backups`) — `scripts/backup-sqlite.mjs:651-660` | `backup.snapshot_failed` |
 | `INTEGRITY_FAILED` | 1 | `PRAGMA integrity_check` reprovou a cópia — `scripts/backup-sqlite.mjs:662-668` | `backup.integrity_failed` |
-| `config_invalid` | 1 | `BACKUP_ENCRYPTION_KEY` malformada — `scripts/backup-sqlite.mjs:747-753` | `backup.config_invalid` |
+| `config_invalid` | 1 | `BACKUP_ENCRYPTION_KEY` malformada — `scripts/backup-sqlite.mjs:247,537` | `backup.config_invalid` |
 | `upload_failed` (warn) | 0 | R2 fora/5xx/credencial inválida — **não** derruba o ciclo — `scripts/backup-sqlite.mjs:598-607` | `backup.upload_failed` |
 | `upload_skipped_no_key` (warn) | 0 | R2 configurado **sem** chave de cifra ⇒ **não envia** — `scripts/backup-sqlite.mjs:575-580` | `backup.upload_skipped_no_key` |
 | `upload_disabled` (warn) | 0 | `BACKUP_R2_*` ausente ⇒ no-op — `scripts/backup-sqlite.mjs:570-574` | `backup.upload_disabled` |
@@ -93,11 +93,11 @@ O backup é um script de CLI: não há HTTP. Os "códigos" abaixo são o contrat
 | R3 | Todo snapshot passa por `PRAGMA integrity_check` **antes** de ser aceito; reprovado ⇒ não é publicado como válido e o ciclo falha. | backup inválido é pior que backup ausente (falsa segurança). | `scripts/backup-sqlite.mjs:344-360,662-668` |
 | R4 | Com `BACKUP_ENCRYPTION_KEY` definida, o artefato final é **sempre** cifrado e o temporário em claro é apagado. | PII nunca fica em claro além do instante da cópia. | `scripts/backup-sqlite.mjs:671-676` |
 | R5 | **Nunca** subir backup em claro: R2 configurado sem chave ⇒ log `warn` e **sem upload**. | vazamento de PII em bucket. | `scripts/backup-sqlite.mjs:575-580` |
-| R6 | Retenção local determinística: **14 dias distintos + 4 semanas ISO distintas** (GFS), sempre aplicada; o mais recente de cada dia/semana é preservado. | janela útil sem crescimento infinito. | `scripts/backup-sqlite.mjs:192-222,536-559,505-506` |
-| R7 | O ciclo é **fatal** só em falha de banco/integridade; cifra, upload e ping são **best-effort** e nunca quebram o backup local. | camada opcional não deve impedir o essencial. | `scripts/backup-sqlite.mjs:562-565,614-637` |
+| R6 | Retenção local determinística: **14 dias distintos + 4 semanas ISO distintas** (GFS), sempre aplicada; o mais recente de cada dia/semana é preservado. | janela útil sem crescimento infinito. | `scripts/backup-sqlite.mjs:192-222,536-559,768-781` |
+| R7 | O ciclo é **fatal** só em falha de banco/integridade; cifra, upload e ping são **best-effort** e nunca quebram o backup local. | camada opcional não deve impedir o essencial. | `scripts/backup-sqlite.mjs:563-571,614-637,727-735` |
 | R8 | O trecho de upload usa **SigV4** próprio (sem SDK), com região `auto` (R2) e `service: s3`. | poucas dependências; assinatura auditável. | `scripts/backup-sqlite.mjs:361-471` |
 | R9 | Ao final, sempre pinga o Healthchecks (`/fail` quando `ok:false`). | backup que para sem aviso é pior que não ter backup. | `scripts/backup-sqlite.mjs:629-637` |
-| R10 | Restore só grava depois de decifrar **e** verificar integridade; sobrescrever destino exige `--force`; `-wal`/`-shm` órfão ao lado do destino gera `warn`. | restore parcial/corrompido é catastrófico. | `scripts/restore-sqlite.mjs:73-110` |
+| R10 | Restore só grava depois de decifrar **e** verificar integridade; sobrescrever destino exige `--force`; `-wal`/`-shm` órfão ao lado do destino gera `warn`. | restore parcial/corrompido é catastrófico. | `scripts/restore-sqlite.mjs:59-109` |
 | R11 | O artefato é autocontido: o nome carrega o timestamp UTC e é o único índice da retenção. | retenção/reconstrução não dependem de banco de metadados. | `scripts/backup-sqlite.mjs:74,141-160` |
 | R12 | Em produção o ciclo roda por **Scheduled Task do Coolify** (diária `0 3 * * *`), não por loop dentro do container da aplicação. | container é recriado a cada deploy; loop morreria. | `docs/runbooks/backup-restore.md` §2.2/§2.4 |
 
@@ -117,7 +117,7 @@ O backup é um script de CLI: não há HTTP. Os "códigos" abaixo são o contrat
 | B1 | Banco de origem ausente | `ok:false`, `code: SOURCE_MISSING`, exit 1, ping em `/fail` | `scripts/backup-sqlite.mjs:639-642` |
 | B2 | Volume `/backups` com dono errado (`root:root` em vez de `node`, uid 1000) | `SNAPSHOT_FAILED`; corrigir com `chown 1000:1000` (pitfall real, §2.4 do runbook) | `scripts/backup-sqlite.mjs:651-660`; `docs/runbooks/backup-restore.md` §2.4 |
 | B3 | Cópia corrompida | `INTEGRITY_FAILED`, arquivo temporário removido, nada vai ao R2 | `scripts/backup-sqlite.mjs:662-668` |
-| B4 | `BACKUP_ENCRYPTION_KEY` com tamanho errado | `backup.config_invalid` + exit 1 **antes** de tocar no banco | `scripts/backup-sqlite.mjs:228-250,747-753` |
+| B4 | `BACKUP_ENCRYPTION_KEY` com tamanho errado | `backup.config_invalid` + exit 1 **antes** de tocar no banco | `scripts/backup-sqlite.mjs:228-250,533-538` |
 | B5 | Duas execuções no mesmo dia | retenção mantém o **mais recente** do dia e remove o anterior (log `retention_applied`) | `scripts/backup-sqlite.mjs:192-222`; drill de 17/12 |
 | B6 | R2 configurado sem chave de cifra | **não envia**; `warn upload_skipped_no_key`; backup local intacto | `scripts/backup-sqlite.mjs:575-580` |
 | B7 | R2 fora do ar / credencial revogada / 5xx | `warn upload_failed`; ciclo termina `ok:true` (best-effort) e o dead-man **não** é acionado | `scripts/backup-sqlite.mjs:593-607` |
@@ -125,7 +125,7 @@ O backup é um script de CLI: não há HTTP. Os "códigos" abaixo são o contrat
 | B9 | Artefato truncado | `decryptBuffer` detecta tamanho < header e lança ⇒ `DECRYPT_FAILED` | `scripts/backup-sqlite.mjs:274-277`; `scripts/restore-sqlite.mjs:79-83` |
 | B10 | Chave errada no restore | auth tag GCM falha ⇒ `DECRYPT_FAILED` (nada é gravado) | `scripts/backup-sqlite.mjs:286-288`; `scripts/restore-sqlite.mjs:78-83` |
 | B11 | Restore com destino existente sem `--force` | `TARGET_EXISTS`, nada sobrescrito | `scripts/restore-sqlite.mjs:99-102` |
-| B12 | `-wal`/`-shm` órfão ao lado do destino | `warn restore.stale_sidecar` com instrução (remover antes de subir a API) | `scripts/restore-sqlite.mjs:103-110` |
+| B12 | `-wal`/`-shm` órfão ao lado do destino | `warn restore.stale_sidecar` com instrução (remover antes de subir a API) | `scripts/restore-sqlite.mjs:210-217` |
 | B13 | Nome de arquivo fora do padrão no diretório | ignorado pela retenção (nunca deletado por engano) | `scripts/backup-sqlite.mjs:539` |
 | B14 | Host perdido (sem o volume local) | recuperação a partir do objeto do R2 (procedimento §5 do runbook), comprovada em 19/12/2026 | `docs/runbooks/backup-restore.md` §2.4/§5 |
 
