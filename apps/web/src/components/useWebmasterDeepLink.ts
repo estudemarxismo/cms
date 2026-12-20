@@ -1,7 +1,20 @@
 import { useEffect, type RefObject } from 'react';
 import type { MeResponse } from '@estudemarxismo/shared';
 
-/** Contexto de `useWebmasterDeepLink` — estado do App necessário aos efeitos de entrada. */
+/**
+ * Contexto de `useWebmasterDeepLink` — estado do App necessário aos efeitos de entrada.
+ *
+ * @example
+ * ```tsx
+ * const context: WebmasterDeepLinkContext = {
+ *   sessionChecked,
+ *   session,
+ *   activeSection,
+ *   titleRef,
+ *   onOpenWebmaster: openWebmaster,
+ * };
+ * ```
+ */
 export interface WebmasterDeepLinkContext {
   /** `true` depois que o `GET /api/me` resolveu (com ou sem sessão). */
   sessionChecked: boolean;

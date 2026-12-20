@@ -8,7 +8,14 @@ import { WebmasterMaintenancePanel } from './WebmasterMaintenancePanel.js';
 // leve e já no bundle — U3 da UX). Os imports foram movidos do `App.tsx` para cá para
 // encapsular a montagem sob demanda junto do estado das abas.
 
-/** Slugs válidos do deep-link `?wm=<slug>` da Área do Webmaster. */
+/**
+ * Slugs válidos do deep-link `?wm=<slug>` da Área do Webmaster.
+ *
+ * @example
+ * ```ts
+ * const slug: WebmasterTabSlug = 'footer';
+ * ```
+ */
 export type WebmasterTabSlug = 'maintenance' | 'header' | 'footer' | 'categories' | 'faq';
 
 /** Slugs das abas com painel carregado por `React.lazy` (fora do chunk inicial). */
@@ -150,7 +157,16 @@ function writeWmParam(slug: WebmasterTabSlug | null): void {
   window.history.replaceState(null, '', `${url.pathname}${url.search}${url.hash}`);
 }
 
-/** Props de `WebmasterTabs`. */
+/**
+ * Props de `WebmasterTabs`.
+ *
+ * @example
+ * ```tsx
+ * <ToastProvider>
+ *   <WebmasterTabs canManage={permissions.canManageWebmaster} />
+ * </ToastProvider>
+ * ```
+ */
 export interface WebmasterTabsProps {
   /**
    * Gate RBAC defensivo; quando falso (default, fail-closed) nada é renderizado — o
