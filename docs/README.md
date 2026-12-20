@@ -62,6 +62,20 @@ Toda **decisão global** de arquitetura, modelagem de dados, UX/UI ou padrão de
 | [adr/adr-0011-dispatcher-editores-e-estrutura.md](./adr/adr-0011-dispatcher-editores-e-estrutura.md) | ADR-0011 — Dispatcher de editores por `targetType` (`DraftEditor` + `resolveDraftEditorKind`) e editor JSON estruturado reutilizável (`StructureEditor`: descritor de campos para UX, validação Zod do shared, listas com add/remove/reorder) (**Proposto**, 19/12/2026, issue #41, card `t_08e8adc2`). |
 | [adr/adr-0012-workflow-status-por-linha-itens-estruturais.md](./adr/adr-0012-workflow-status-por-linha-itens-estruturais.md) | ADR-0012 — `workflow_status` por linha nos itens estruturais (`navigation_items`, `faq_groups`, `faq_items`, `site_settings`): enum editorial canônico espelhado, transições por linha + auditoria em `audit_logs`; publish/PR fora do escopo (#12–#14) (**Aprovado**, 19/12/2026, decisão do PO; ref. #51). |
 
+## Metodologia v2 — artefatos por etapa (specs · UX · reviews)
+
+Fluxo v2 (Maestro + especialistas): `@arq` escreve a spec → `@ui-ux` detalha o UX (se `area: frontend`) → **GATE 1** (PO aprova) → `@dev` implementa com TDD → `@sec` revisa → `@documentador` → **GATE 2** (merge squash). Todo PR usa o [template de PR](../.github/pull_request_template.md); o [CODEOWNERS](../.github/CODEOWNERS) aponta o revisor.
+
+| Documento | Escopo |
+| :--- | :--- |
+| [specs/README.md](./specs/README.md) | Especificações de feature (`docs/specs/<feature>.md`): frontmatter, triagem das 5 perguntas de risco, contrato, ciclo de status. |
+| [specs/TEMPLATE.md](./specs/TEMPLATE.md) | Template de spec: escopo, contratos/erros, regras, bordas, STRIDE (risco alto), integração, critérios de aceite. |
+| [ux/README.md](./ux/README.md) | Documentos de UX (`docs/ux/<feature>.md`) — obrigatórios quando a spec tem `area: frontend`. |
+| [ux/TEMPLATE.md](./ux/TEMPLATE.md) | Template de UX em 7 seções: fluxo, Design System, matriz de estados, microcopy, WCAG 2.2 AA, responsividade, riscos. |
+| [reviews/README.md](./reviews/README.md) | Reviews do `@sec` (`docs/reviews/<feature>-review.md`): veredito, rodadas, checks determinísticos, LGPD, STRIDE. |
+| [reviews/TEMPLATE.md](./reviews/TEMPLATE.md) | Template de review: frontmatter `verdict`/`rounds`/`checks` + seções obrigatórias. |
+| [release-paths.txt](./release-paths.txt) | Allowlist de caminhos do GATE 2 para PRs docs-only (`docs/**` + `CHANGELOG.md`). |
+
 ## Política de Changelog e Releases
 
 O histórico curado do CMS vive em [`../CHANGELOG.md`](../CHANGELOG.md), no formato [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/) e [Versionamento Semântico](https://semver.org/lang/pt-BR/) no esquema **`v0.y.z`** enquanto o CMS estiver em beta.
