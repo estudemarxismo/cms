@@ -254,7 +254,9 @@ export function resolveEncryptionKey(raw) {
  *
  * O `authTagLength` é declarado explicitamente (16 bytes) — exigência da regra
  * Semgrep `javascript.node-crypto.security.gcm-no-tag-length`: sem ele o Node
- * aceitaria uma auth tag de qualquer tamanho no `setAuthTag` do lado da leitura.
+ * inferiria o tamanho da auth tag a partir do `setAuthTag`, aceitando tag de
+ * tamanho diferente de 16 caso o formato evolua (o leitor fatia sempre `TAG_LEN`
+ * bytes, então o formato atual não é afetado).
  * O layout (`magic || iv || tag || ciphertext`, tag de 16 bytes) **não muda**,
  * então snapshots antigos continuam legíveis.
  *
@@ -274,9 +276,10 @@ export function encryptBuffer(plain, key) {
 /**
  * Decifra um buffer no formato do script e valida o auth tag (GCM).
  *
- * O `authTagLength` (16 bytes) é obrigatório: fixa o tamanho esperado da tag, de
- * modo que um artefato com tag truncada (ataque de encurtamento de tag GCM) é
- * rejeitado — sem ele, o Node inferiria o tamanho a partir do `setAuthTag`.
+ * O `authTagLength` (16 bytes) fixa o tamanho esperado da tag: o guard de tamanho
+ * mínimo e o `slice` fixo de `TAG_LEN` bytes já rejeitavam tag truncada (ataque de
+ * encurtamento de tag GCM); a opção impede que o leitor aceite tag de tamanho
+ * diferente de 16 caso o formato evolua.
  *
  * @param {Buffer} payload
  * @param {Buffer} key 32 bytes.
