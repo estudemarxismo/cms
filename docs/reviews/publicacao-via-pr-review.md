@@ -37,7 +37,7 @@ Executados no worktree isolado `t_90ed5f30`, branch `docs/reviews-onda2-t_90ed5f
 | :--- | :--- | :--- | :--- |
 | Testes | `npm test` · vitest `4.0.15` | `exit 0 · 79 arquivos / 595 testes passed` | `f930896` |
 | Lint | `npm run lint` · eslint `9.39.5` | `exit 0 · 0 erros / 35 warnings` | `f930896` |
-| Markdown | `npx -y markdownlint-cli2@0.24.2` | `exit 0 · 49 arquivos · 0 issues` | `f930896` |
+| Markdown | `npx -y markdownlint-cli2@0.24.2` | `exit 0 · 51 arquivos · 0 issues` | `f930896` |
 | Semgrep | — | `N/A — não instrumentado no repo (card t_f0e171f1)` | `f930896` |
 | Trivy | — | `N/A — não instrumentado no repo (card t_f0e171f1)` | `f930896` |
 | Gitleaks | — | `N/A — sem job no CI (card t_aa477665)` | `f930896` |
