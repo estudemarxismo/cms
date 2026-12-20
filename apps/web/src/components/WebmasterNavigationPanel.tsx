@@ -28,13 +28,13 @@ interface PublishOutcome {
  * portal e oferece **pré-visualização** do cabeçalho (desktop/mobile) antes de
  * **publicar via Pull Request** (gera `src/data/navigation.ts` no repo `site`).
  *
- * @param props.canManage Quando falso, o painel não é renderizado (RBAC defensivo na UI).
+ * @param props.canManage Quando falso (default, fail-closed), o painel não é renderizado (RBAC defensivo na UI).
  * @param props.isActive Quando falso (aba oculta no keep-alive), fecha as confirmações
  *   pendentes para o `InlineConfirm` não capturar `Esc` fora da aba ativa (UX U2).
  * @returns O painel do editor de navegação, ou `null` sem permissão.
  */
 export function WebmasterNavigationPanel({
-  canManage = true,
+  canManage = false,
   isActive,
 }: {
   canManage?: boolean;
@@ -70,8 +70,10 @@ export function WebmasterNavigationPanel({
   }, []);
 
   useEffect(() => {
+    // Default fail-closed (N-2): sem permissão o painel não renderiza e não faz GET.
+    if (!canManage) return;
     void load();
-  }, [load]);
+  }, [canManage, load]);
 
   // U2 (keep-alive, issue #153): aba oculta fecha a confirmação pendente — o
   // `InlineConfirm` ouve `keydown` no `document` e capturaria `Esc` à distância.

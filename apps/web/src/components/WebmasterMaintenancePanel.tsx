@@ -232,13 +232,13 @@ function MaintenanceConfirmBanner({
  * - Feedback por Toast (sucesso/erro) + banner de erro persistente e acionável em 502/503.
  * - Só renderiza para quem pode gerenciar o webmaster (o backend também bloqueia por papel).
  *
- * @param props.canManage Quando falso, o painel não é renderizado (RBAC defensivo na UI).
+ * @param props.canManage Quando falso (default, fail-closed), o painel não é renderizado (RBAC defensivo na UI).
  * @param props.isActive Quando falso (aba oculta no keep-alive), fecha as confirmações
  *   pendentes para o `InlineConfirm` não capturar `Esc` fora da aba ativa (UX U2).
  * @returns O painel de manutenção, ou `null` sem permissão.
  */
 export function WebmasterMaintenancePanel({
-  canManage = true,
+  canManage = false,
   isActive,
 }: {
   canManage?: boolean;
@@ -274,8 +274,10 @@ export function WebmasterMaintenancePanel({
   }, []);
 
   useEffect(() => {
+    // Default fail-closed (N-2): sem permissão o painel não renderiza e não faz GET.
+    if (!canManage) return;
     void load();
-  }, [load]);
+  }, [canManage, load]);
 
   // U2 (keep-alive, issue #153): aba oculta fecha a confirmação pendente — o
   // `InlineConfirm` ouve `keydown` no `document` e capturaria `Esc` à distância.
