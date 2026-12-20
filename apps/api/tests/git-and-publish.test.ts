@@ -180,7 +180,7 @@ describe('Fase 1.3 & 1.4 — Clone Git local, validação Zod, GitHub App e aber
           status: 'publicado',
           licenca: 'CC BY-SA 4.0',
           fonte_nome: 'Redação Estude Marxismo',
-          // D1 (ADR-0016 §7.1): o escritor não atesta direitos; o webmaster
+          // D1 (ADR-0016 §8): o escritor não atesta direitos; o webmaster
           // carimba a revisão antes do publish (PATCH abaixo).
           revisao_direitos_autorais: false,
         },
@@ -189,7 +189,7 @@ describe('Fase 1.3 & 1.4 — Clone Git local, validação Zod, GitHub App e aber
       expect(createDraftRes.status).toBe(201);
       const { draft } = (await createDraftRes.json()) as { draft: Draft };
 
-      // 4.1. Webmaster atesta a revisão de direitos autorais (D1 — ADR-0016 §7.1)
+      // 4.1. Webmaster atesta a revisão de direitos autorais (D1 — ADR-0016 §8)
       const attestRes = await req(`/api/drafts/${draft.id}`, TEST_EMAILS.webmaster, 'PATCH', {
         payload: {
           termo: 'Mais-valia',

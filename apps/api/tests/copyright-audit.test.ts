@@ -468,7 +468,7 @@ describe('Issue #52 — regras de contrato aplicadas no publish (serializeConten
   });
 });
 
-describe('Issue #52 / D1 — atestação da revisão de direitos por papel (ADR-0016 §7.1)', () => {
+describe('Issue #52 / D1 — atestação da revisão de direitos por papel (ADR-0016 §8)', () => {
   const ESCRITOR = 'escritor@estudemarxismo.test';
   const REVISOR = 'revisor@estudemarxismo.test';
 

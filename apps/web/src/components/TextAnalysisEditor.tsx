@@ -424,7 +424,7 @@ export function TextAnalysisEditor({
   // Publicar via PR: revisor/webmaster em `in_review` (novo PR) ou `pr_open`
   // (atualização idempotente) — espelha `canPublishViaPullRequest` do backend.
   const canPublishViaPr = !isVirtualDraft && canPublishDraftViaPr(currentUser, draft);
-  // Issue #52 / D1 (ADR-0016 §7.1) — a revisão de direitos é ATESTADA por quem
+  // Issue #52 / D1 (ADR-0016 §8) — a revisão de direitos é ATESTADA por quem
   // revisa/publica (`revisor`/`webmaster`). O `escritor` declara a proveniência
   // (fonte, créditos, obra de terceiros), mas não marca o carimbo: o backend
   // responde 403 `FORBIDDEN_COPYRIGHT_REVIEW` e o campo fica somente leitura.

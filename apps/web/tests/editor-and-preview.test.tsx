@@ -50,7 +50,7 @@ const writer: User = {
   updatedAt: '2026-12-15T00:00:00Z',
 };
 
-/** Papel que atesta a revisão de direitos autorais (D1 — ADR-0016 §7.1). */
+/** Papel que atesta a revisão de direitos autorais (D1 — ADR-0016 §8). */
 const publisher: User = {
   id: 'u-wm',
   email: 'webmaster@estudemarxismo.test',
@@ -191,7 +191,7 @@ describe('Conceito 3 (Issues #8, #9, #19 e #20) — Estúdio Modular 50/50, Abas
       <ToastProvider>
         <TextAnalysisEditor
           draft={baseDraft}
-          // D1 (ADR-0016 §7.1): a confirmação de direitos é ato de revisor/
+          // D1 (ADR-0016 §8): a confirmação de direitos é ato de revisor/
           // webmaster — o fluxo de save com Ctrl+Enter usa o papel que atesta.
           currentUser={publisher}
           onBack={vi.fn()}

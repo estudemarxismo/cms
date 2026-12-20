@@ -80,7 +80,7 @@ function createHarness() {
     expect(res.status).toBe(201);
   };
 
-  // D1 (ADR-0016 §7.1): o carimbo de direitos autorais é ato de revisor/webmaster.
+  // D1 (ADR-0016 §8): o carimbo de direitos autorais é ato de revisor/webmaster.
   // O rascunho do escritor nasce com o campo desmarcado e quem publica o atesta.
   const glossarioPayload = {
     termo: 'Mais-valia',

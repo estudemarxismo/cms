@@ -803,7 +803,7 @@ apenas *cita* o MIA era classificável como acervo MIA).
   **responsável + data** (preservados em reconfirmações; limpos ao desmarcar), com
   `audit_logs` na ação `draft.copyright_reviewed`. Helpers puros:
   `resolveCopyrightAuditFields` e `normalizeFonteOrigemCms`.
-- **Atestação por papel (decisão D1 — `adr-0016` §7.1).** O carimbo
+- **Atestação por papel (decisão D1 — `adr-0016` §8).** O carimbo
   `copyright_reviewed_by` é ato do **papel de publicação**: `POST`/`PATCH /api/drafts`
   respondem **`403 FORBIDDEN_COPYRIGHT_REVIEW`** quando um `escritor` tenta levar
   `revisao_direitos_autorais` de `false` para `true` (`canAttestCopyrightReview` em

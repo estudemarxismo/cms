@@ -58,7 +58,7 @@ export const COPYRIGHT_REVIEWED_ACTION = 'draft.copyright_reviewed';
 
 /**
  * Papéis que podem **atestar** a revisão de direitos autorais (Issue #52 / D1 —
- * ADR-0016 §7.1). O `escritor` declara a proveniência (`fonte_origem`, créditos,
+ * ADR-0016 §8). O `escritor` declara a proveniência (`fonte_origem`, créditos,
  * `obra_terceiros`), mas não carimba `copyright_reviewed_by` com o próprio nome:
  * a atestação é ato de quem revisa e publica (`revisor`/`webmaster` — ver
  * `publish.ts`, `requireRole('revisor', 'webmaster')`). Sem isso, o autor
@@ -288,7 +288,7 @@ export function createDraftsRouter(db: CmsDatabase) {
     const now = new Date().toISOString();
     const payload = parsed.data.payload;
 
-    // Issue #52 / D1 (ADR-0016 §7.1) — o carimbo de revisão de direitos nasce com
+    // Issue #52 / D1 (ADR-0016 §8) — o carimbo de revisão de direitos nasce com
     // o papel de publicação. `escritor` pode declarar a origem/créditos, mas não
     // atestar a revisão em nome próprio (auto-declaração sem segundo revisor).
     if (payload.revisao_direitos_autorais === true && !canAttestCopyrightReview(user.role)) {
@@ -835,7 +835,7 @@ export function createDraftsRouter(db: CmsDatabase) {
       const nextBodyMdx = parsed.data.bodyMdx ?? record.revision.bodyMdx;
       const nextTitle = parsed.data.title ?? record.revision.title;
 
-      // Issue #52 / D1 (ADR-0016 §7.1) — guarda de papel na TRANSIÇÃO
+      // Issue #52 / D1 (ADR-0016 §8) — guarda de papel na TRANSIÇÃO
       // `false → true` do carimbo de direitos. Um `escritor` continua podendo
       // salvar um rascunho já atestado por revisor/webmaster (o carimbo é
       // preservado — B12), mas não pode criar a atestação em nome próprio.
