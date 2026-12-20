@@ -80,7 +80,7 @@ Antes de qualquer ação relevante (feature, refactor amplo, mudança de process
 - `[BLOQUEANTE]` e `[ALTO]` sempre voltam ao `@dev`; `[MÉDIO]` e `[SUGESTÃO]` só viram pendência com id de card. Segredo em claro é `[BLOQUEANTE]` independente do risco (rotação + card `@infra`). **Circuit Breaker:** três rodadas `REPROVADO` na mesma feature ⇒ escala ao PO.
 - `risco_efetivo: alto` ⇒ seção STRIDE completa no review; o checklist LGPD (7 itens, com `N/A` explícito) é sempre preenchido.
 - PR: branch `feat/issue-<N>-<slug>` (correção: `fix/issue-<N>-<slug>`), corpo pelo `.github/pull_request_template.md`, linha `Closes #N`, revisão do `@sec` no range revisado.
-- Merge: **squash-only**, autorizado pelo PO. A organização está no plano free (sem ruleset/branch protection), então o gate é **procedural**: CI obrigatório verde + revisão + alerta de push sem PR na `main`.
+- Merge: **squash-only**, autorizado pelo PO. Este repositório é **privado** e a organização está no plano free: a API de rulesets responde **`403`** (`Upgrade to GitHub Pro…`), então aqui o gate é **procedural**: CI obrigatório verde + revisão do `@sec` + alerta de push sem PR na `main`. Os irmãos **públicos** `estudemarxismo/site` e `estudemarxismo/schemas` têm o ruleset `protege-main` **ativo** (PR obrigatório + checks obrigatórios) — não presuma o mesmo bloqueio neste repositório, e não presuma gate procedural lá.
 - Provas do GATE 2: allowlist `docs/release-paths.txt` (PR com todos os arquivos dentro dela é docs-only e segue o GATE 2 reduzido, só com lint de Markdown — `AGENTS.md` e `README.md` da raiz estão **fora** da allowlist); identidade de árvore para o squash; tag anotada no SHA aprovado (release); cross-repo = 2 reviews (produtor e consumidor) e pin no range revisado.
 - Alterações triviais (`docs`, `chore`, `ci`, `test`, `style`) dispensam spec, mas ainda passam por branch + PR + checks. **Hotfix de incidente:** registra a linha no `CHANGELOG.md` na hora e gera a retro-spec (`status: implementado`) em seguida.
 
@@ -134,7 +134,7 @@ npm run check:bundle      # orçamento de bundle 450/140 kB
 npm run test:e2e          # Playwright + axe-core
 ```
 
-Dev local: `npm run dev:api` (http://localhost:3000; `DEV_AUTH_EMAIL` habilita o login dev) e `npm run dev:web` (http://localhost:5173, proxy `/api` → `:3000`). Outros scripts: `test:mutation`, `loc:report`, `backup`, `restore`.
+Dev local: `npm run dev:api` (<http://localhost:3000>; `DEV_AUTH_EMAIL` habilita o login dev) e `npm run dev:web` (<http://localhost:5173>, proxy `/api` → `:3000`). Outros scripts: `test:mutation`, `loc:report`, `backup`, `restore`.
 
 ```text
 apps/api/   Hono + node:sqlite + Drizzle + motor Git/GitHub App; migrations em apps/api/src/db/migrations/
