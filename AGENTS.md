@@ -1,268 +1,178 @@
-# Guia de Orientação para Agentes de IA — Estude Marxismo (`AGENTS.md`)
+# AGENTS.md — Estude Marxismo · CMS (`estudemarxismo/cms`)
 
-Este documento orienta qualquer agente de IA (Antigravity, Claude Code, Codex, Cursor, Copilot ou chat assistido) a entender o ecossistema **Estude Marxismo**, seguir as regras inegociáveis do projeto e executar **Issues** com consistência arquitetural, visual e operacional.
+Regras para qualquer agente de IA (Hermes, Claude Code, Codex, Cursor, Copilot ou chat assistido) que atue neste repositório. **Metodologia v2**, adotada em 20/12/2026 (plano de adequação v2, decisões D2–D11). Este documento substitui integralmente a versão anterior do `AGENTS.md`.
 
----
+## 1. Ecossistema
 
-## 1. Visão Geral do Ecossistema
+O **Estude Marxismo** (`estudemarxismo.com.br`) é uma plataforma educacional livre, gratuita, sem fins lucrativos, sob licença **CC BY-SA 4.0** e em PT-BR. A organização [`github.com/estudemarxismo`](https://github.com/estudemarxismo) tem **três repositórios**:
 
-O **Estude Marxismo** (`estudemarxismo.com.br`) é uma plataforma educacional livre, gratuita, sem fins lucrativos e sob licença **CC BY-SA 4.0**, dedicada ao estudo do Marxismo em língua portuguesa (**PT-BR** primeiro, com base preparada para **ES** e **EN**).
-
-A organização no GitHub é [`github.com/estudemarxismo`](https://github.com/estudemarxismo) e possui **dois repositórios integrados**, gerenciados em um único **Kanban (Project `#1`)**:
-
-| Repositório | Domínio / Função | Stack Principal | Hospedagem |
+| Repositório | Domínio | Stack | Deploy |
 | :--- | :--- | :--- | :--- |
-| **`estudemarxismo/cms`** | Painel editorial e administrativo (`central.estudemarxismo.com.br` / `admin.estudemarxismo.com.br`) | Monorepo npm workspaces: `apps/web` (**React 19 + Vite + Tailwind CSS 4**), `apps/api` (**Node.js 24/26 + Hono + `node:sqlite` + Drizzle ORM**), `packages/shared` (**Zod**) | Docker / Coolify + Cloudflare Tunnel + **Cloudflare Access (Zero Trust)** |
-| **`estudemarxismo/site`** | Portal público estático (`estudemarxismo.com.br`) | **Astro 7.4 + React 19.3 (Islands) + Tailwind CSS 4.3 + TypeScript 6.0 + Pagefind** | **Cloudflare Workers (Static Assets)** |
+| `estudemarxismo/cms` (este) | painel editorial e administrativo (`central.estudemarxismo.com.br`) | monorepo npm workspaces: `apps/api` (Node 24/26, Hono, `node:sqlite`, Drizzle, Zod) + `apps/web` (React 19, Vite, Tailwind CSS 4) | Docker/Coolify + Cloudflare Tunnel + Cloudflare Access (Zero Trust) |
+| `estudemarxismo/site` | portal público (`estudemarxismo.com.br`) | Astro 7.4, React 19 (islands), Tailwind CSS 4, Pagefind | Cloudflare Workers (Static Assets) |
+| `estudemarxismo/schemas` | pacote `@estudemarxismo/shared`: schemas Zod e contratos de API compartilhados | TypeScript, Zod `peerDependency` 4.6.7, Vitest | GitHub Packages (`npm.pkg.github.com`) |
 
-### Como os dois repositórios se conectam
+Os demais repositórios do ecossistema têm o próprio `AGENTS.md`; no workspace local, o `AGENTS.md` da raiz aponta para os três.
 
-1. Escritores, revisores e webmasters criam e revisam rascunhos no **`cms`** (persistidos no SQLite).
-2. Ao aprovar/publicar, o backend do **`cms`** serializa o conteúdo (`.mdx`, `.md`, `.json`), valida contra `packages/shared/src/site-schemas.ts` (espelho dos schemas Zod do `site`), cria um `git worktree` isolado a partir do clone local de `estudemarxismo/site` e abre/atualiza um **Pull Request via GitHub App**.
-3. O merge do PR no **`site`** dispara o deploy estático automático na Cloudflare.
+### Contrato entre repos — por versão publicada
 
----
+- `@estudemarxismo/shared` é a **fonte única** de schemas de conteúdo, papéis (`escritor`, `revisor`, `webmaster`), tipos de mídia e contratos de API. Cópia de schema em consumidor é proibida.
+- Mudança de contrato **começa em `estudemarxismo/schemas`**: PR → review → release (`vX.Y.Z` em tag anotada no SHA aprovado da `main` → `release.yml` → GitHub Packages) → bump do pin **exato** nos consumidores (`apps/api/package.json` e `apps/web/package.json` aqui; `site/package.json` lá) dentro do range revisado.
+- O ledger canônico das versões publicadas (versão → tag → SHA → issue) é `RELEASES.md` no repositório `schemas`; o pin vigente de cada consumidor está no respectivo `package.json`.
+- Guard: `scripts/check-shared-pin.mjs` (CI) compara os pins dos dois consumidores e falha em drift.
+- Publicação de conteúdo: o CMS serializa o rascunho (`.mdx`/`.md`/`.json`), valida contra o shared, cria um `git worktree` isolado do clone local do `site` e abre/atualiza um **PR via GitHub App**; o merge no `site` dispara o deploy.
 
-## 2. Leitura Obrigatória Antes de Qualquer Tarefa
+### Leitura mínima (documentação viva)
 
-**Regra de documentação viva:** antes de implementar novas funcionalidades, recursos ou refatorações, leia os documentos consolidados no repositório para garantir aderência às decisões já tomadas.
+- [docs/README.md](./docs/README.md) — índice geral da documentação.
+- [docs/arquitetura-cms.md](./docs/arquitetura-cms.md) — arquitetura, auth, fluxo Git/PR, infraestrutura.
+- [docs/modelagem-dados-der.md](./docs/modelagem-dados-der.md) — modelo relacional (SQLite/Drizzle).
+- [docs/padroes-componentes-e-decisoes.md](./docs/padroes-componentes-e-decisoes.md) e [docs/auditoria-ux-formularios.md](./docs/auditoria-ux-formularios.md) — primitivos de formulário e decisões de UX.
+- [docs/identidade-visual-estudio-modular.md](./docs/identidade-visual-estudio-modular.md) — identidade visual do CMS.
+- [docs/adr/README.md](./docs/adr/README.md) — índice de ADRs.
+- [docs/runbooks/](./docs/runbooks) e [docs/runbook-observabilidade.md](./docs/runbook-observabilidade.md) — operação (deploy/rollback, backup/restore, incidentes, GitHub App, rotação de segredos, manutenção).
 
-### No repositório `estudemarxismo/cms` (`docs/`)
-- [`docs/README.md`](./docs/README.md) — índice geral da documentação do CMS.
-- [`docs/arquitetura-cms.md`](./docs/arquitetura-cms.md) — arquitetura, stack, autenticação, Git/PR e infraestrutura.
-- [`docs/modelagem-dados-der.md`](./docs/modelagem-dados-der.md) — modelagem relacional (DER), tabelas, chaves e relacionamentos no SQLite/Drizzle.
-- [`docs/identidade-visual-estudio-modular.md`](./docs/identidade-visual-estudio-modular.md) — identidade visual do CMS (*Estúdio Modular* / Conceito 3).
-- [`docs/auditoria-ux-formularios.md`](./docs/auditoria-ux-formularios.md) — diretrizes de UX de formulários, acessibilidade e validação.
-- [`docs/padroes-componentes-e-decisoes.md`](./docs/padroes-componentes-e-decisoes.md) — inventário de `components/forms/*` e decisões consolidadas de fluxo, teclado (`Esc`), salvamento e autenticação.
+## 2. Roster e pipeline
 
-### No repositório `estudemarxismo/site` (`docs/`)
-- `docs/PRD_PRODUTO.md` — requisitos de produto e público-alvo.
-- `docs/DESIGN_DIRECTION.md` e `docs/design-tokens.json` — identidade visual *Atlas Dialético* (3 temas: Claro, Sépia, Escuro; tipografia; tokens WCAG 2.2 AA).
-- `docs/POLITICA_VERSOES_SEGURANCA.md` — política de versões LTS/pinagem/cooldowns e **Seção 9 (Direitos Autorais — Lei nº 9.610/1998 & MIA)**.
-- `CONTRIBUTING.md` — estrutura das coleções em `src/content/` e regras editoriais.
+**@maestro** (orquestrador, não executa) e cinco especialistas:
 
----
+| Perfil | Entrega | Artefato |
+| :--- | :--- | :--- |
+| `@arq` | spec técnica, ADR, contrato | `docs/specs/<feature>.md`, `docs/adr/adr-NNNN-<slug>.md` |
+| `@ui-ux` | UX da feature (se `area: frontend`) e Design System | `docs/ux/<feature>.md` |
+| `@dev` | implementação com TDD | código + testes no mesmo PR |
+| `@sec` | review independente (AppSec + QA) | `docs/reviews/<feature>-review.md` |
+| `@documentador` | documentos e release (README, `.env.example`, CHANGELOG, status de ADR, Autodoc) | commits `docs(...)` |
+| `@infra` | CI/CD, segredos, governança do GitHub | workflows, settings, runbooks de infra |
 
-## 3. Regras Inegociáveis de Trabalho (Guardrails)
+Perfis extintos: `fe`, `be`, `tl`, `pm`, `qa` (QA absorvido pelo `@sec`).
 
-Todo agente atuando neste projeto **deve seguir sem exceção**:
+Pipeline, nesta ordem:
 
-1. **Documentação viva no repositório:** toda nova decisão global de arquitetura, modelagem de dados (DER/schemas), UX/UI ou padrão de reaproveitamento de componentes deve ser persistida e atualizada em `docs/` (no CMS) ou `docs/` (no Site) — nunca apenas no histórico da conversa.
-2. **Padronização e reaproveitamento de componentes (UI/UX):**
-   - Mantenha consistência visual e comportamental entre telas equivalentes (tabelas, listas, cards, filtros, confirmações inline, barras de ações).
-   - No CMS, **sempre reutilize** os primitivos de `apps/web/src/components/forms/`:
-     `FormField`, `RequiredFieldsLegend`, `ValidationSummary`, `SegmentedRadioGroup`, `AutocompleteInput`, `TagAutocompleteField`, `InlineConfirm`, `RejectReasonPanel` e `FilterBar`.
-   - Se um padrão aparecer em mais de um lugar, extraia e reutilize — evite duplicação e divergência de interface.
-3. **Preservação estrita de escopo:**
-   - **NUNCA** remova uma funcionalidade existente sem solicitação explícita do autor.
-   - **NUNCA** modifique código ou funcionalidade que não esteja diretamente relacionada à Issue/solicitação atual.
-   - **NUNCA** delete arquivos ou pastas não rastreados sem confirmação explícita.
-4. **Qualidade obrigatória (`Lint` e verificações):**
-   - **Sempre execute `npm run lint`** antes de considerar qualquer tarefa concluída.
-   - Além do lint, rode a suíte completa de verificação (`typecheck`/`check`, `test` e `build`) antes de entregar para revisão.
-5. **Rastreabilidade no GitHub e Kanban:**
-   - Toda alteração, melhoria ou correção solicitada deve estar vinculada a uma **Issue** no repositório correspondente (`estudemarxismo/cms` ou `estudemarxismo/site`) e sincronizada no **Project `#1`**.
-   - Todos os commits devem referenciar o número da Issue (ex.: `(#34)` ou `(closes #10)`).
-   - **NUNCA** faça commit, push ou feche uma Issue antes da validação manual e aprovação explícita do autor (exceto quando o autor autorizar diretamente).
-6. **Roteiro de validação manual obrigatório (Issues):**
-   - Ao concluir a implementação de uma Issue, inclua na resposta um passo a passo objetivo e prático (comandos/URLs para subir o ambiente, ações exatas na UI/API e resultado esperado) para que o autor valide antes de aprovar o commit.
-7. **Autoavaliação e transparência em toda resposta final:**
-   - Inclua um **Accuracy Score (0–100)** avaliando o alinhamento com o pedido original (se `< 100`, liste exatamente o que falta para atingir 100).
-   - Inclua uma seção curta confirmando **quais regras foram consideradas e aplicadas**.
-   - Quando a ferramenta permitir troca de modelo, faça uma **indicação prévia de modelo (custo-benefício)** para a próxima tarefa:
-     - **Modelo leve/rápido (ex.: Gemini 4 Hydrogen):** tarefas diretas, scripts curtos, ajustes de HTML/CSS, testes unitários, dúvidas rápidas e pequenas correções em 1 arquivo.
-     - **Modelo intermediário (ex.: Gemini 4 Neon):** novas funcionalidades multi-arquivo, integrações de API, depuração de bugs que o modelo leve não resolveu e refatorações médias.
-     - **Modelo de topo (ex.: Gemini 4 Carbon):** decisões complexas de arquitetura, bugs persistentes em loop ou reescritas grandes de código crítico.
-8. **Direitos Autorais e Segurança:**
-   - **CMS Auth (`#35`):** nenhum conteúdo interno pode ser renderizado sem sessão autenticada; respostas `401` ou `403` (`USER_INACTIVE` / `USER_NOT_PROVISIONED`) devem limpar a sessão via `onAuthFailure` e redirecionar para `/login`.
-   - **Conteúdo editorial:** textos integrais somente em Domínio Público ou `CC BY-SA` do MIA com atribuição completa (`fonte_nome`, `fonte_url`, `tradutores`, `transcritores_mia`, `licenca`, `revisao_direitos_autorais: true`). Obras sob copyright de terceiros entram apenas como guia autoral (`tipo: 'guia'`).
-9. **Versionamento a cada commit (Semver):** todo commit de mudança bumpa a versão (feat→minor, fix/perf/refactor→patch, breaking→major — em 0.x, minor; docs/chore/ci/test/style sem bump), no **mesmo commit** da mudança.
+```text
+@arq (spec; ADR se decisão global)
+  → @ui-ux (docs/ux, se area: frontend)
+  → GATE 1 (PO aprova spec + UX)
+  → @dev (TDD: RED → GREEN → REFACTOR)
+  → @sec (docs/reviews/<feature>-review.md; veredito APROVADO/REPROVADO)
+  → @documentador (docs sincronizadas, status de ADR, Autodoc, CHANGELOG)
+  → GATE 2 (PO autoriza; merge squash do PR)
+```
 
----
+O `@documentador` entra **depois** do `@sec` aprovar e **antes** do GATE 2, e só altera arquivos de documentação.
 
-## 4. Decisões Consolidadas de UX/UI e Armadilhas a Evitar (CMS)
+## 3. Gates
 
-Antes de mexer no frontend ou nos schemas do CMS, respeite estas decisões já validadas em QA (`#31`, `#34`, `#35`):
+### G0 — Plano
 
-- **Botão único de criação (`+ Novo Conteúdo`):** não criar botões separados por tipo no cabeçalho/home; a seleção de **Tipo de conteúdo** (`Texto Clássico` | `Análise & Dossiê`) e **Formato da Análise** acontece dentro da tela de criação.
-- **Criação preguiçosa (*Lazy Draft*):** abrir `+ Novo Conteúdo` ou editar um item do acervo cria um rascunho virtual em memória (`virtual:...`). **Não** chamar `POST /api/drafts` até o usuário clicar explicitamente em salvar.
-- **Salvamento estritamente manual (sem autosave):** o editor não faz autosave por debounce nem salva ao trocar de menu; salvar é bloqueado se houver campos obrigatórios vazios ou `revisao_direitos_autorais` desmarcado. Sair com alterações pendentes abre confirmação inline de descarte.
-- **Hierarquia da tecla `Escape`:** `Esc` fecha primeiro o overlay mais interno (`RichMdxEditor`, popover de `MdxPreview`, `InlineConfirm`, `RejectReasonPanel`, histórico). Sem overlays abertos, `Esc` aciona o fechamento do editor e volta à listagem (ou abre confirmação de descarte se houver alterações). Fechar qualquer helper do `RichMdxEditor` limpa seus campos e erros.
-- **Autocomplete sem remoção acidental:** em `TagAutocompleteField` (Autores, Tradutores, Transcritores, Tags), `Backspace` no campo vazio **não** remove chips; remoção ocorre apenas pelo botão `×`. Buscas em autocomplete ignoram acentos e maiúsculas/minúsculas.
-- **Mensagens amigáveis vs. contratos de schema:** na UI, nunca exibir nomes crus de campo (ex.: traduzir `fonte_url` para `URL da Fonte`). **Atenção:** não altere as strings cruas de `packages/shared/src/site-schemas.ts` sem verificar `packages/shared/tests/schemas.test.ts` — faça o mapeamento amigável na camada de UI.
+Antes de qualquer ação relevante (feature, refactor amplo, mudança de processo/infra, comando destrutivo), apresente um plano curto — passos, riscos, mitigação — e aguarde aprovação do PO. Nada destrutivo (apagar arquivos, `reset`, force-push, migração destrutiva) sem confirmação explícita.
 
----
+### GATE 1 — Spec + UX
 
-## 5. Fluxo de Trabalho Padrão em Issues
+- Entrada: `docs/specs/<feature>.md` com frontmatter completo (`feature`, `status`, `area`, `risco_provisorio`, `risco_efetivo`, `triagem.*`, `contrato`, `adr`, `issue`, `branch`, `data`) e triagem das cinco perguntas: **muda auth? trata PII/menor? muda contrato cross-repo? mexe em dinheiro? migração destrutiva?** Qualquer `true` ⇒ `risco_provisorio: alto` ⇒ STRIDE completo.
+- Se `area: frontend`: `docs/ux/<feature>.md` aprovado junto com a spec.
+- Efeito: `status: draft → aprovado` (escopo congelado). Sem GATE 1 não começa código de produção.
+- Escopo mudou depois de aprovado? A spec volta para `draft`, com nova rodada no GATE 1.
 
-Siga este ciclo de ponta a ponta ao trabalhar em qualquer Issue:
+### GATE 2 — Review + merge squash
 
-### Passo 1 — Entender a Issue e o Contexto
-1. Leia a descrição e comentários da Issue:
-   ```bash
-   gh issue view <NUMERO> -R estudemarxismo/cms --comments
-   ```
-2. Leia os arquivos relevantes em `docs/` (ou `docs/` no site).
-3. Verifique se o working tree está limpo (`git status`) e se a Issue possui a label `acao-manual` (credenciais, DNS, Cloudflare, etc. que exigem intervenção do autor).
+- Entrada: `docs/reviews/<feature>-review.md` com `verdict: APROVADO` (`bloqueante: 0`, `alto: 0`, nenhum check `FAIL`), `range` congelado `<base>..<head>` em SHAs completos e checks determinísticos colados (comando · versão · exit code · contagem · SHA): testes, lint, **Semgrep, Trivy, Gitleaks**. Check ainda não instrumentado no repo é registrado como `N/A — não instrumentado (card t_XXXXXXXX)`; nunca `PASS` inventado.
+- `[BLOQUEANTE]` e `[ALTO]` sempre voltam ao `@dev`; `[MÉDIO]` e `[SUGESTÃO]` só viram pendência com id de card. Segredo em claro é `[BLOQUEANTE]` independente do risco (rotação + card `@infra`). **Circuit Breaker:** três rodadas `REPROVADO` na mesma feature ⇒ escala ao PO.
+- `risco_efetivo: alto` ⇒ seção STRIDE completa no review; o checklist LGPD (7 itens, com `N/A` explícito) é sempre preenchido.
+- PR: branch `feat/issue-<N>-<slug>` (correção: `fix/issue-<N>-<slug>`), corpo pelo `.github/pull_request_template.md`, linha `Closes #N`, revisão do `@sec` no range revisado.
+- Merge: **squash-only**, autorizado pelo PO. A organização está no plano free (sem ruleset/branch protection), então o gate é **procedural**: CI obrigatório verde + revisão + alerta de push sem PR na `main`.
+- Provas do GATE 2: allowlist `docs/release-paths.txt` (PR com todos os arquivos dentro dela é docs-only e segue o GATE 2 reduzido, só com lint de Markdown — `AGENTS.md` e `README.md` da raiz estão **fora** da allowlist); identidade de árvore para o squash; tag anotada no SHA aprovado (release); cross-repo = 2 reviews (produtor e consumidor) e pin no range revisado.
+- Alterações triviais (`docs`, `chore`, `ci`, `test`, `style`) dispensam spec, mas ainda passam por branch + PR + checks. **Hotfix de incidente:** registra a linha no `CHANGELOG.md` na hora e gera a retro-spec (`status: implementado`) em seguida.
 
-### Passo 2 — Marcar como `In Progress`
-- Atualize o status da Issue para **`In Progress`** no Kanban Project `#1` antes de iniciar a codificação (veja a Seção 7 para os IDs do Project `#1`).
-- Se a tarefa for complexa ou envolver decisões de UX/arquitetura em aberto, apresente um plano conciso e alinhe com o autor antes de editar código.
+## 4. Artefatos obrigatórios por etapa
 
-### Passo 3 — Implementar com Testes
-- Siga a estrutura de módulos existente, reutilize os componentes de `apps/web/src/components/forms/` e mantenha tipos estritos.
-- Sempre adicione ou atualize testes automatizados (`vitest` / `@testing-library/react` / `playwright` quando aplicável) cobrindo o fluxo principal e casos de borda.
-- Se houver nova decisão global de arquitetura, DER ou padrão de componente, atualize o documento correspondente em `docs/`.
+| Etapa | Artefato | Onde | Obrigatório quando |
+| :--- | :--- | :--- | :--- |
+| `@arq` | spec | `docs/specs/<feature>.md` (`docs/specs/TEMPLATE.md`, seções 1–10) | toda feature; retro-spec com `status: implementado` e evidência `path:line` |
+| `@arq` | ADR | `docs/adr/adr-NNNN-<slug>.md` (`docs/adr/TEMPLATE.md`) + índice `docs/adr/README.md` | decisão global/estrutural; status terminal `Aprovado (DD/MM/AAAA)` ou `Superseded by adr-NNNN` |
+| `@ui-ux` | documento de UX | `docs/ux/<feature>.md` (`docs/ux/TEMPLATE.md`, 7 seções) | `area: frontend` |
+| `@dev` | código + testes | `apps/**`, `e2e/**`, no mesmo PR | toda entrega (TDD) |
+| `@sec` | review | `docs/reviews/<feature>-review.md` (`docs/reviews/TEMPLATE.md`) | todo PR que não é docs-only |
+| `@documentador` | docs sincronizadas | `README.md`, `.env.example`, contratos/API, diagramas Mermaid, `CHANGELOG.md`, status de ADR, build do Autodoc | depois do `@sec` APROVADO, antes do GATE 2 |
+| `@infra` | governança | `.github/CODEOWNERS`, `.github/pull_request_template.md`, `docs/release-paths.txt`, workflows | mudança de processo, CI ou segredo |
 
-### Passo 4 — Gate de Verificação Local (Obrigatório)
-Execute todos os checks do repositório antes de reportar:
+- **ADRs** do ecossistema vivem todos em `docs/adr/` deste repositório (inclusive decisões do `@estudemarxismo/shared`, como a ADR-0001 — extração — e a ADR-0018 — release do shared).
+- **`.env.example`** mantém paridade bidirecional com o código: toda variável lida está presente; toda chave presente é reconhecida pelo código. Segredo entra vazio, com comentário de onde obter; variável não sensível entra com o default real.
+- **`CHANGELOG.md`** segue Keep a Changelog: entradas em `[Unreleased]` durante o desenvolvimento, classificadas em `Adicionado`, `Alterado`, `Corrigido`, `Segurança`; a seção da versão é fechada no commit da release.
+- **Autodoc:** build do TypeDoc sem warnings de símbolo público não documentado nem link quebrado (D9; baseline versionado).
 
-**No `estudemarxismo/cms`:**
+## 5. Guardrails herdados
+
+1. **Fonte única.** Schema e contrato compartilhado vivem só em `estudemarxismo/schemas`. Cópia em `apps/**` é proibida; mudança de contrato chega aos consumidores por versão publicada + pin exato.
+2. **ADR imutável.** ADR aprovado não é editado. Mudança de rumo gera **novo** ADR (`Superseded by adr-NNNN`), com rastreabilidade nas três pontas: ADR antigo `superseded-by:`, ADR novo `supersedes:`, lista `adr:` da spec terminando no novo.
+3. **Semver por release (D5).** A versão é bumpada por release/issue, não a cada commit: `feat` → minor, `fix` → patch, breaking → major (em `0.x`, minor); `docs`, `chore`, `ci`, `test`, `style` não bumpam. No `schemas`, release é tag anotada `vX.Y.Z` no SHA aprovado da `main`; release publicada é imutável.
+4. **Higiene de git.** Nunca `git add -A` (ou `git add .`) — stage explícito por arquivo; nunca `--no-verify`; nunca `push --force` (histórico publicado não se reescreve). Commits em Conventional Commits, em pt-BR, referenciando a issue (`(#N)` ou `Closes #N`).
+5. **Nada deletado sem confirmação.** Não remover arquivo, pasta, funcionalidade ou dado sem confirmação explícita do PO; histórico vai para `docs/_archive/` quando o PO autorizar; backup antes de mudança destrutiva.
+6. **Escopo.** Não alterar código fora da issue/spec; não remover funcionalidade existente sem pedido explícito.
+7. **Segredos.** Token, chave ou segredo nunca em código, log, `.env.example` ou URL; `.npmrc` usa `${NODE_AUTH_TOKEN}`. Segredo encontrado é `[BLOQUEANTE]` (rotação + card `@infra`).
+8. **Estáveis/LTS.** Só versões estáveis/LTS (nunca alpha/beta/RC/canary); pin exato (`save-exact=true`, `engine-strict=true`); `zod` 4.6.7 exato.
+9. **Docs vivas.** Toda decisão global (arquitetura, DER, UX/UI, padrão de componente, processo) vira ADR, spec ou doc no repositório — nunca fica só no chat.
+10. **Auth e sessão (`#35`).** Nenhum conteúdo interno é renderizado sem sessão autenticada; resposta `401` ou `403` (`USER_INACTIVE` / `USER_NOT_PROVISIONED`) limpa a sessão via `onAuthFailure` e redireciona para `/login`.
+11. **Direitos autorais.** Texto integral só em domínio público ou `CC BY-SA` do MIA, com atribuição completa (`fonte_nome`, `fonte_url`, `tradutores`, `transcritores_mia`, `licenca`, `revisao_direitos_autorais: true`); obra sob copyright de terceiros entra apenas como guia autoral (`tipo: 'guia'`). Ver Seção 9 de `estudemarxismo-site/docs/POLITICA_VERSOES_SEGURANCA.md`.
+12. **UX/UI do CMS.** Reutilizar os primitivos de `apps/web/src/components/forms/` (`FormField`, `RequiredFieldsLegend`, `ValidationSummary`, `SegmentedRadioGroup`, `AutocompleteInput`, `TagAutocompleteField`, `InlineConfirm`, `RejectReasonPanel`, `FilterBar`) e as decisões de `docs/padroes-componentes-e-decisoes.md` (botão único `+ Novo Conteúdo`, *lazy draft*, salvamento manual sem autosave, hierarquia do `Esc`, autocomplete sem remoção acidental). O `@ui-ux` aprova mudança de padrão; o `@dev` não inventa microcopy.
+
+## 6. Comandos (este repo)
+
+Node conforme `.node-version` (`engines`: `^24.11.0 || ^26.0.0`). `npm ci` exige `NODE_AUTH_TOKEN` com `read:packages` (registry `@estudemarxismo` no GitHub Packages).
+
 ```bash
-npm run lint
+npm ci
+npm run lint              # eslint
+npm run lint:md           # markdownlint-cli2 (npx pinado; hoje ignora AGENTS.md no config)
+npm run check:exports-doc # TSDoc em 100% dos exports públicos
 npm run typecheck
-npm test
+npm run typecheck:e2e
+npm run test              # vitest run (api + web)
+npm run test:coverage
 npm run build
+npm run check:bundle      # orçamento de bundle 450/140 kB
+npm run test:e2e          # Playwright + axe-core
 ```
 
-**No `estudemarxismo/site`:**
-```bash
-npm run lint
-npm run check
-npm test
-npm run build
-# Quando alterar UI/navegação crítica:
-npm run test:e2e
-```
+Dev local: `npm run dev:api` (http://localhost:3000; `DEV_AUTH_EMAIL` habilita o login dev) e `npm run dev:web` (http://localhost:5173, proxy `/api` → `:3000`). Outros scripts: `test:mutation`, `loc:report`, `backup`, `restore`.
 
-### Passo 5 — Colocar em `In Review` e Entregar Roteiro de Validação
-1. Comente na Issue resumindo o que foi implementado e o resultado das verificações (`gh issue comment <NUMERO> -R estudemarxismo/<repo> --body "..."`).
-2. Mova a Issue para **`In Review`** no Kanban Project `#1`.
-3. Responda ao autor com:
-   - Resumo objetivo das alterações e arquivos modificados.
-   - Resultado de `lint`, `typecheck`, `test` e `build`.
-   - **Roteiro de validação manual** (comandos, URLs, passos exatos e resultado esperado).
-   - **Accuracy Score (0–100)**, **indicação de modelo** e **regras aplicadas**.
-4. **Pare aqui e aguarde a validação/aprovação do autor.** Se o autor reportar ajustes no QA manual, corrija, rode novamente todo o Passo 4, atualize o comentário da Issue e repita a entrega.
-
-### Passo 6 — Commit, Push e Fechamento (`Done`)
-Somente após aprovação explícita do autor:
-1. Revise `git status` para garantir que nenhum arquivo temporário ou fora de escopo seja incluído.
-2. Faça o commit seguindo **Conventional Commits** em português com referência à Issue:
-   ```bash
-   git add <arquivos>
-   git commit -m "feat(escopo): descricao clara e objetiva (closes #<NUMERO>)"
-   git push
-   ```
-3. Confirme o fechamento da Issue no GitHub e mova o card para **`Done`** no Project `#1`.
-
----
-
-## 6. Guia Técnico Rápido (Ambiente Local e Estrutura)
-
-### Estrutura do `estudemarxismo/cms`
 ```text
-estudemarxismo/estudemarxismo-cms/
-├── apps/
-│   ├── api/                 # Backend Hono + SQLite/Drizzle + Git/GitHub App PR
-│   │   ├── src/
-│   │   └── tests/
-│   └── web/                 # Frontend React 19 + Vite + Tailwind CSS 4
-│       ├── src/
-│       │   ├── components/
-│       │   │   └── forms/   # Primitivos reutilizáveis de formulário (OBRIGATÓRIO reutilizar)
-│       │   └── lib/         # api.ts (onAuthFailure, chamadas REST)
-│       └── tests/
-├── packages/
-│   └── shared/              # Contratos Zod (site-schemas.ts), roles e tipos compartilhados
-└── docs/                    # Documentação viva (arquitetura, DER, UX/UI, decisões)
+apps/api/   Hono + node:sqlite + Drizzle + motor Git/GitHub App; migrations em apps/api/src/db/migrations/
+apps/web/   React 19 + Vite + Tailwind CSS 4; primitivos de formulário em src/components/forms/
+docs/       documentação viva: README (índice), adr/, specs/, ux/, reviews/, runbooks/, handoffs/
+e2e/        Playwright (fluxo editorial + a11y)
+scripts/    check-shared-pin, check-exports-doc, check-bundle-budget, backup/restore, loc-report
 ```
 
-### Subir o CMS localmente (Windows / PowerShell)
-Terminal 1 — API (`http://localhost:3000`):
-```powershell
-$env:DEV_AUTH_EMAIL="webmaster@estudemarxismo.com.br"
-npm run dev:api
-```
+## 7. Kanban e GitHub
 
-Terminal 2 — Web (`http://localhost:5173`, com proxy `/api` → `:3000`):
-```powershell
-npm run dev:web
-```
+- **GitHub Project #1:** [orgs/estudemarxismo/projects/1](https://github.com/orgs/estudemarxismo/projects/1). Colunas: `Backlog`, `Todo`, `In Progress`, `Blocked`, `In Review`, `Done`.
+- **IDs mudam.** Os identificadores do ProjectV2 (`projectId`, `fieldId`, `singleSelectOptionId`) são recriados quando o campo Status é editado — **nunca hard-code**. Resolva **por nome** na hora:
 
-> Em desenvolvimento local, `DEV_AUTH_EMAIL` habilita o login dev (`/api/auth/dev-login`) sem precisar do túnel do Cloudflare Access.
-
-### Estrutura e Comandos do `estudemarxismo/site`
-```text
-estudemarxismo/estudemarxismo-site/
-├── docs/                    # Documentação viva do portal (PRD, Design, Política LTS/Copyright)
-├── src/
-│   ├── components/          # Componentes Astro e islands React (src/components/islands/)
-│   ├── content/             # Coleções editoriais (textos, analises, glossario, trilhas, timeline)
-│   ├── data/                # Dados estruturais (navigation.ts, sections.ts, glossary.ts, tracks.ts)
-│   ├── lib/                 # Schemas Zod (content-schemas.ts), grafo, busca, temas
-│   └── pages/               # Rotas Astro
-└── tests/                   # unit/ (Vitest) e e2e/ (Playwright + axe-core)
-```
-
-Comandos locais no site:
 ```bash
-npm run dev      # servidor Astro local
-npm run build    # astro build && pagefind --site dist
-npm run preview  # pré-visualização do dist/
+gh project field-list 1 --owner estudemarxismo --format json \
+  | jq -r '.fields[] | select(.name=="Status") | .options[] | "\(.name)=\(.id)"'
 ```
 
----
+- Issues e comentários:
 
-## 7. Referência do GitHub Kanban (Project `#1`)
-
-- **URL do Project:** `https://github.com/orgs/estudemarxismo/projects/1`
-- **Project ID (GraphQL):** `PVT_kwDOFgGmJM4Bv35o`
-- **Status Field ID:** `PVTSSF_lADOFgGmJM4Bv35ozht2b2s`
-
-| Coluna (Status) | `singleSelectOptionId` (Project V2) | `issueStatusId` (Nativo) | Quando usar |
-| :--- | :--- | :--- | :--- |
-| **Backlog** | `68d1fd97` | `IS_kgAC` | Ainda **não planejada** (fora de fase) |
-| **Todo** | `e9a29436` | `IS_kgAD` | Planejada/faseada/priorizada, com dependências definidas — pronta para puxar |
-| **In Progress** | `1ee9a792` | `IS_kgAE` | Em execução (card rodando) |
-| **Blocked** | `9b771e0c` | — | Parado — aguardando ação/decisão do PO (o comentário na issue diz o quê) |
-| **In Review** | `115bc479` | `IS_kgAI` | Entregue, aguardando revisão |
-| **Done** | `543240f1` | `IS_kgAF` | Aprovada, commitada, com `push` e Issue fechada |
-
-> ⚠️ Os IDs acima são **recriados sempre que o campo Status é editado** (verificado em 19/12/2026). Nunca hard-code um ID antigo: resolva **por nome** na hora (`gh project field-list 1 --owner estudemarxismo --format json`) ou pela UI do Project.
-
-Comandos úteis com GitHub CLI (`gh`):
 ```bash
-# Listar issues abertas do CMS ou do Site
 gh issue list -R estudemarxismo/cms --state open
-gh issue list -R estudemarxismo/site --state open
-
-# Criar nova issue com labels
-gh issue create -R estudemarxismo/cms --title "[Escopo] Título" --body "Descrição..."
-
-# Adicionar issue ao Project #1
-gh project item-add 1 --owner estudemarxismo --url https://github.com/estudemarxismo/cms/issues/<N>
-
-# Atualizar status no Project #1 via GraphQL
-gh api graphql -f query='mutation {
-  updateProjectV2ItemFieldValue(input: {
-    projectId: "PVT_kwDOFgGmJM4Bv35o"
-    itemId: "<PROJECT_ITEM_ID>"
-    fieldId: "PVTSSF_lADOFgGmJM4Bv35ozht2b2s"
-    value: { singleSelectOptionId: "<OPTION_ID>" }
-  }) { projectV2Item { id } }
-}'
+gh issue view <N> -R estudemarxismo/cms --comments
+gh issue comment <N> -R estudemarxismo/cms --body "..."
 ```
 
----
+- Toda entrega está ligada a uma issue (`Closes #N` no PR) e ao card do Kanban dos agentes (`t_XXXXXXXX`).
 
-## 8. Mapa Atual do Roadmap do CMS (Referência de Entrada)
+## 8. Definition of Done v2
 
-Para saber rapidamente de onde continuar, liste sempre as issues abertas (`gh issue list -R estudemarxismo/cms --state open`). Em 15/12/2026:
-
-- **Concluídas:** Fase 0 (Infra/Cloudflare Access), Fase 1 (Auth JWKS, RBAC, SQLite/Drizzle, Motor Git/Zod/PR), Fase 2 (Estúdio Modular, Editor Rico MDX, Mídia, Revisão, Soft Delete, Histórico, Modelagem Relacional `#29`, Lazy Copy `#31`, Padronização UX/Formulários `#34`, Auth Gate `#35`).
-- **Próximas frentes abertas:**
-  - **Fase 2.4 (`#10`):** Editores estruturados de Glossário, Trilhas (quiz) e Linha do Tempo.
-  - **Fase 3 (`#12`, `#13`, `#14`, `#15`, `#30`):** Editores do Webmaster (Cabeçalho, Rodapé, Categorias/FAQ/Páginas), Tela de Revisão Editorial com diff visual (`#15`) e Toggle de Modo Manutenção via Cloudflare (`#30`, `acao-manual`).
-  - **Fase 4 (`#16`, `#17`):** Backup automático SQLite + R2, testes E2E (Playwright), hardening e Go-Live.
-  - **Backlog (`#18`):** Avaliação de extração de `@estudemarxismo/shared` para `estudemarxismo/schemas`.
+- [ ] Spec `docs/specs/<feature>.md` aprovada no GATE 1 (ou `implementado` em retro-spec) e, se `area: frontend`, `docs/ux/<feature>.md` aprovado.
+- [ ] Review `docs/reviews/<feature>-review.md` com `verdict: APROVADO` (bloqueante = 0, alto = 0, nenhum check `FAIL`), `range` congelado e checks determinísticos colados; STRIDE se `risco_efetivo: alto`; LGPD (7 itens) preenchida.
+- [ ] ADR em status terminal (`Aprovado (DD/MM/AAAA)` ou `Superseded by adr-NNNN`) e índice `docs/adr/README.md` atualizado, quando houver decisão global.
+- [ ] Testes novos ou atualizados no mesmo PR; `lint`, `typecheck`, `test`, `build` verdes; `lint:md`, `check:exports-doc` e `check:bundle` verdes.
+- [ ] `CHANGELOG.md` com a entrada em `[Unreleased]` (Adicionado/Alterado/Corrigido/Segurança) — `version` bumpada no commit da release, não a cada commit.
+- [ ] `.env.example` em paridade bidirecional com o código (toda env lida presente; toda chave reconhecida; segredo vazio).
+- [ ] Docs afetadas sincronizadas (README, contratos, diagramas Mermaid, índice `docs/README.md`) e build do Autodoc (TypeDoc) sem warning novo.
+- [ ] Contrato cross-repo: release publicado em `schemas` (tag anotada no SHA aprovado) + pin exato nos dois consumidores — ou `N/A`.
+- [ ] PR com `Closes #N`, template preenchido e revisão do `@sec` no range; merge **squash** autorizado pelo PO (GATE 2).
+- [ ] Nada fora de escopo; nenhum segredo; nenhum arquivo deletado sem confirmação do PO.
