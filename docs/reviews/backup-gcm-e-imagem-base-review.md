@@ -51,11 +51,11 @@ Todos reexecutados pelo revisor em `656045e`, não aceitos por atestação do au
 
 | Check | Comando · versão | Saída (exit · contagem) | SHA |
 | :--- | :--- | :--- | :--- |
-| Testes (arquivo do achado) | `npx vitest run apps/api/tests/backup-sqlite.test.ts` · vitest 4.x, node v26.14.0 | `exit 0 · 36 passed (36)` | `656045e` |
-| Testes (suíte completa) | `npm run test` · vitest 4.x | `exit 0 · 83 arquivos / 656 casos` | `656045e` |
-| Lint | `npm run lint` · eslint 9 | `exit 0 · 0 erros, 36 warnings complexity pré-existentes` | `656045e` |
+| Testes (arquivo do achado) | `npx vitest run apps/api/tests/backup-sqlite.test.ts` · vitest 4.1.12, node v26.14.0 | `exit 0 · 36 passed (36)` | `656045e` |
+| Testes (suíte completa) | `npm run test` · vitest 4.1.12 | `exit 0 · 83 arquivos / 656 casos` | `656045e` |
+| Lint | `npm run lint` · eslint 9.39.5 | `exit 0 · 0 erros, 36 warnings complexity pré-existentes` | `656045e` |
 | Markdown | `npm run lint:md` · markdownlint-cli2 0.24.2 | `exit 0 · 0 issues em 52 arquivos` (no head, antes deste parecer) | `656045e` |
-| Typecheck | `npm run typecheck` · tsc | `exit 0` | `656045e` |
+| Typecheck | `npm run typecheck` · tsc 5.9.3 | `exit 0` | `656045e` |
 | Autodoc | `npm run check:exports-doc` | `exit 0 · 563 exports em 84 arquivos` | `656045e` |
 | Semgrep — prova RED | `semgrep scan` (p/default, p/secrets, p/owasp-top-ten, p/typescript) · 1.189.0 | `exit 0 · 1 ERROR` `javascript.node-crypto.security.gcm-no-tag-length` na **linha 286** do arquivo pré-fix | `aee2358` |
 | Semgrep — GREEN no repo | idem, `scan .` na árvore do PR | `exit 0 · 0 ERROR · 1 WARNING · 1 MEDIUM · 3 INFO (5)` | `656045e` |
