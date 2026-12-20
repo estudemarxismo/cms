@@ -4,6 +4,7 @@ import { createApp } from '../src/app.js';
 import { createDatabase } from '../src/db/client.js';
 import { categories, contentItems, contentRevisions, licenses, publishRequests, sources, users } from '../src/db/schema.js';
 import type { GitHubPublisherClient } from '../src/git/github-app.js';
+import { PUBLISH_COMMIT_IDENTITY } from '../src/git/publish-identity.js';
 import type { SiteRepoService } from '../src/git/site-repo.js';
 import { makeContentItem, makeContentRevision } from './factories/index.js';
 
@@ -122,6 +123,19 @@ describe('Issue #14 — publish estrutural das categorias', () => {
       expect(call.fileContent).toContain('export const CATEGORY_META_DATA');
       expect(call.fileContent).toContain("slug: 'materialismo-historico',");
       expect(call.fileContent).toContain("slug: 'questao-nacional-colonial',");
+
+      // Achado W5 / decisão D2 (ADR-0014): o histórico do GitHub é imutável — o
+      // corpo do PR não carrega dado pessoal e o commit é assinado pelo App.
+      const prInput = h.createPullRequest.mock.calls[0][0] as { body: string };
+      expect(prInput.body).not.toContain(WEBMASTER);
+      expect(prInput.body).not.toMatch(/[\w.+-]+@[\w-]+\.[\w.]+/);
+      expect(prInput.body).toContain('auditoria do CMS');
+      const gitInput = h.commitAndPushBranch.mock.calls[0][0] as {
+        authorName: string;
+        authorEmail: string;
+      };
+      expect(gitInput.authorName).toBe(PUBLISH_COMMIT_IDENTITY.name);
+      expect(gitInput.authorEmail).toBe(PUBLISH_COMMIT_IDENTITY.email);
 
       const prs = await h.db
         .select()
