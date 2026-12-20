@@ -122,6 +122,8 @@ cp .env.example .env
 | `GITHUB_WEBHOOK_SECRET` | Segredo HMAC-SHA256 do webhook. Sem ele, `POST /api/webhooks/github` responde **503**. | webhook: sim | `(string aleatória longa)` |
 | `RUN_ASTRO_CHECK` | `false` desliga o `astro check` antes do PR. Default: ligado. | não | `false` (só sem toolchain do site) |
 | `ASTRO_CHECK_TIMEOUT_MS` | Timeout do `astro check`. Default `120000`. | não | `120000` |
+| `GIT_TIMEOUT_MS` | Timeout de **um comando Git** do publish (`clone`/`fetch`/`ls-remote`/`push`). Estouro → `502 PUBLISH_GIT_PUSH_FAILED` (`subcode: TIMEOUT`). Default `120000`. | não | `120000` |
+| `SITE_DEPS_INSTALL_TIMEOUT_MS` | Timeout do `npm ci` no clone. Default `600000`. | não | `600000` |
 | `LOG_LEVEL` | Nível do log estruturado (`debug`\|`info`\|`warn`\|`error`). Default `info`. | não | `info` |
 | `E2E_MOCK_GITHUB` | `1` troca o GitHub App por um **stub** (só E2E/dev). **Recusado em produção.** | só E2E | `1` |
 | `NODE_AUTH_TOKEN` | Token do registry npm privado (lido pelo `.npmrc`). **Não vai para a imagem.** | build: sim | `(gh auth token)` |

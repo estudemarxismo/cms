@@ -615,6 +615,49 @@ describe('P0 — push rejeitado no publish: 409/502 acionável (nunca 500 genér
     }
   });
 
+  it('comando Git que estoura o timeout → 502 PUBLISH_GIT_PUSH_FAILED + auditoria própria', async () => {
+    // A1 do review de 20/12: sem timeout por comando, o publish ficava pendurado no
+    // git e a fila do clone congelava até restart. Agora o processo é encerrado e a
+    // falha chega ao operador como 502 acionável (nunca 500 genérico), com auditoria.
+    const fake = createFakeSiteRepo({
+      commitAndPushBranch: vi.fn(async () => {
+        throw new GitPushError(
+          'TIMEOUT',
+          'git push excedeu o timeout de 120000ms e foi encerrado.',
+        );
+      }),
+    });
+    const ctx = await setupApp({ siteRepo: fake.service });
+    try {
+      const id = await ctx.createInReviewGlossario('push-timeout');
+      const res = await ctx.req(`/api/drafts/${id}/publish`, 'POST', { expectedVersion: 1 });
+      expect(res.status).toBe(502);
+      const body = (await res.json()) as {
+        error: string;
+        message: string;
+        subcode?: string;
+        branchName?: string;
+      };
+      expect(body.error).toBe('PUBLISH_GIT_PUSH_FAILED');
+      expect(body.subcode).toBe('TIMEOUT');
+      // Acionável: nomeia a configuração e o que verificar, não um "erro interno".
+      expect(body.message).toMatch(/GIT_TIMEOUT_MS/);
+      expect(body.message).toMatch(/rede|DNS|proxy/i);
+
+      // Nada foi aberto e o rascunho continua publicável (sem perda de estado).
+      expect(ctx.githubClient.createPullRequest).not.toHaveBeenCalled();
+      const detail = await ctx.req(`/api/drafts/${id}`);
+      expect(((await detail.json()) as { draft: { status: string } }).draft.status).toBe(
+        'in_review',
+      );
+
+      const audits = await ctx.db.select().from(auditLogs).all();
+      expect(audits.some((row) => row.action === 'draft.publish_push_timeout')).toBe(true);
+    } finally {
+      ctx.close();
+    }
+  });
+
   it('falha de push genuinamente desconhecida permanece 500 INTERNAL_ERROR', async () => {
     const fake = createFakeSiteRepo({
       commitAndPushBranch: vi.fn(async () => {

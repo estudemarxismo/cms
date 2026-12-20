@@ -52,6 +52,7 @@ CMS estiver em beta — ver
 ### Fixed
 
 <!-- Correções de bugs. -->
+- **Publish: `timeout` + `maxBuffer` em *toda* execução de Git (achado A1 do review de 20/12; `t_cc264810`):** `SiteRepoService.runGit` rodava `execFile('git', …)` só com `cwd`/`env` — sem `timeout` e sem teto de saída. Como `withRepoLock` serializa *todas* as operações do clone e o `publish-lock` não expira, um `git fetch`/`push`/`ls-remote` pendurado (rede, DNS, GitHub lento, proxy) congelava a fila inteira: o publish ficava indisponível até o restart do container, sem watchdog. Agora cada comando Git roda com `timeout` configurável por `GIT_TIMEOUT_MS` (default `120000` ms, validado como `ASTRO_CHECK_TIMEOUT_MS` — valor inválido cai no default) e `maxBuffer` de 10 MB; o estouro vira `GitPushError('TIMEOUT')` → **502 `PUBLISH_GIT_PUSH_FAILED`** (`subcode: 'TIMEOUT'`) com log `site.git.timeout` e auditoria `draft.publish_push_timeout` — nunca um 500 genérico. O `detail` auditado é redigido (sem `-c http.extraHeader=…`, o token não entra em `audit_logs`/alerta) e a fila do clone é liberada, então a próxima operação do mesmo clone roda. A spec `docs/specs/publicacao-via-pr.md` §3.2 deixou de afirmar um timeout que só existia no runner de `npm`/`astro` (invariante R17 + caso de borda B19). Testes: `apps/api/tests/publish-git-timeout.test.ts` (hook `pre-push` que dorme 5 s, fila liberada) e o caso 502+auditoria em `apps/api/tests/publish-hardening.test.ts`.
 
 ### Security
 
