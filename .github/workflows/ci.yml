@@ -104,6 +104,46 @@ jobs:
             -H 'Content-Type: application/json' \
             -d "{\"service\":\"estudemarxismo-cms\",\"level\":\"error\",\"event\":\"ci.failure\",\"code\":\"CI_FAILURE\",\"summary\":\"CI falhou: ${GITHUB_WORKFLOW} / ${GITHUB_JOB} (${SHORT_SHA})\",\"url\":\"${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}\",\"text\":\"🚨 CI CMS falhou: ${GITHUB_WORKFLOW} / ${GITHUB_JOB} (${SHORT_SHA})\\n${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}\",\"ts\":\"${TS}\"}"
 
+  # Metodologia v2 (D9) — Autodoc: TypeDoc da API renderizado como artefato e gate
+  # de "nenhum warning novo" contra `docs/typedoc-baseline.txt`. Job separado do
+  # `quality` porque a validação do TypeDoc não consome build/teste: não soma tempo
+  # à parede do gate de merge. O baseline é um burndown — nunca uma anistia.
+  docs:
+    name: Autodoc (TypeDoc + baseline)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      packages: read
+    env:
+      NODE_AUTH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Setup Node.js (.node-version)
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .node-version
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Build do Autodoc (TypeDoc)
+        run: npm run docs:build
+
+      - name: Gate — nenhum warning do TypeDoc fora do baseline
+        run: npm run docs:check
+
+      - name: Upload do Autodoc (HTML)
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: typedoc-api
+          path: docs/api
+          retention-days: 7
+
   # Issue #53 — E2E do fluxo editorial (Playwright + axe-core). Job separado
   # porque instala Chromium e sobe API+Vite.
   #

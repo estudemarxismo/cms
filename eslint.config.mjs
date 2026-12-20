@@ -11,6 +11,9 @@ export default tseslint.config(
       // Issue #72 (Fase 6): artefatos do Stryker (cópia sandbox + relatórios).
       '.stryker-tmp/**',
       'reports/**',
+      // Metodologia v2 (D9): HTML/JS gerados pelo TypeDoc (`npm run docs:build`).
+      // Artefato de documentação, não código-fonte — nunca entra no lint.
+      'docs/api/**',
     ],
   },
   js.configs.recommended,

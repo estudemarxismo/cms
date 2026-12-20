@@ -220,7 +220,7 @@ fora do catálogo — é o que torna uma referência "quebrada" detectável.
    **409 `STALE_DRAFT`** com `{ currentVersion, lastEditedBy, lastEditedAt }` (quem/quando da
    edição concorrente, dados já no modelo) → a UI pede "recarregue a versão e publique
    novamente". O corpo é validado pelo **schema canônico do pacote compartilhado** —
-   `PublishDraftInputSchema` (`@estudemarxismo/shared@1.1.0`) via `safeParse` →
+   `PublishDraftInputSchema` (`@estudemarxismo/shared`, desde a `1.1.0`) via `safeParse` →
    **400 `VALIDATION_ERROR`** com `issues`/`fieldErrors` no padrão das demais rotas; a
    divergência de versão (o 409) é resolvida em `resolvePublishVersionGuard`
    (`apps/api/src/routes/publish.ts`). Cobertura em

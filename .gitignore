@@ -26,3 +26,7 @@ apps/api/apps/
 # Mutation testing (Issue #72) — cópia sandbox e relatórios gerados pelo Stryker
 .stryker-tmp/
 reports/
+
+# Autodoc (metodologia v2, D9) — HTML gerado por `npm run docs:build`.
+# Só o baseline (`docs/typedoc-baseline.txt`) e o `typedoc.json` são versionados.
+docs/api/
