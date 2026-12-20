@@ -215,6 +215,13 @@ Com a chave definida, cada snapshot vira `cms-backup-<STAMP>.db.enc`
 (AES-256-GCM: `magic || iv || tag || ciphertext`). A chave é **obrigatória** para subir
 o backup ao R2 (recusamos enviar backup em claro).
 
+O artefato cifrado é escrito de forma **atômica**: o corpo vai para `<snapshot>.ct`, o
+cabeçalho + corpo para `<snapshot>.tmp` e só no fim há `rename` para o nome definitivo. Uma
+falha no meio (disco cheio, OOM, `docker stop`) devolve `backup.encrypt_failed` com código
+**`ENCRYPT_FAILED`**, remove os dois temporários **e** a cópia em claro do banco — nunca fica
+um `.ct` órfão nem um `.enc` parcial. Sobras de um `SIGKILL` (que não roda o `finally`) são
+varridas pela retenção depois de 1 h (§6).
+
 ### 3.2 Envio offsite ao Cloudflare R2
 
 Só ocorre quando **as quatro** `BACKUP_R2_*` **e** `BACKUP_ENCRYPTION_KEY` estão definidas.
@@ -292,6 +299,13 @@ restore cifrado com contagem idêntica (`users=3`, `content_items=2`). Ver §7.
 
    Sem cifra (`BACKUP_ENCRYPTION_KEY` vazio), use o `.db` direto — o script detecta que não é cifrado.
 
+   A gravação é **atômica** (achado **B3**): o script decifra e verifica na memória, escreve
+   `<dest>.tmp` no **mesmo diretório**, faz `fsync` e só então `rename` para `/data/cms.db`.
+   Se o disco encher, o container morrer no meio ou o `rename` falhar, sai
+   `restore.write_failed` com código **`WRITE_FAILED`** e o `.tmp` é removido — o banco
+   anterior (`.pre-restore-*`, passo 2) fica **intacto** e o destino nunca é truncado.
+   Libere espaço e repita o passo 3; não tente "consertar" um parcial.
+
 4. **Suba o CMS** — Coolify: **Start**/**Redeploy** (não `docker compose`, que não é usado em prod).
 5. As migrações rodam **no boot** (`createDatabase` + runner versionado). O log mostra
    `database.ready` com `appliedMigrations`.
@@ -325,6 +339,18 @@ sudo -n docker exec $C node -e "const{DatabaseSync}=require('node:sqlite');\
 - O tier semanal preserva o snapshot mais recente de cada semana ISO **além** da janela
   diária, então na prática ficam ~14–18 arquivos. Deletados são logados em
   `backup.retention_applied`.
+- O snapshot **recém-criado** vai sempre como `protect` para `selectBackupsToPrune`: a
+  retenção nunca exclui o arquivo que o ciclo acabou de gerar. (Antes dessa correção,
+  `BACKUP_RETENTION_DAILY=0` apagava o snapshot em seguida — ver achado **B2** do review
+  `docs/reviews/backup-restore-r2-review.md`.)
+- **`0 + 0` é recusado no boot** (`backup.config_invalid`): sem tier diário nem semanal a
+  política apagaria todo snapshot e o backup passaria a existir por segundos.
+- **Temporários órfãos** de um ciclo interrompido (`cms-backup-*.plain`, `*.ct`, `*.tmp`)
+  não casam com o nome canônico de snapshot e por isso nunca seriam podados; a retenção os
+  remove quando o `mtime` passa de **1 h** (`backup.temp_cleanup`) — um `.tmp` em escrita
+  pelo ciclo corrente é recém-criado e não é alcançado. Se o diretório acumular arquivos
+  desses sufixos com mtime antigo, é sinal de que o processo morreu no meio da cifra
+  (verifique memória/disco do host).
 
 ---
 

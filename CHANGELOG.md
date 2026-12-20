@@ -52,6 +52,7 @@ CMS estiver em beta — ver
 ### Fixed
 
 <!-- Correções de bugs. -->
+- **Backup/restore do SQLite — atomicidade (achados B2/B3/B5 do review `backup-restore-r2`):** a retenção passa a receber o snapshot **recém-criado** como `protect` (antes, com `BACKUP_RETENTION_DAILY=0` o ciclo **apagava o arquivo que acabara de gerar**, e com `0 + 0` não sobrava nenhum backup) e `BACKUP_RETENTION_DAILY + BACKUP_RETENTION_WEEKLY = 0` é recusado no boot com `config_invalid`. `encryptFile` grava `<dest>.tmp` e só promove ao nome final no `rename` (falha ⇒ `backup.encrypt_failed`/`ENCRYPT_FAILED`, sem `.ct` órfão nem artefato parcial com nome definitivo, e a cópia **em claro** é removida). O restore grava `<out>.tmp` no **mesmo diretório**, faz `fsync` e só então `rename` (falha ⇒ `WRITE_FAILED` com o banco anterior **intacto** — o caminho de recuperação nunca deixa `/data/cms.db` truncado). A retenção também varre temporários órfãos de ciclo interrompido (`cms-backup-*.plain|.ct|.tmp` com mtime > 1 h). Runbook §5/§6 atualizado; testes: `apps/api/tests/backup-sqlite.test.ts` (+7 casos).
 
 ### Security
 
