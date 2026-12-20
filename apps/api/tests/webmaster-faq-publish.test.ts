@@ -12,6 +12,7 @@ const COMMIT_SHA = 'c'.repeat(64);
 
 interface Harness {
   db: ReturnType<typeof createDatabase>['db'];
+  sqlite: ReturnType<typeof createDatabase>['sqlite'];
   close: () => void;
   commitAndPushBranch: ReturnType<typeof vi.fn>;
   createPullRequest: ReturnType<typeof vi.fn>;
@@ -23,7 +24,7 @@ interface Harness {
 }
 
 function setupApp(): Harness {
-  const { db, close } = createDatabase(':memory:', {
+  const { db, sqlite, close } = createDatabase(':memory:', {
     initialWebmasterEmail: WEBMASTER,
     initialWebmasterName: 'Webmaster',
   });
@@ -65,7 +66,7 @@ function setupApp(): Harness {
     });
   }
 
-  return { db, close, commitAndPushBranch, createPullRequest, req };
+  return { db, sqlite, close, commitAndPushBranch, createPullRequest, req };
 }
 
 interface FaqGroupDto {
@@ -170,6 +171,26 @@ describe('Issue #14 — publish estrutural do FAQ', () => {
       const body = (await res.json()) as { error: string; errors: { message: string }[] };
       expect(body.error).toBe('FAQ_VALIDATION_ERROR');
       expect(body.errors.some((e) => e.message.includes('não corresponde a nenhuma rota'))).toBe(true);
+      expect(h.commitAndPushBranch).not.toHaveBeenCalled();
+    } finally {
+      h.close();
+    }
+  });
+
+  it('achado W3 — recusa publicar linkHref com esquema proibido já gravado no banco', async () => {
+    const h = setupApp();
+    try {
+      const items = await faqItemsOf(h);
+      // Simula um valor gravado ANTES da allowlist (a borda hoje recusaria o PATCH).
+      h.sqlite
+        .prepare('UPDATE faq_items SET link_label = ?, link_href = ? WHERE id = ?')
+        .run('Clique', 'javascript:alert(1)', items[0].id);
+
+      const res = await h.req(WEBMASTER, '/api/webmaster/faq/publish', { method: 'POST', body: {} });
+      expect(res.status).toBe(400);
+      const body = (await res.json()) as { error: string; errors: { message: string }[] };
+      expect(body.error).toBe('FAQ_VALIDATION_ERROR');
+      expect(body.errors.some((e) => e.message.includes('não é permitido'))).toBe(true);
       expect(h.commitAndPushBranch).not.toHaveBeenCalled();
     } finally {
       h.close();

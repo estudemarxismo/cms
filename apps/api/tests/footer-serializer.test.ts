@@ -192,3 +192,48 @@ describe('Issue #13 — serialização de footer.ts', () => {
     expect(FOOTER_MODULE_PATH).toBe('src/data/footer.ts');
   });
 });
+
+describe('achado W3 — allowlist de esquema nos hrefs do rodapé', () => {
+  /** Monta uma coluna única com os links informados. */
+  function withLinks(links: { id: string; label: string; href: string }[]) {
+    return buildFooterStructure(
+      [
+        row({ id: 'projeto', label: 'Projeto' }),
+        ...links.map((link, index) =>
+          row({ ...link, parentId: 'projeto', itemKind: 'link', position: index }),
+        ),
+      ],
+      DEFAULT_FOOTER_TEXTS,
+    );
+  }
+
+  it('recusa javascript:, data: e o bypass por caractere de controle', () => {
+    const structure = withLinks([
+      { id: 'p1', label: 'Clique', href: 'javascript:alert(1)' },
+      { id: 'p2', label: 'Dados', href: 'data:text/html,<script>alert(1)</script>' },
+      { id: 'p3', label: 'Controle', href: 'java\tscript:alert(1)' },
+    ]);
+
+    const blocked = validateFooterStructure(structure).filter((e) =>
+      e.message.includes('não é permitido'),
+    );
+    expect(blocked.map((e) => e.path)).toEqual([
+      'groups.0.links.0.href',
+      'groups.0.links.1.href',
+      'groups.0.links.2.href',
+    ]);
+    expect(blocked[0].message).toContain('javascript:');
+  });
+
+  it('aceita https, mailto, tel, rota interna e âncora', () => {
+    const structure = withLinks([
+      { id: 'p1', label: 'MIA', href: 'https://www.marxists.org/' },
+      { id: 'p2', label: 'E-mail', href: 'mailto:contato@estudemarxismo.com.br' },
+      { id: 'p3', label: 'Telefone', href: 'tel:+5511999999999' },
+      { id: 'p4', label: 'Sobre', href: '/sobre/' },
+      { id: 'p5', label: 'Atalho', href: '#conteudo' },
+    ]);
+
+    expect(validateFooterStructure(structure)).toEqual([]);
+  });
+});
