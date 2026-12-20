@@ -50,6 +50,17 @@ const writer: User = {
   updatedAt: '2026-12-15T00:00:00Z',
 };
 
+/** Papel que atesta a revisão de direitos autorais (D1 — ADR-0016 §8). */
+const publisher: User = {
+  id: 'u-wm',
+  email: 'webmaster@estudemarxismo.test',
+  name: 'Webmaster Inicial',
+  role: 'webmaster',
+  active: true,
+  createdAt: '2026-12-15T00:00:00Z',
+  updatedAt: '2026-12-15T00:00:00Z',
+};
+
 const baseDraft: Draft = {
   id: 'd-edit-1',
   // ADR-0010a — o publish envia a versão da revisão carregada (`expectedVersion`).
@@ -180,7 +191,9 @@ describe('Conceito 3 (Issues #8, #9, #19 e #20) — Estúdio Modular 50/50, Abas
       <ToastProvider>
         <TextAnalysisEditor
           draft={baseDraft}
-          currentUser={writer}
+          // D1 (ADR-0016 §8): a confirmação de direitos é ato de revisor/
+          // webmaster — o fluxo de save com Ctrl+Enter usa o papel que atesta.
+          currentUser={publisher}
           onBack={vi.fn()}
           onDraftUpdated={vi.fn()}
         />

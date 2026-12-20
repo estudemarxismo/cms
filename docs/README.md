@@ -44,6 +44,7 @@ Procedimentos **executáveis por quem não escreveu o código**: pré-requisitos
 | [runbooks/github-app.md](./runbooks/github-app.md) | Configuração completa do **GitHub App** (permissões, webhook, secret, validação de assinatura) e teste **end-to-end** de PR + webhook. |
 | [runbooks/rotacao-segredos.md](./runbooks/rotacao-segredos.md) | **Rotação de segredos** (App key, webhook secret, alerta, túnel, registry): ordem, onde trocar (Coolify env + GitHub secrets), verificação pós-rotação e rollback. |
 | [runbooks/manutencao-site.md](./runbooks/manutencao-site.md) | **Modo manutenção** do portal (issue **#30**): como o toggle Cloudflare ↔ CMS funciona, criação do token (dono), `zone_id`/`rule_id`, envs *runtime-only* no Coolify, operação manual/verificação e rotação do token. |
+| [runbooks/gate-merge.md](./runbooks/gate-merge.md) | **Gate de merge (PR squash-only)**: contrato do GATE 2 (branch `feat/issue-N-slug`, `Closes #N`, CI obrigatório, squash `--delete-branch`), aplicação/verificação/rollback dos settings dos 3 repos e o que fazer com **push direto na `main`** — com a limitação do plano GitHub Free (sem ruleset). |
 | [runbook-observabilidade.md](./runbook-observabilidade.md) | Runbook de observabilidade e alertas (Fase 4.9 / #59): o que é monitorado, onde chegam os alertas, como testar, rotação de credenciais, diagnóstico e escalonamento. |
 
 ## ADRs (Architecture Decision Records)
@@ -61,6 +62,20 @@ Toda **decisão global** de arquitetura, modelagem de dados, UX/UI ou padrão de
 | [adr/adr-0009-feedback-visual-sync-acervo.md](./adr/adr-0009-feedback-visual-sync-acervo.md) | ADR-0009 — Feedback visual de operações assíncronas: spinner inline + `aria-busy`, banner verde **transitório** com a contagem real do sync e banner vermelho **persistente** com "Tentar de novo", skeleton de primeira carga (`SiteCatalogFeedback`) (**Proposto**, 17/12/2026, card `t_5c9487c7`). |
 | [adr/adr-0011-dispatcher-editores-e-estrutura.md](./adr/adr-0011-dispatcher-editores-e-estrutura.md) | ADR-0011 — Dispatcher de editores por `targetType` (`DraftEditor` + `resolveDraftEditorKind`) e editor JSON estruturado reutilizável (`StructureEditor`: descritor de campos para UX, validação Zod do shared, listas com add/remove/reorder) (**Proposto**, 19/12/2026, issue #41, card `t_08e8adc2`). |
 | [adr/adr-0012-workflow-status-por-linha-itens-estruturais.md](./adr/adr-0012-workflow-status-por-linha-itens-estruturais.md) | ADR-0012 — `workflow_status` por linha nos itens estruturais (`navigation_items`, `faq_groups`, `faq_items`, `site_settings`): enum editorial canônico espelhado, transições por linha + auditoria em `audit_logs`; publish/PR fora do escopo (#12–#14) (**Aprovado**, 19/12/2026, decisão do PO; ref. #51). |
+
+## Metodologia v2 — artefatos por etapa (specs · UX · reviews)
+
+Fluxo v2 (Maestro + especialistas): `@arq` escreve a spec → `@ui-ux` detalha o UX (se `area: frontend`) → **GATE 1** (PO aprova) → `@dev` implementa com TDD → `@sec` revisa → `@documentador` → **GATE 2** (merge squash). Todo PR usa o [template de PR](../.github/pull_request_template.md); o [CODEOWNERS](../.github/CODEOWNERS) aponta o revisor.
+
+| Documento | Escopo |
+| :--- | :--- |
+| [specs/README.md](./specs/README.md) | Especificações de feature (`docs/specs/<feature>.md`): frontmatter, triagem das 5 perguntas de risco, contrato, ciclo de status. |
+| [specs/TEMPLATE.md](./specs/TEMPLATE.md) | Template de spec: escopo, contratos/erros, regras, bordas, STRIDE (risco alto), integração, critérios de aceite. |
+| [ux/README.md](./ux/README.md) | Documentos de UX (`docs/ux/<feature>.md`) — obrigatórios quando a spec tem `area: frontend`. |
+| [ux/TEMPLATE.md](./ux/TEMPLATE.md) | Template de UX em 7 seções: fluxo, Design System, matriz de estados, microcopy, WCAG 2.2 AA, responsividade, riscos. |
+| [reviews/README.md](./reviews/README.md) | Reviews do `@sec` (`docs/reviews/<feature>-review.md`): veredito, rodadas, checks determinísticos, LGPD, STRIDE. |
+| [reviews/TEMPLATE.md](./reviews/TEMPLATE.md) | Template de review: frontmatter `verdict`/`rounds`/`checks` + seções obrigatórias. |
+| [release-paths.txt](./release-paths.txt) | Allowlist de caminhos do GATE 2 para PRs docs-only (`docs/**` + `CHANGELOG.md`). |
 
 ## Política de Changelog e Releases
 

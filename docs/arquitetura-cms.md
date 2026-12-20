@@ -606,6 +606,16 @@ registrada no [ADR-0007](adr/adr-0007-a11y-automatizada-teclado-husky.md).
 Pular pontualmente com `git commit --no-verify` ou `HUSKY=0`. O hook gerado em `.husky/_/`
 é ignorado pelo Git; só `.husky/pre-commit` é versionado.
 
+**Esperas assíncronas de chunk lazy — teto de 5 s (flake de ambiente).** `findBy*` e
+`waitFor` do Testing Library usam `asyncUtilTimeout` default de **1000 ms**. Como o shell
+e o Estúdio carregam `DraftEditor`, `RichMdxEditor`, `MdxPreview` e `DraftHistoryTimeline`
+por chunk lazy (#57), sob o paralelismo default (≈ nº de CPUs, hoje **32 workers**) o chunk
+passa de 1 s e consultas desistem por **tempo**, não por regressão de código. O
+`apps/web/tests/setup.ts` (habilitado em `test.setupFiles`, `vitest.config.ts`) eleva o teto
+para **5000 ms** em jsdom; os casos historicamente flaky ainda declaram `{ timeout: 5000 }`
+inline (#71 e o flake `t_ee817419`). É **teto, não retry**: um elemento que não renderiza
+continua reprovando a mesma asserção, apenas após 5 s.
+
 ---
 
 ## 4. Módulos do MVP
@@ -629,6 +639,30 @@ Pular pontualmente com `git commit --no-verify` ou `HUSKY=0`. O hook gerado em `
 2. **Rodapé (`SiteFooter`):** editor das colunas/grupos de links (`Estudar`, `Explorar`, `Projeto`, etc.), textos institucionais, links de contribuição/licença e selo/descrição em `src/components/SiteFooter.astro` (eventualmente extraindo os grupos de links para um arquivo estruturado de dados para edição segura sem quebrar JSX/Astro).
 3. **Categorias e Metadados:** gestão de `CATEGORY_META`, descrições e cores/tokens semânticos.
 4. **FAQ e Páginas Institucionais:** editor estruturado para perguntas frequentes (`/estudantes/faq/`) e blocos editáveis de `/sobre/` e `/apoie/`.
+
+#### Allowlist de esquema dos hrefs da estrutura (achado W3 do review `webmaster-endpoints-review`)
+
+Cabeçalho, rodapé e FAQ publicam destinos que o portal renderiza **crus** em
+`<a href={item.href}>` (`SiteHeader.astro`, `SiteFooter.astro` e
+`pages/estudantes/faq/index.astro`). Um `javascript:`/`data:` publicado ali é
+**XSS armazenado clicável**, então o destino passa por uma allowlist fechada —
+`https://`, `http://`, `mailto:`, `tel:`, caminho interno (`/…`) e âncora (`#…`):
+
+| Camada | Onde | Efeito |
+| :--- | :--- | :--- |
+| Política | `classifyHref`/`isAllowedHref` (`apps/api/src/services/site-routes.ts`) | Classifica em `internal`/`anchor`/`external` e devolve `null` fora da allowlist — inclui URL protocol-relative (`//host`) e o bypass por TAB/CR/LF (`java\tscript:`). |
+| Borda | `HrefInputSchema` (`apps/api/src/routes/webmaster-structure.ts`) | `400 VALIDATION_ERROR` com `issues.href`/`issues.linkHref` no `POST`/`PATCH` (href ausente/`null`/`''` continua aceito: "tem destino" é regra do serializador). |
+| Serializador | `validateNavigationTree`/`validateFooterStructure`/`validateFaqStructure` | Recusa no **publish** (`NAVIGATION_VALIDATION_ERROR`/`FOOTER_VALIDATION_ERROR`/`FAQ_VALIDATION_ERROR`) — cobre item **já gravado** antes desta correção. |
+| Cliente | `classifyHref` em `apps/web/src/lib/navigation-editor.ts` (usado por `footer-editor.ts` e `faq-editor.ts`) | Mesmo veredito na pré-visualização/`ValidationSummary`, antes de salvar. |
+
+`isExternal` continua **derivado** (`classifyHref(href) === 'external'`) — não é
+mais uma decisão própria do registro de rotas, e um esquema proibido não conta
+como "externo válido". A allowlist vale para a **estrutura**; os links do corpo
+dos textos seguem a allowlist do editor rico (`https?://`, `/`, `#` —
+`apps/web/src/lib/mdx-preview.ts`). O espelho `site/src/lib/site-routes.ts`
+mantém a cópia permissiva de `isExternalHref`, usada só pelos testes do portal
+para pular externos: o portal não revalida os destinos — a garantia é do CMS na
+publicação.
 
 #### Modo manutenção — toggle via Cloudflare Rulesets API (Issue #30)
 
@@ -803,6 +837,15 @@ apenas *cita* o MIA era classificável como acervo MIA).
   **responsável + data** (preservados em reconfirmações; limpos ao desmarcar), com
   `audit_logs` na ação `draft.copyright_reviewed`. Helpers puros:
   `resolveCopyrightAuditFields` e `normalizeFonteOrigemCms`.
+- **Atestação por papel (decisão D1 — `adr-0016` §8).** O carimbo
+  `copyright_reviewed_by` é ato do **papel de publicação**: `POST`/`PATCH /api/drafts`
+  respondem **`403 FORBIDDEN_COPYRIGHT_REVIEW`** quando um `escritor` tenta levar
+  `revisao_direitos_autorais` de `false` para `true` (`canAttestCopyrightReview` em
+  `routes/drafts.ts`). O `escritor` continua declarando origem/créditos e salvando o
+  rascunho; um rascunho **já atestado** por revisor/webmaster segue editável sem
+  sobrescrever o carimbo (B12). Na UI, o checkbox fica somente leitura para o autor,
+  com o aviso de que a confirmação é de revisor/webmaster. Testes:
+  `apps/api/tests/copyright-audit.test.ts` (matriz por papel).
 - **Regras de schema (pacote `@estudemarxismo/shared`).** O enum `FONTES_ORIGEM`, o
   campo `fonte_origem`, a exigência de créditos (tradutores/transcritores) quando
   **MIA + CC BY-SA 4.0** e a regra **`obra_terceiros: true → tipo: 'guia'`** vivem no

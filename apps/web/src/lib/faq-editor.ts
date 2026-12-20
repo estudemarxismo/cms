@@ -8,7 +8,7 @@
  * site). O registro de rotas internas é o mesmo espelho usado pelos editores de
  * cabeçalho/rodapé (`navigation-editor.ts`).
  */
-import { isExternalHref, isValidInternalRoute } from './navigation-editor.js';
+import { HREF_POLICY_MESSAGE, classifyHref, isValidInternalRoute } from './navigation-editor.js';
 
 /** Grupo de FAQ como devolvido pela API (`mapFaqGroup`). */
 export interface FaqGroupDto {
@@ -187,11 +187,19 @@ export function validateFaqPreview(groups: readonly FaqPreviewGroup[]): FaqIssue
           message: `A pergunta "${item.question || itemPath}" tem rótulo e destino de link incompletos (os dois são obrigatórios em par).`,
         });
       }
-      if (hasHref && item.linkHref && !isExternalHref(item.linkHref) && !isValidInternalRoute(item.linkHref)) {
-        issues.push({
-          path: `${itemPath}.linkHref`,
-          message: `O link interno "${item.linkHref}" da pergunta "${item.question}" não corresponde a nenhuma rota do portal.`,
-        });
+      if (hasHref && item.linkHref) {
+        const target = classifyHref(item.linkHref);
+        if (target === null) {
+          issues.push({
+            path: `${itemPath}.linkHref`,
+            message: `O destino "${item.linkHref}" da pergunta "${item.question}" não é permitido. ${HREF_POLICY_MESSAGE}`,
+          });
+        } else if (target === 'internal' && !isValidInternalRoute(item.linkHref)) {
+          issues.push({
+            path: `${itemPath}.linkHref`,
+            message: `O link interno "${item.linkHref}" da pergunta "${item.question}" não corresponde a nenhuma rota do portal.`,
+          });
+        }
       }
     });
   });

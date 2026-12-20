@@ -1,4 +1,4 @@
-import { isExternalHref, normalizeAndValidateInternal } from './site-routes.js';
+import { classifyHref, HREF_POLICY_MESSAGE, normalizeAndValidateInternal } from './site-routes.js';
 
 /**
  * Serializador **seguro** entre o modelo do rodapé no CMS
@@ -8,8 +8,9 @@ import { isExternalHref, normalizeAndValidateInternal } from './site-routes.js';
  *
  * - `buildFooterStructure` agrupa os itens visíveis do menu `footer_columns`
  *   (grupos = itens de topo; links = filhos) e combina os textos institucionais;
- * - `validateFooterStructure` valida títulos, rótulos, hrefs internos (contra o
- *   registro de rotas do portal do `site`) e os textos obrigatórios;
+ * - `validateFooterStructure` valida títulos, rótulos, o destino dos links
+ *   (allowlist de esquema do portal + registro de rotas internas do `site`) e os
+ *   textos obrigatórios;
  * - `serializeFooterModule` gera o **texto do arquivo** de forma determinística,
  *   com um preâmbulo fixo (tipos + `FOOTER_LICENSE_LINKS`) que reproduz o
  *   contrato consumido por `src/components/SiteFooter.astro`.
@@ -169,7 +170,11 @@ function validateHref(href: string, label: string): string | null {
   if (href === '') {
     return `O link "${label}" não tem destino (href).`;
   }
-  if (isExternalHref(href)) return null;
+  const target = classifyHref(href);
+  if (target === null) {
+    return `O destino "${href}" do link "${label}" não é permitido. ${HREF_POLICY_MESSAGE}`;
+  }
+  if (target !== 'internal') return null;
   if (normalizeAndValidateInternal(href) === null) {
     return `O link interno "${href}" de "${label}" não corresponde a nenhuma rota do portal.`;
   }
