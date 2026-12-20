@@ -20,16 +20,28 @@ import { describeGitPushError } from '../src/observability/errors.js';
  * expira: um `git fetch`/`push`/`ls-remote` pendurado (rede, DNS, GitHub lento,
  * proxy) congelava a fila inteira → publish indisponível até restart do container.
  *
- * A prova usa Git **real**: um hook `pre-push` que dorme 5 s faz o `git push`
+ * A prova usa Git **real**: um hook `pre-push` que dorme 10 s faz o `git push`
  * pendurar de forma determinística (sem rede), e o timeout do motor precisa
  * encerrá-lo — devolvendo `GitPushError('TIMEOUT')` e **liberando a fila**.
+ * O timeout injetado vale para TODOS os comandos Git do serviço: ele precisa ser
+ * folgado sobre o *setup* (`worktree add`/`commit`) e continua bem abaixo do hook,
+ * senão o teste mede a latência da máquina — não o corte do timeout (t_99f27020).
  */
 
 const SEED_EMAIL = 'seed@estudemarxismo.test';
-/** Timeout injetado no serviço no teste (muito menor que o hook de 5 s). */
-const TEST_GIT_TIMEOUT_MS = 300;
+/**
+ * Timeout injetado no serviço no teste (10x menor que o default de produção de 120 s).
+ *
+ * `gitTimeoutMs` é injetado na instância e vale para **todos** os comandos Git do
+ * `SiteRepoService` — inclusive o *setup* (`git worktree add`, `add`, `commit`).
+ * Com 300 ms o `worktree add` já estourava sob a suíte inteira em paralelo
+ * (~32 workers, Windows) e o erro chegava classificado como TIMEOUT do comando
+ * errado (flake do `t_99f27020`); o pior setup medido nessa condição ficou em
+ * ~0,5 s, então 3 s mantêm ≥5x de folga sem perder o que o teste prova.
+ */
+const TEST_GIT_TIMEOUT_MS = 3000;
 /** Duração do hook `pre-push` plantado no clone (deterministicamente > timeout). */
-const HOOK_SLEEP_SECONDS = 5;
+const HOOK_SLEEP_SECONDS = 10;
 
 /**
  * Clone real de um remoto bare (mesmo padrão de `publish-branch-lease.test.ts`),
@@ -67,8 +79,8 @@ function createCloneFixture() {
 }
 
 /**
- * Planta um hook `pre-push` que dorme — o `git push` passa a pendurar por 5 s
- * (determinístico, sem depender de rede/DNS/proxy).
+ * Planta um hook `pre-push` que dorme — o `git push` passa a pendurar por
+ * `HOOK_SLEEP_SECONDS` (determinístico, sem depender de rede/DNS/proxy).
  */
 function plantSleepingPrePushHook(cloneDir: string): void {
   const hookPath = join(cloneDir, '.git', 'hooks', 'pre-push');
@@ -126,8 +138,8 @@ describe('A1 — git pendurado não trava o publish (timeout real do processo)',
       expect(error).toBeInstanceOf(GitPushError);
       const pushError = error as GitPushError;
       expect(pushError.subcode).toBe('TIMEOUT');
-      // Encerrado pelo timeout (300 ms), não esperado os 5 s do hook.
-      expect(elapsedMs).toBeLessThan(HOOK_SLEEP_SECONDS * 1000 - 1000);
+      // Encerrado pelo timeout, não esperado o hook (margem de 2 s prova o corte).
+      expect(elapsedMs).toBeLessThan(HOOK_SLEEP_SECONDS * 1000 - 2000);
       expect(pushError.message).toMatch(/excedeu|timeout/i);
 
       // Reframe do push: nunca vaza o header de autenticação no detalhe auditado.
