@@ -24,6 +24,13 @@ afterEach(() => {
   window.history.replaceState(null, '', '/');
 });
 
+// A normalização de `?wm=` no mount acontece em efeito passivo (depois do DOM pintar, e
+// `findByTestId` resolve no DOM): asserção síncrona é corrida sob carga — aguarde com
+// `waitFor` (teto de 5 s do setup do jsdom).
+async function expectSearch(expected: string): Promise<void> {
+  await waitFor(() => expect(window.location.search).toBe(expected));
+}
+
 function mockJson(data: unknown, status = 200) {
   return new Response(JSON.stringify(data), {
     status,
@@ -243,7 +250,7 @@ describe('Issue #153 — Área do Webmaster em abas', () => {
     expect(lazyEditorCalls).toEqual([]);
 
     // URL sincronizada pelo replaceState (sem entrada nova no histórico).
-    expect(window.location.search).toBe('?wm=maintenance');
+    await expectSearch('?wm=maintenance');
   });
 
   it('deep-link ?wm=<slug> abre o Webmaster direto na aba alvo montando só 1/5', async () => {
@@ -258,7 +265,7 @@ describe('Issue #153 — Área do Webmaster em abas', () => {
       ).getAllByRole('tab');
       const index = TAB_SLUGS.indexOf(slug);
       expect(tabs[index]).toHaveAttribute('aria-selected', 'true');
-      expect(window.location.search).toBe(`?wm=${slug}`);
+      await expectSearch(`?wm=${slug}`);
 
       const visiblePanels = TAB_SLUGS.filter(
         (s) => document.getElementById(`wm-panel-${s}`)!.hidden === false,
@@ -297,7 +304,7 @@ describe('Issue #153 — Área do Webmaster em abas', () => {
       const { tabs } = getTablist();
       expect(tabs[0]).toHaveTextContent('Modo manutenção');
       expect(tabs[0]).toHaveAttribute('aria-selected', 'true');
-      expect(window.location.search).toBe('?wm=maintenance');
+      await expectSearch('?wm=maintenance');
       // Fallback silencioso: nenhum banner de erro.
       expect(screen.queryByRole('alert')).not.toBeInTheDocument();
 
@@ -586,7 +593,7 @@ describe('Issue #153 — Área do Webmaster em abas', () => {
       </StrictMode>,
     );
     await screen.findByTestId('webmaster-footer-panel', {}, { timeout: 5000 });
-    expect(window.location.search).toBe('?wm=footer');
+    await expectSearch('?wm=footer');
     cleanup();
     vi.unstubAllGlobals();
 
@@ -599,6 +606,6 @@ describe('Issue #153 — Área do Webmaster em abas', () => {
       </StrictMode>,
     );
     await screen.findByTestId('webmaster-maintenance-panel', {}, { timeout: 5000 });
-    expect(window.location.search).toBe('?wm=maintenance');
+    await expectSearch('?wm=maintenance');
   });
 });
