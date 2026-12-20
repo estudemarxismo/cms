@@ -51,5 +51,6 @@
 | [`fluxo-editorial.md`](./fluxo-editorial.md) | `#34`, `#35`, `#42`, `#54`, `#70` (retro) | `draft` | `N/A` — retro-UX | 10 (login → rascunhos → editor → revisão → publish) |
 | [`area-webmaster.md`](./area-webmaster.md) | `#12`, `#13`, `#14`, `#30` (retro) | `draft` | `docs/specs/estrutura-webmaster-workflow.md` (PR dos retro-specs) | 7 (área · cabeçalho · rodapé · categorias · FAQ · manutenção · publicação via PR) |
 | [`revisao-editorial.md`](./revisao-editorial.md) | `#15` (FE pendente) | `draft` | `docs/specs/revisao-editorial-e-diff.md` (PR dos retro-specs) | 8 (fila · workspace · prévia · comparação · checklist · thread · status PR/CI · aprovação) |
+| [`webmaster-reorganizacao.md`](./webmaster-reorganizacao.md) | `#153` | `draft` | `docs/specs/webmaster-reorganizacao.md` (PR #154) | 6 (shell-abas · manutenção · cabeçalho/menus · rodapé · categorias · FAQ) |
 
 Ao criar um documento, adicione a linha acima e mantenha `Status` igual ao frontmatter.
