@@ -66,7 +66,7 @@
 
 | Feature | Veredito | Rodadas | Range | Data |
 | :--- | :--- | :--- | :--- | :--- |
-| — *(nenhum review ainda)* | | | | |
+| ci-vitest-workers-e-min-release-age (PR #160) | REPROVADO | 1 | 579a4a5..c943fbd | 20/12/2026 |
 
 ## Referências
 
