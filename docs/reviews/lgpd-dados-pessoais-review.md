@@ -30,7 +30,7 @@ fechados:
 - **Revisor:** @sec · **Rodada:** `1` · **Data:** `20/12/2026`
 - **Tipo:** **retro-review** de domínio transversal (o código já está em produção; o veredito vale para o `main@f930896`, que é o `head` do range).
 
-> **Veredito: `APROVADO`** — 0 `[BLOQUEANTE]`, 0 `[ALTO]`, 1 `[MÉDIO]` e 2 `[SUGESTÃO]` com card. O tratamento de dado pessoal do CMS está **minimizado, mascarado nos logs e isolado em fixtures `.test`**; os desvios são de **menor privilégio na leitura da trilha** e de **política de retenção/descarte não escrita**, não de exposição pública. **Dado de menor: `N/A` — o ecossistema não coleta dado de criança/adolescente** (ver item 4; qualquer dúvida futura escala ao PO antes de liberar o gate).
+> **Veredito: `APROVADO`** — 0 `[BLOQUEANTE]`, 0 `[ALTO]`, 1 `[MÉDIO]` e 2 `[SUGESTÃO]` com card. O tratamento de dado pessoal do CMS está **minimizado, mascarado nos logs e isolado em fixtures `.test`**; os desvios são de **menor privilégio na leitura da trilha** e de **política de retenção/descarte não escrita** (L3, **fechado** por política escrita — ver §Fechados), não de exposição pública. **Dado de menor: `N/A` — o ecossistema não coleta dado de criança/adolescente** (ver item 4; qualquer dúvida futura escala ao PO antes de liberar o gate).
 
 ## Checks determinísticos
 
