@@ -1,6 +1,6 @@
 ---
 feature: webmaster-reorganizacao
-status: draft
+status: aprovado
 issue: "#153"
 spec: docs/specs/webmaster-reorganizacao.md
 telas:
@@ -15,9 +15,9 @@ data: 20/12/2026
 
 # UX — `webmaster-reorganizacao` (Área do Webmaster: painéis empilhados → abas organizadas)
 
-> **Status do documento:** `draft` — especificação de interface para a Issue `#153` antes da
-> implementação pelo `@dev` (aguarda **GATE 1** junto com a spec `docs/specs/webmaster-reorganizacao.md`,
-> PR `#154`). **Texto, ordem de abas, estados e regras de foco/teclado saem prontos daqui** — o `@dev`
+> **Status do documento:** `aprovado` — especificação de interface para a Issue `#153`, aprovada no
+> **GATE 1** (PO, em 20/12/2026) junto com a spec `docs/specs/webmaster-reorganizacao.md` (PR `#154`).
+> **Texto, ordem de abas, estados e regras de foco/teclado saem prontos daqui** — o `@dev`
 > não inventa microcopy, estado nem cor.
 
 ## 0. Contexto · Issue · spec (`docs/specs/webmaster-reorganizacao.md`) · telas afetadas

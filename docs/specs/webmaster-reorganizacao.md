@@ -1,6 +1,6 @@
 ---
 feature: webmaster-reorganizacao
-status: draft
+status: aprovado
 area: frontend
 risco_provisorio: baixo
 risco_efetivo: null
@@ -172,3 +172,4 @@ stateDiagram-v2
 | Data | Status | Evento | Ref |
 | :--- | :--- | :--- | :--- |
 | 20/12/2026 | draft | Spec criada pelo `@arq` | `t_de6b54c5` |
+| 20/12/2026 | aprovado | GATE 1 aprovado pelo PO — D1 ?wm= query string · D2 keep-alive · D3 barra única com divisor · P1 lista dobrada no tablist · U6 empty states fora do escopo | GATE 1 |
