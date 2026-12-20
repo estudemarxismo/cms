@@ -14,7 +14,7 @@ import { ROLE_PERMISSIONS, type MeResponse, type User } from '@estudemarxismo/sh
 import { App } from '../src/App.js';
 import { ToastProvider } from '../src/components/ToastProvider.js';
 import { WebmasterTabs } from '../src/components/WebmasterTabs.js';
-import { auditA11y, formatViolations } from './helpers/a11y.js';
+import { auditA11y, formatViolations, WCAG_FILTER } from './helpers/a11y.js';
 
 afterEach(() => {
   cleanup();
@@ -537,7 +537,11 @@ describe('Issue #153 — Área do Webmaster em abas', () => {
     expect(window.location.search).toBe('');
   });
 
-  it('U7 — axe (WCAG A/AA): abas + painel ativo sem violações críticas/sérias', async () => {
+  it('U7 — axe (WCAG 2.1 A/AA + WCAG 2.2 AA/wcag22aa): abas + painel ativo sem violações críticas/sérias', async () => {
+    // A auditoria usa o WCAG_FILTER do helper (inclui a tag `wcag22aa`). Critérios sem
+    // regra automatizada em jsdom — 2.4.11 (foco não obscurecido) e a medição real de
+    // 2.5.8 (tamanho do alvo, que depende de layout) — são verificação manual/Playwright.
+    expect(WCAG_FILTER).toMatchObject({ values: expect.arrayContaining(['wcag22aa']) });
     const calls: ApiCall[] = [];
     stubApi(calls);
     await openWebmaster();

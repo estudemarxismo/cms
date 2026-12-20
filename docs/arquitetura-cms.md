@@ -620,8 +620,12 @@ reportado pelo script, mas não entra no gate (segue o pipeline do Tailwind).
 `apps/web/tests/helpers/a11y.ts` (`auditA11y`). **Não** se usa `vitest-axe`/`jest-axe`
 (dependentes de matchers do jest — o projeto é Vitest, nunca jest).
 
-- **Regras:** `runOnly` nas tags **WCAG 2.1 A/AA** (`wcag2a`, `wcag2aa`, `wcag21a`,
-  `wcag21aa`). Nível AAA e regras de *best-practice* ficam fora.
+- **Regras:** `runOnly` nas tags **WCAG 2.1 A/AA + WCAG 2.2 AA** (`wcag2a`, `wcag2aa`,
+  `wcag21a`, `wcag21aa`, `wcag22aa`; no axe-core 4.14.1 a tag `wcag22aa` mapeia só
+  `target-size`/2.5.8). Nível AAA e regras de *best-practice* ficam fora.
+- **Fora da automação (verificação manual/Playwright, registrada no review da feature):**
+  2.4.11 (foco não obscurecido) e a medição real de 2.5.8 (tamanho do alvo depende de
+  layout — o jsdom não tem layout nem pintura, então o `target-size` ali não mede pixels).
 - **Critério de aceite:** **zero violações `critical`/`serious`** (o helper expõe `blocking`;
   violações moderadas/leves aparecem no relatório mas não reprovam).
 - **Cobertura:** os fluxos de maior complexidade — Estúdio 50/50 (editor rico + preview +
