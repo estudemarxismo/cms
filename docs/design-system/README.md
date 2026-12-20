@@ -476,7 +476,7 @@ Valores do site: `estudemarxismo-site/src/styles/global.css:16-40` (Papel), `:10
 | `--border-hairline` | `#E6DFD5` | **`#c8c8c2`** | `--color-border` | 1,50:1 — decorativo |
 | `--border-strong` | `#CFC6B8` | **`#a9a9a2`** | `--color-border-strong` | 2,11:1 — decorativo |
 | `--border-control` | `#8C8275` | **`#898884`** ⚠️ derivado | `color-mix(in srgb, var(--color-ink-secondary) 70%, var(--color-bg-elevated))` | **3,40:1** elevado · **3,17:1** papel ✅ |
-| `--border-control-hover` | `#5E564C` | **`#585751`** | `--color-ink-secondary` | 8,6:1 (hover pode ser mais forte) |
+| `--border-control-hover` | `#5E564C` | **`#585751`** | `--color-ink-secondary` | **6,47:1** (hover sempre mais forte que o repouso) |
 | `--shadow-card` / `--shadow-popover` | base `rgb(26 25 24 / …)` | **base `rgb(25 25 24 / …)`** | `--color-ink` `#191918` | — |
 
 **Por que a borda de controle é derivada:** nenhum token de borda do site atinge 3:1
