@@ -15,6 +15,7 @@ import {
   type ReviewComment,
   type UserRole,
 } from '@estudemarxismo/shared';
+import { resolveHistoryActor } from '../auth/actor-visibility.js';
 import { recordAuditLog, withTransaction, type CmsDatabase } from '../db/client.js';
 import {
   contentItems,
@@ -707,7 +708,7 @@ export function createDraftsRouter(db: CmsDatabase) {
     const events: DraftHistoryEvent[] = eventRows.map(({ event, actorName, actorEmail }) =>
       mapRevisionEventToHistory(
         event,
-        actorName || actorEmail ? { name: actorName ?? actorEmail ?? '', email: actorEmail ?? '' } : null,
+        resolveHistoryActor(user.role, { name: actorName, email: actorEmail }),
       ),
     );
 
