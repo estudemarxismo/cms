@@ -104,11 +104,81 @@ const STATIC_ROUTES = [
 /** Prefixos de rotas dinâmicas do portal. */
 const DYNAMIC_PREFIXES = ['/analises/', '/estudo/', '/trilhas/'];
 
-/** `true` para hrefs externos/tel/mailto (não precisam resolver para uma rota). */
-export function isExternalHref(href: string): boolean {
+/** Classe de destino de um href aceito pela allowlist do portal. */
+export type HrefTarget = 'internal' | 'anchor' | 'external';
+
+/** Instrução única (PT-BR) da allowlist — mesma mensagem do backend. */
+export const HREF_POLICY_MESSAGE =
+  'Use https://, http://, mailto:, tel:, um caminho interno iniciado por / ou uma âncora iniciada por #.';
+
+/** Esquemas absolutos aceitos (host/endereço obrigatório). */
+const ALLOWED_ABSOLUTE_HREF = /^(?:https?:\/\/[^/?#]+|(?:mailto|tel):[^?]+)/i;
+
+/** `true` quando a string tem caractere de controle C0/DEL (o parser de URL os descarta). */
+function hasControlChar(value: string): boolean {
+  for (let index = 0; index < value.length; index += 1) {
+    const code = value.charCodeAt(index);
+    if (code < 0x20 || code === 0x7f) return true;
+  }
+  return false;
+}
+
+/**
+ * Classifica um href contra a **allowlist de esquema** do portal (espelho de
+ * `apps/api/src/services/site-routes.ts`): `https:`, `http:`, `mailto:`, `tel:`,
+ * caminho interno (`/…`) e âncora (`#…`). Qualquer outro esquema é recusado.
+ *
+ * @param href Valor cru do href.
+ * @returns A classe do destino, ou `null` quando está fora da allowlist
+ * (inclusive vazio, `#` sozinho, protocol-relative `//host` e absoluta sem destino).
+ * @example
+ * ```ts
+ * classifyHref('https://www.marxists.org/'); // 'external'
+ * classifyHref('/sobre/');                  // 'internal'
+ * classifyHref('javascript:alert(1)');      // null
+ * ```
+ */
+export function classifyHref(href: string): HrefTarget | null {
   const trimmed = href.trim();
-  if (trimmed === '') return false;
-  return /^[a-z][a-z0-9+.-]*:/i.test(trimmed) || !trimmed.startsWith('/');
+  if (trimmed === '') return null;
+  // Espaço cru (deve vir %20) ou controle (descartado pelo parser de URL): recusa.
+  if (/\s/.test(trimmed) || hasControlChar(trimmed)) return null;
+  if (trimmed.startsWith('#')) return trimmed.length > 1 ? 'anchor' : null;
+  if (trimmed.startsWith('//')) return null;
+  if (trimmed.startsWith('/')) return 'internal';
+  if (ALLOWED_ABSOLUTE_HREF.test(trimmed)) return 'external';
+  return null;
+}
+
+/**
+ * `true` quando o href está **dentro** da allowlist de esquema do portal.
+ *
+ * @param href Valor cru do href.
+ * @returns `true` para `https://`, `http://`, `mailto:`, `tel:`, `/…` e `#…`.
+ * @example
+ * ```ts
+ * isAllowedHref('mailto:contato@estudemarxismo.com.br'); // true
+ * isAllowedHref('data:text/html,<script>alert(1)</script>'); // false
+ * ```
+ */
+export function isAllowedHref(href: string): boolean {
+  return classifyHref(href) !== null;
+}
+
+/**
+ * `true` para hrefs **externos** (absolutos com esquema permitido), que não
+ * precisam resolver para uma rota do portal. Derivado de {@link classifyHref}.
+ *
+ * @param href Valor cru do href.
+ * @returns `true` só para `https://`, `http://`, `mailto:` e `tel:`.
+ * @example
+ * ```ts
+ * isExternalHref('https://www.marxists.org/'); // true
+ * isExternalHref('#conteudo');                 // false
+ * ```
+ */
+export function isExternalHref(href: string): boolean {
+  return classifyHref(href) === 'external';
 }
 
 /** Normaliza um caminho interno (barra final, sem query/âncora). */
@@ -183,11 +253,19 @@ function validateNode(
   }
   if (node.href === '') {
     issues.push({ path, message: `O item "${node.label || path}" não tem destino (href).` });
-  } else if (!isExternalHref(node.href) && !isValidInternalRoute(node.href)) {
-    issues.push({
-      path,
-      message: `O link interno "${node.href}" de "${node.label}" não corresponde a nenhuma rota do portal.`,
-    });
+  } else {
+    const target = classifyHref(node.href);
+    if (target === null) {
+      issues.push({
+        path,
+        message: `O destino "${node.href}" de "${node.label}" não é permitido. ${HREF_POLICY_MESSAGE}`,
+      });
+    } else if (target === 'internal' && !isValidInternalRoute(node.href)) {
+      issues.push({
+        path,
+        message: `O link interno "${node.href}" de "${node.label}" não corresponde a nenhuma rota do portal.`,
+      });
+    }
   }
   if (node.children.length > 0 && depth >= 1) {
     issues.push({ path, message: `"${node.label}" tem subitens abaixo de um submenu — só um nível é permitido.` });

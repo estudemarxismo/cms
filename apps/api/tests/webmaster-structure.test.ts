@@ -516,3 +516,88 @@ describe('Issue #51 — unidade do serviço de workflow estrutural', () => {
     expect(validateSiteSettingValue('text', 'qualquer coisa').ok).toBe(true);
   });
 });
+
+describe('achado W3 — allowlist de esquema nos hrefs (borda da API)', () => {
+  const BLOCKED = [
+    'javascript:alert(1)',
+    'JaVaScRiPt:alert(1)',
+    'data:text/html,<script>alert(1)</script>',
+    'vbscript:msgbox(1)',
+    'java\tscript:alert(1)',
+    '//evil.example/x',
+    'foo/bar',
+  ];
+  const ALLOWED = [
+    'https://www.marxists.org/',
+    'http://localhost:4321/',
+    'mailto:contato@estudemarxismo.com.br',
+    'tel:+5511999999999',
+    '/sobre/',
+    '#conteudo',
+  ];
+
+  it('POST/PATCH de item de navegação recusam esquema fora da allowlist e aceitam os permitidos', async () => {
+    const h = setupApp();
+    try {
+      const menuId = await createMenu(h);
+
+      for (const href of BLOCKED) {
+        const res = await h.req(WEBMASTER, '/api/webmaster/navigation/items', {
+          method: 'POST',
+          body: { menuId, itemKind: 'link', label: 'Clique', href },
+        });
+        expect(res.status, href).toBe(400);
+        const body = (await res.json()) as { error: string; issues: Record<string, string[]> };
+        expect(body.error).toBe('VALIDATION_ERROR');
+        expect(body.issues.href?.join(' '), href).toContain('Destino não permitido');
+      }
+
+      const ids: string[] = [];
+      for (const href of ALLOWED) {
+        const res = await h.req(WEBMASTER, '/api/webmaster/navigation/items', {
+          method: 'POST',
+          body: { menuId, itemKind: 'link', label: `Item ${href}`, href },
+        });
+        expect(res.status, href).toBe(201);
+        ids.push(((await res.json()) as { item: { id: string } }).item.id);
+      }
+
+      const patched = await h.req(WEBMASTER, `/api/webmaster/navigation/items/${ids[0]}`, {
+        method: 'PATCH',
+        body: { href: 'javascript:alert(1)' },
+      });
+      expect(patched.status).toBe(400);
+      expect(((await patched.json()) as { error: string }).error).toBe('VALIDATION_ERROR');
+    } finally {
+      h.close();
+    }
+  });
+
+  it('POST de pergunta do FAQ recusa linkHref fora da allowlist e aceita os permitidos', async () => {
+    const h = setupApp();
+    try {
+      const groupId = await createFaqGroup(h);
+
+      for (const linkHref of BLOCKED) {
+        const res = await h.req(WEBMASTER, '/api/webmaster/faq/items', {
+          method: 'POST',
+          body: { groupId, question: 'Como?', answer: 'Assim.', linkLabel: 'Clique', linkHref },
+        });
+        expect(res.status, linkHref).toBe(400);
+        const body = (await res.json()) as { error: string; issues: Record<string, string[]> };
+        expect(body.error).toBe('VALIDATION_ERROR');
+        expect(body.issues.linkHref?.join(' '), linkHref).toContain('Destino não permitido');
+      }
+
+      for (const linkHref of ALLOWED) {
+        const res = await h.req(WEBMASTER, '/api/webmaster/faq/items', {
+          method: 'POST',
+          body: { groupId, question: `Pergunta ${linkHref}`, answer: 'Resposta.', linkLabel: 'Abrir', linkHref },
+        });
+        expect(res.status, linkHref).toBe(201);
+      }
+    } finally {
+      h.close();
+    }
+  });
+});

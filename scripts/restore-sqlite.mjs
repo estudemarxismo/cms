@@ -18,7 +18,7 @@
  *
  * A chave vem de `--key` ou de `BACKUP_ENCRYPTION_KEY` (mesma do backup).
  */
-import { readFileSync, writeFileSync, existsSync, statSync, rmSync, mkdtempSync, mkdirSync } from 'node:fs';
+import { readFileSync, writeFileSync, existsSync, statSync, rmSync, mkdtempSync, mkdirSync, openSync, writeSync, fsyncSync, closeSync, renameSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -29,9 +29,113 @@ import { createLogger, decryptBuffer, resolveEncryptionKey, verifyIntegrity, ENC
  *
  * @param {Buffer} buf
  * @returns {boolean}
+ * @example
+ * isEncrypted(readFileSync('/backups/cms-backup-20261217T030000Z.db.enc')); // true
  */
 export function isEncrypted(buf) {
   return buf.length >= ENC_MAGIC.length && buf.subarray(0, ENC_MAGIC.length).equals(ENC_MAGIC);
+}
+
+/** `fsync` do diretório (durabilidade do `rename`); best-effort onde não há suporte. */
+function fsyncDir(dir) {
+  let fd;
+  try {
+    fd = openSync(dir, 'r');
+    fsyncSync(fd);
+  } catch {
+    // Windows não abre diretório como fd e alguns FS de rede recusam fsync:
+    // a garantia de atomicidade do rename continua valendo, só a de durabilidade não.
+  } finally {
+    if (fd !== undefined) {
+      try {
+        closeSync(fd);
+      } catch {
+        // fd já inválido — nada a fazer.
+      }
+    }
+  }
+}
+
+/**
+ * Grava `data` num destino de forma **atômica**: escreve em `<dest>.tmp` no
+ * **mesmo diretório**, faz `fsync` e só então `rename` para o destino (atômico
+ * no mesmo FS).
+ *
+ * É o caminho de recuperação de desastre: uma falha no meio da escrita (disco
+ * cheio, OOM, `docker stop`) não pode deixar `/data/cms.db` truncado, porque o
+ * banco antigo já foi renomeado pelo runbook §5. Em qualquer erro o `.tmp` é
+ * removido e o destino permanece intacto/ausente — nunca parcial (B3).
+ *
+ * @param {string} targetPath Destino final.
+ * @param {Buffer} data Conteúdo já decifrado e verificado.
+ * @param {object} [deps] Primitivas injetáveis (teste de falha parcial).
+ * @param {(fd:number, buf:Buffer)=>number} [deps.write] Default `fs.writeSync`.
+ * @param {(fd:number)=>void} [deps.fsync] Default `fs.fsyncSync`.
+ * @returns {{ tmpPath: string }} O caminho do temporário usado (= `<dest>.tmp`).
+ * @throws {Error} Falha de I/O; o `.tmp` já foi limpo quando lança.
+ * @example
+ * writeFileAtomic('/data/cms.db', readFileSync('/backups/snap.db'), {});
+ */
+export function writeFileAtomic(targetPath, data, deps = {}) {
+  const write = deps.write ?? writeSync;
+  const fsync = deps.fsync ?? fsyncSync;
+  const tmpPath = `${targetPath}.tmp`;
+  let fd = null;
+  try {
+    mkdirSync(path.dirname(targetPath), { recursive: true });
+    fd = openSync(tmpPath, 'w');
+    for (let off = 0; off < data.length; ) {
+      const written = write(fd, data.subarray(off));
+      if (!(written > 0)) throw new Error('escrita curta no arquivo temporário do restore');
+      off += written;
+    }
+    fsync(fd);
+    closeSync(fd);
+    fd = null;
+    renameSync(tmpPath, targetPath);
+    fsyncDir(path.dirname(targetPath));
+    return { tmpPath };
+  } catch (err) {
+    if (fd !== null) {
+      try {
+        closeSync(fd);
+      } catch {
+        // fd já inválido — a limpeza do `.tmp` abaixo é o que importa.
+      }
+    }
+    rmSync(tmpPath, { force: true });
+    throw err;
+  }
+}
+
+/**
+ * Grava o conteúdo já verificado e devolve o resultado final do restore,
+ * traduzindo falha de I/O em código estável (`WRITE_FAILED`) — o
+ * `restoreArtifact` devolve resultado, não lança.
+ *
+ * @param {object} p
+ * @param {string} p.outPath Destino final.
+ * @param {Buffer} p.plain Conteúdo decifrado e íntegro.
+ * @param {object} [p.writeDeps] Injetável (ver `writeFileAtomic`).
+ * @param {boolean} p.encrypted Proveniência do artefato (eco no resultado).
+ * @param {string[]} p.integrity Saída do `PRAGMA integrity_check`.
+ * @param {(lvl:string,msg:string,fields?:object)=>void} p.logger
+ * @returns {{ ok: boolean, code?: string, encrypted: boolean, sizeBytes: number, integrity: string[] }}
+ * @example
+ * persistRestore({ outPath: '/data/cms.db', plain: buf, encrypted: true, integrity: ['ok'], logger });
+ */
+function persistRestore({ outPath, plain, writeDeps, encrypted, integrity, logger }) {
+  try {
+    writeFileAtomic(outPath, plain, writeDeps);
+    logger('info', 'restore.written', { outPath, sizeBytes: plain.length });
+    return { ok: true, encrypted, sizeBytes: plain.length, integrity };
+  } catch (err) {
+    logger('error', 'restore.write_failed', {
+      outPath,
+      error: err instanceof Error ? err.message : 'unknown',
+    });
+    return { ok: false, code: 'WRITE_FAILED', encrypted };
+  }
 }
 
 /** Roda `integrity_check` num buffer, escrevendo-o num arquivo temporário. */
@@ -55,8 +159,11 @@ function integrityOfBuffer(buf) {
  * @param {Buffer|null} [p.key] Chave AES-256 (necessária se o artefato for cifrado).
  * @param {boolean} [p.verifyOnly] Só verifica, não grava.
  * @param {boolean} [p.force] Permite sobrescrever o destino.
+ * @param {object} [p.writeDeps] Primitivas injetáveis de escrita (ver `writeFileAtomic`).
  * @param {(lvl:string,msg:string,fields?:object)=>void} [p.logger]
  * @returns {{ ok: boolean, code?: string, encrypted?: boolean, sizeBytes?: number, integrity?: string[] }}
+ * @example
+ * restoreArtifact({ inPath: '/backups/snap.db.enc', outPath: '/data/cms.db', key, force: true });
  */
 export function restoreArtifact(p) {
   const logger = p.logger ?? createLogger();
@@ -108,10 +215,14 @@ export function restoreArtifact(p) {
       });
     }
   }
-  mkdirSync(path.dirname(p.outPath), { recursive: true });
-  writeFileSync(p.outPath, plain);
-  logger('info', 'restore.written', { outPath: p.outPath, sizeBytes: plain.length });
-  return { ok: true, encrypted, sizeBytes: plain.length, integrity: integrity.result };
+  return persistRestore({
+    outPath: p.outPath,
+    plain,
+    writeDeps: p.writeDeps,
+    encrypted,
+    integrity: integrity.result,
+    logger,
+  });
 }
 
 const HELP = `Restore de snapshot do SQLite do CMS (issue #16)

@@ -1,0 +1,22 @@
+# CODEOWNERS — estudemarxismo/cms
+#
+# Metodologia v2 (GATE 2): o merge squash só acontece com revisão do dono do
+# escopo. No GitHub, o CODEOWNERS solicita o revisor automaticamente quando o
+# PR toca um caminho listado; a exigência formal de aprovação é procedural
+# (a org está no plano free, sem rulesets — ver docs/runbooks/gate-merge.md).
+#
+# CRITÉRIO: o PO (@opedropontes) é o aprovador final de TUDO — a regra global
+# cobre qualquer arquivo. O CODEOWNERS não substitui o review do @sec
+# (docs/reviews) nem o GATE 1 (spec aprovada); apenas garante que a revisão
+# chegue a quem decide.
+#
+# Revisão de domínio antes do GATE 2 (procedural, não é owner de arquivo):
+#   apps/api/**, packages/**              @sec (AppSec) + @arq (contratos/ADR)
+#   apps/api/src/db/migrations/**         @arq (modelagem) + @sec (migração destrutiva)
+#   apps/api/src/auth/**, git/**          @sec (superfície de autenticação/publicação)
+#   apps/web/**                           @ui-ux (se area: frontend) + @sec
+#   docs/adr/**, docs/specs/**, docs/ux/** @arq
+#   docs/reviews/**                       @sec
+#   .github/**, scripts/**                @infra (CI/CD e segredos)
+
+*                       @opedropontes

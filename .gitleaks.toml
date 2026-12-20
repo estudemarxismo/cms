@@ -1,0 +1,34 @@
+# .gitleaks.toml — Estude Marxismo / CMS
+#
+# Estende 100% do ruleset padrão do Gitleaks (`useDefault = true`).
+# Nenhuma regra é desligada em massa: a única allowlist abaixo é estreita,
+# amarrada a UM arquivo de teste e a UM padrão de string, com justificativa.
+#
+# Política (metodologia v2, Onda 0): segredo commitado = [BLOQUEANTE].
+# Allowlist só entra com:
+#   1. justificativa inline (arquivo:linha + por que não é segredo);
+#   2. a regra específica (`id = "..."`), nunca `disableRules` global;
+#   3. `regexes` estreito, não `paths` de diretório inteiro.
+#
+# Baseline de 2026-12-20 (histórico completo, 131 commits): 0 achados reais.
+
+[extend]
+useDefault = true
+
+# ─────────────────────────────────────────────────────────────────────────────
+# Allowlist 1 — fixtures de teste do editor de trilha
+#
+# `apps/web/tests/trilha-editor.test.tsx` tem `fieldKey: 'etapas.0.quiz.<campo>'`
+# (linhas 178 e 184). A regra `generic-api-key` casa `chave: 'valor'` e trata o
+# path do schema como se fosse um token. São strings do próprio teste, sem
+# valor secreto nenhum.
+#
+# Escopo: apenas `generic-api-key`, apenas valores que sejam um path de quiz.
+# Qualquer outro "api key" nesse mesmo arquivo continua sendo reportado.
+# ─────────────────────────────────────────────────────────────────────────────
+[[rules]]
+id = "generic-api-key"
+  [[rules.allowlists]]
+  description = "Fixture de teste: paths do schema de trilha casam com generic-api-key. Ver apps/web/tests/trilha-editor.test.tsx:178."
+  regexTarget = "secret"
+  regexes = ['''^etapas\.\d+\.quiz\.[a-zA-Z0-9_.]+$''']

@@ -80,6 +80,18 @@ function createHarness() {
     expect(res.status).toBe(201);
   };
 
+  // D1 (ADR-0016 §8): o carimbo de direitos autorais é ato de revisor/webmaster.
+  // O rascunho do escritor nasce com o campo desmarcado e quem publica o atesta.
+  const glossarioPayload = {
+    termo: 'Mais-valia',
+    definicao_curta: 'Valor excedente produzido pela força de trabalho e apropriado pelo capital.',
+    categoria_principal: 'economia-politica',
+    status: 'publicado',
+    licenca: 'CC BY-SA 4.0',
+    fonte_nome: 'Redação Estude Marxismo',
+    revisao_direitos_autorais: false,
+  };
+
   const createGlossarioDraft = async (authorEmail: string, slug = 'mais-valia') => {
     const res = await req('/api/drafts', authorEmail, {
       method: 'POST',
@@ -87,22 +99,22 @@ function createHarness() {
         targetType: 'glossario',
         slug,
         title: 'Mais-valia',
-        payload: {
-          termo: 'Mais-valia',
-          definicao_curta:
-            'Valor excedente produzido pela força de trabalho e apropriado pelo capital.',
-          categoria_principal: 'economia-politica',
-          status: 'publicado',
-          licenca: 'CC BY-SA 4.0',
-          fonte_nome: 'Redação Estude Marxismo',
-          revisao_direitos_autorais: true,
-        },
+        payload: glossarioPayload,
         bodyMdx: 'A mais-valia expressa a diferença entre o valor produzido e o valor da força de trabalho.',
       },
     });
     expect(res.status).toBe(201);
     const { draft } = await json<{ draft: Draft }>(res);
     return draft;
+  };
+
+  /** Atestação da revisão de direitos pelo revisor (bump de versão: draft → v2). */
+  const attestCopyright = async (draftId: string) => {
+    const res = await req(`/api/drafts/${draftId}`, REVISOR, {
+      method: 'PATCH',
+      body: { payload: { ...glossarioPayload, revisao_direitos_autorais: true } },
+    });
+    expect(res.status).toBe(200);
   };
 
   const transition = (draftId: string, email: string, status: string, extra: object = {}) =>
@@ -122,6 +134,7 @@ function createHarness() {
     json,
     createUser,
     createGlossarioDraft,
+    attestCopyright,
     transition,
     getDraft,
     createPullRequest,
@@ -196,13 +209,14 @@ describe('Issue #39 — máquina de estados inviolável (publish / PATCH / pages
 
       const draft = await h.createGlossarioDraft(ESCRITOR);
 
-      // Escritor envia para revisão
+      // Revisor atesta os direitos (D1) e o escritor envia para revisão
+      await h.attestCopyright(draft.id);
       expect((await h.transition(draft.id, ESCRITOR, 'in_review')).status).toBe(200);
 
       // Revisor publica: fluxo existente segue verde
       const publishRes = await h.req(`/api/drafts/${draft.id}/publish`, REVISOR, {
         method: 'POST',
-        body: { expectedVersion: 1 },
+        body: { expectedVersion: 2 },
       });
       expect(publishRes.status).toBe(200);
       const publishBody = await h.json<{
@@ -225,7 +239,7 @@ describe('Issue #39 — máquina de estados inviolável (publish / PATCH / pages
       // Republicação idempotente do mesmo branch/PR a partir de `pr_open` continua permitida
       const republishRes = await h.req(`/api/drafts/${draft.id}/publish`, REVISOR, {
         method: 'POST',
-        body: { expectedVersion: 1 },
+        body: { expectedVersion: 2 },
       });
       expect(republishRes.status).toBe(200);
       expect(h.createPullRequest).toHaveBeenCalledTimes(2);
