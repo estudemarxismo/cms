@@ -39,6 +39,9 @@ Os documentos em `docs/` descrevem o **estado atual** (arquitetura, DER, identid
 | [adr-0010](./adr-0010-publicacao-concorrencia.md) | Concorrência na publicação (multi-publisher) — concorrência otimista por revisão + single-flight lock + lease explícito | Aprovado (17/12/2026 — decisão do dono) | 17/12/2026 |
 | [adr-0011](./adr-0011-dispatcher-editores-e-estrutura.md) | Dispatcher de editores por `targetType` + editor JSON estruturado reutilizável (descritor de campos × validação Zod do shared) | Proposto | 19/12/2026 |
 | [adr-0012](./adr-0012-workflow-status-por-linha-itens-estruturais.md) | `workflow_status` por linha nos itens estruturais (`navigation_items`, `faq_groups`, `faq_items`, `site_settings`) — enum editorial canônico espelhado, transições por linha + auditoria em `audit_logs`; publish/PR fora do escopo (#12–#14) | Aprovado (19/12/2026 — decisão do PO) | 19/12/2026 |
+| [adr-0018](./adr-0018-release-shared-tag-no-sha-revisado.md) | Release do `@estudemarxismo/shared`: tag anotada no SHA aprovado da `main` (nunca em branch), tag imutável, ledger `RELEASES.md` e publish só pelo `release.yml` (não supersede o ADR-0001) | Proposto | 20/12/2026 |
+
+> **Numeração 0013–0017 (reservada).** Os números `0013` a `0017` estão alocados no `PLANO-ADEQUACAO-V2.md` (Onda 1, item 7) para as decisões estruturais que ainda serão escritas — auth (`0013`), publish-PR (`0014`), backup R2 (`0015`), copyright MIA (`0016`) e revisão editorial (`0017`). Por isso o ADR desta leva é o `0018`: **não é erro de sequência** e os números reservados não devem ser reaproveitados para outra decisão.
 
 ## Como criar um ADR
 
