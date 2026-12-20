@@ -1,4 +1,8 @@
-import { ALLOWED_STATUS_TRANSITIONS, EDITORIAL_STATUS_LABELS } from './editorial-workflow.js';
+import {
+  ALLOWED_STATUS_TRANSITIONS,
+  EDITORIAL_STATUS_LABELS,
+  type StatusCheck,
+} from './editorial-workflow.js';
 
 /**
  * Regras de domínio do **workflow por linha** das tabelas de estrutura do site
@@ -66,6 +70,15 @@ export const MANAGED_SETTING_GROUP: SiteSettingGroup = 'maintenance';
  * Em #51 nenhuma linha estrutural alcança `pr_open`/`published` (ADR-0012 §2.1.2).
  */
 export const PUBLISH_RESERVED_STATUSES: readonly string[] = ['pr_open', 'published'];
+
+/**
+ * Estados em que a linha estrutural **já saiu do CMS rumo ao repositório do site**
+ * (`pr_open` = Pull Request aberto; `published` = merge feito). Editar o banco nesses
+ * estados faria o CMS divergir do arquivo versionado (o PR continuaria com o valor
+ * antigo) — mesma regra que os drafts aplicam com `READ_ONLY_WORKFLOW_STATUSES`.
+ * Achado **W2** do review `docs/reviews/webmaster-endpoints-review.md`.
+ */
+export const STRUCTURE_READ_ONLY_STATUSES: readonly string[] = ['pr_open', 'published'];
 
 /** Resultado da validação do `valueText` de uma configuração. */
 export interface SettingValueCheck {
@@ -168,4 +181,41 @@ export function structureTransitionReason(current: string, next: string): string
     `Transição de "${label(current)}" para "${label(next)}" ` +
     'não permitida para itens estruturais do site.'
   );
+}
+
+/**
+ * Verifica se uma linha estrutural pode ser editada/excluída no estado atual.
+ *
+ * Editar em `pr_open`/`published` faria o CMS divergir do arquivo versionado (o
+ * Pull Request continuaria com o valor antigo até o merge) — por isso a mutação é
+ * recusada com `409 REVISION_LOCKED_STRUCTURE` e a mensagem ensina o caminho de
+ * reabertura (mesmo princípio do `REVISION_LOCKED` dos drafts).
+ *
+ * @param currentStatus `workflow_status` da linha (enum editorial canônico).
+ * @returns `{ allowed: true }` ou `{ allowed: false, reason }` com o caminho de reabertura.
+ * @example
+ * ```ts
+ * canEditStructureRow('draft');   // { allowed: true }
+ * canEditStructureRow('pr_open'); // { allowed: false, reason: '… changes_requested …' }
+ * ```
+ */
+export function canEditStructureRow(currentStatus: string): StatusCheck {
+  if (!STRUCTURE_READ_ONLY_STATUSES.includes(currentStatus)) {
+    return { allowed: true };
+  }
+
+  const label =
+    (EDITORIAL_STATUS_LABELS as Record<string, string | undefined>)[currentStatus] ?? currentStatus;
+  const reopen =
+    currentStatus === 'published'
+      ? 'arquive e restaure o item pela rota de status ("archived" → "draft")'
+      : 'envie o item para "Ajustes solicitados" (POST …/:id/status com {"status":"changes_requested"})';
+
+  return {
+    allowed: false,
+    reason:
+      `"${label}" significa que a estrutura já foi enviada ao repositório do site: editar aqui ` +
+      'faria o CMS divergir do arquivo versionado (o Pull Request continuaria com o valor antigo). ' +
+      `Reabra o item antes de editar — ${reopen} — e publique novamente para atualizar o PR.`,
+  };
 }
