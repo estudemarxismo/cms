@@ -144,7 +144,7 @@ O Trivy **não** foi re-medido do zero, de propósito: o delta não altera nenhu
 | payload abaixo do mínimo (`magic + iv + 8 B`) | rejeitado — `artefato cifrado truncado` | rejeitado — idem |
 | ciphertext com 1 byte invertido | rejeitado — idem | rejeitado — idem |
 
-- **Nenhuma divergência entre as versões** em 6 formas de ataque: a opção explícita não fecha uma falha explorável neste formato — impede que uma evolução do formato (tag de tamanho variável) faça o leitor inferir o tamanho. É literalmente o que o texto novo afirma.
+- **Nenhuma divergência entre as versões** em 5 formas de ataque (mais o controle legítimo): a opção explícita não fecha uma falha explorável neste formato — impede que uma evolução do formato (tag de tamanho variável) faça o leitor inferir o tamanho. É literalmente o que o texto novo afirma.
 - **Formato inalterado:** com IV fixo as duas versões produzem artefato **byte a byte idêntico** (80 B, `454d424b310a…d730de`); leitura cruzada funciona nas duas direções (pré-fix decifra artefato do head e vice-versa).
 - **Código no head:** guard `scripts/backup-sqlite.mjs:292`, slice da tag `:301`, `createDecipheriv` com a opção `:303`. O teste `apps/api/tests/backup-sqlite.test.ts:288` e o comentário `:295-296` descrevem a falha AEAD — consistente com a doc nova. O nome do teste ("rejeita auth tag curta … em vez de aceitar tag truncada") descreve a asserção, não o código pré-fix; não é achado.
 
@@ -242,7 +242,6 @@ Nenhum dado real de titular (muito menos de menor) foi usado na minha evidência
 | # | Severidade | Descrição | Card | Dono |
 | :--- | :--- | :--- | :--- | :--- |
 | S3 | `[SUGESTÃO]` | 1 dos 22 HIGH do `tar@7.5.22` (`CVE-2026-140242`) tem correção dentro do range declarado pelo npm (`tar` 7.5.24); a doc ainda diz que depende do upstream | `t_ff7aa920` | `@infra` |
-| — | `[SUGESTÃO]` | `@hono/node-server` 1.19.20 com MEDIUM `CVE-2026-118663` — é o +1 MEDIUM da imagem buildada (`22/7/0`) | `t_7cedacd1` | `@dev` |
 
 ## Checklist de release (GATE 2)
 
