@@ -140,7 +140,20 @@ fora do catálogo — é o que torna uma referência "quebrada" detectável.
       e `publish_total`. É o que prova onde o tempo é gasto e o ganho do cache — sem
       instrumentação, "provavelmente minutos" não é evidência. O `ms` é inteiro; nada de
       payload editorial/PII no log.
-   7. **O que o publish valida vs. o que o PR valida.** O publish **não** roda o build
+   7. **Timeout e teto de saída em *todo* comando Git (achado A1, 20/12).** Cada invocação
+      de `git` do motor (`clone`, `fetch`, `ls-remote`, `push`, `push --delete`, `worktree
+      add`, `add`, `commit`, `rev-parse`) roda com `timeout` por comando — `GIT_TIMEOUT_MS`,
+      default `120000` ms — e `maxBuffer` de **10 MB** (`execFile` sem shell). Sem isso, um
+      `git fetch`/`push` pendurado (rede, DNS, GitHub lento, proxy) ficava em voo para
+      sempre: `withRepoLock` serializa **todas** as operações do clone e o `publish-lock`
+      não expira, então a fila congelava e o publish só voltava após restart do container.
+      Estouro de tempo → `GitPushError('TIMEOUT')`, log `site.git.timeout`, **HTTP 502
+      `PUBLISH_GIT_PUSH_FAILED`** com `subcode: 'TIMEOUT'` (nunca 500 genérico) e auditoria
+      `draft.publish_push_timeout`; o processo é encerrado, a fila do clone **volta a
+      andar** e a próxima operação do mesmo clone roda. O `detail` auditado é **redigido**
+      (nenhum `-c <valor>`; desde o A2 a credencial vai pelo env, então o token não entra em
+      `audit_logs`/alerta).
+   8. **O que o publish valida vs. o que o PR valida.** O publish **não** roda o build
       completo do site: valida o que **muda** com `astro check` (schema/tipos do conteúdo) e
       abre o PR. O **build PURO do site inteiro + o deploy** são responsabilidade do **CI do
       PR** (decisão "Opção A"): rodar o build completo antes do push seria trabalho
@@ -182,10 +195,19 @@ fora do catálogo — é o que torna uma referência "quebrada" detectável.
 4. **Prune de `editorial/*`**: após merge confirmado (webhook ou `POST /api/drafts/:id/sync-pr`),
    a branch remota `editorial/<slug>` é removida com `git push <remote> --delete`. Guarda de
    prefixo em `deleteRemoteBranch`; falha na limpeza é logada e não invalida o `published`.
-5. **Token do GitHub fora da URL**: a autenticação Git usa `git -c http.extraHeader="AUTHORIZATION:
-   basic <base64>"` (`buildGitAuthArgs`) por invocação, em vez de `https://x-access-token:***@…`.
-   O token nunca é persistido em `.git/config` nem aparece em logs/argv da URL. A URL do remoto
-   permanece limpa.
+5. **Token do GitHub fora da URL e fora do argv**: a autenticação Git vai por
+   `GIT_CONFIG_COUNT`/`GIT_CONFIG_KEY_0`/`GIT_CONFIG_VALUE_0` no **env** do processo
+   (`buildGitAuthEnv`), em vez de `-c http.extraHeader="AUTHORIZATION: basic <base64>"` no argv
+   ou `https://x-access-token:…` na URL. O argv de um processo é legível por qualquer usuário
+   do host (`/proc/<pid>/cmdline`, 0444) e base64 decodifica de volta na credencial; o env é
+   0400 — só o dono lê (achado A2). O token nunca é persistido em `.git/config`, não aparece em
+   logs de erro do git e a URL do remoto permanece limpa. Do lado do *mint* (achado A3): o
+   publicador pede **permissões mínimas** (`permissions: { contents: write, pull_requests: write }`)
+   e não herda o resto do App; `expires_at` num formato inesperado cai em TTL de reserva de
+   50 min em vez de desligar o cache (A9); e o fallback de 422 do `createPullRequest` só reusa
+   um PR cujo `head.ref`/`base.ref` confere com o pedido (A8). Testes:
+   `apps/api/tests/git-auth-env.test.ts` (fronteira do `execFile`: argv sem credencial),
+   `publish-hardening.test.ts` (bloco `#45 / A2`) e `github-app.test.ts` (A3/A8/A9).
 6. **Push da `editorial/<slug>` com lease explícito (P0, 17/12).** A branch é **recriada a cada
    publish** (o worktree parte de `main`), então o commit novo **não** é descendente do que já
    está no remoto e o push exige `--force-with-lease`. O lease é **explícito**:

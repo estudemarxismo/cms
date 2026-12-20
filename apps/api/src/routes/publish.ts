@@ -250,6 +250,7 @@ async function resolveGitPushFailure(
     BRANCH_CONFLICT: 'draft.publish_branch_conflict',
     PERMISSION_DENIED: 'draft.publish_push_denied',
     LEASE_UNAVAILABLE: 'draft.publish_push_failed',
+    TIMEOUT: 'draft.publish_push_timeout',
   };
 
   await recordAuditLog(db, {

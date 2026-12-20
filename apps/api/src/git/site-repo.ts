@@ -29,6 +29,25 @@ const execFileAsync = promisify(execFile);
 export const DEFAULT_ASTRO_CHECK_TIMEOUT_MS = 120_000;
 
 /**
+ * Timeout padrão de **um comando Git** do motor de publicação (2 min) —
+ * sobrescrevível via `GIT_TIMEOUT_MS`.
+ *
+ * Sem ele, um `git fetch`/`push`/`ls-remote` pendurado (rede, DNS, GitHub lento,
+ * proxy) fica em voo para sempre: `withRepoLock` serializa *todas* as operações
+ * do clone e o `publish-lock` não expira, então a fila inteira congela e o
+ * publish só volta após restart do container (achado A1 do review de 20/12).
+ */
+export const DEFAULT_GIT_TIMEOUT_MS = 120_000;
+
+/**
+ * Teto de saída (stdout+stderr) de **um comando Git** — 10 MB.
+ *
+ * O default do `execFile` é 1 MB: um `git clone`/`fetch` verboso (progresso,
+ * hooks, reescrita de refs) estoura o buffer e mata um publish que daria certo.
+ */
+export const GIT_MAX_BUFFER_BYTES = 10 * 1024 * 1024;
+
+/**
  * Timeout padrão do `npm ci` no clone do site (10 min) — sobrescrevível via
  * `SITE_DEPS_INSTALL_TIMEOUT_MS`. Generoso de propósito: a primeira instalação
  * (clone limpo) baixa a árvore inteira do site; nas seguintes as deps já estão
@@ -47,6 +66,26 @@ export function resolveAstroCheckTimeoutMs(
   return Number.isFinite(parsed) && parsed > 0
     ? Math.floor(parsed)
     : DEFAULT_ASTRO_CHECK_TIMEOUT_MS;
+}
+
+/**
+ * Resolve o timeout de **um comando Git**, ignorando valores inválidos
+ * (vazio / <= 0 / não numérico) — cai no default de 2 min.
+ *
+ * @param raw Valor cru de `GIT_TIMEOUT_MS` (default: o ambiente do processo).
+ * @returns Timeout em milissegundos, sempre inteiro positivo.
+ * @example
+ * ```ts
+ * resolveGitTimeoutMs(undefined); // 120000
+ * resolveGitTimeoutMs('500');     // 500
+ * resolveGitTimeoutMs('0');       // 120000 (inválido → default)
+ * ```
+ */
+export function resolveGitTimeoutMs(raw: string | undefined = process.env.GIT_TIMEOUT_MS): number {
+  const parsed = Number(raw);
+  return Number.isFinite(parsed) && parsed > 0
+    ? Math.floor(parsed)
+    : DEFAULT_GIT_TIMEOUT_MS;
 }
 
 /** resolve o timeout do `npm ci` no clone, ignorando valores inválidos (<= 0 / não numéricos). */
@@ -274,8 +313,16 @@ export function isRegistryAuthFailure(output: string): boolean {
  *   `rejected`, `fetch first`, `non-fast-forward`): nada foi sobrescrito.
  * - `LEASE_UNAVAILABLE` — não foi possível ler o SHA atual da branch remota
  *   (`git ls-remote`); o publish aborta em vez de cair para um lease implícito.
+ * - `TIMEOUT` — o processo `git` excedeu o timeout por comando (`GIT_TIMEOUT_MS`,
+ *   default 2 min) e foi encerrado. Vale para **qualquer** comando Git do motor
+ *   (`clone`, `fetch`, `ls-remote`, `push`), não só o push: a classificação
+ *   existe para a fila do clone não congelar (achado A1 do review de 20/12).
  */
-export type GitPushSubcode = 'PERMISSION_DENIED' | 'BRANCH_CONFLICT' | 'LEASE_UNAVAILABLE';
+export type GitPushSubcode =
+  | 'PERMISSION_DENIED'
+  | 'BRANCH_CONFLICT'
+  | 'LEASE_UNAVAILABLE'
+  | 'TIMEOUT';
 
 /**
  * Mensagens **acionáveis** por subcódigo de falha de push (estáveis, sem detalhe
@@ -295,16 +342,22 @@ export const GIT_PUSH_HINT: Record<GitPushSubcode, string> = {
     'Não foi possível ler o estado atual da branch remota (git ls-remote) antes do push, então o ' +
     'publish foi abortado para não sobrescrever trabalho alheio. Verifique a conectividade do CMS ' +
     'com o GitHub e publique novamente.',
+  TIMEOUT:
+    'Um comando Git do publish (clone, fetch, ls-remote ou push) excedeu o tempo limite e foi ' +
+    'encerrado — a fila do repositório foi liberada e nada foi sobrescrito. Se for recorrente, ' +
+    'verifique a rede do container (DNS, proxy, latência até o GitHub) e ajuste GIT_TIMEOUT_MS; ' +
+    'publique novamente.',
 };
 
 /**
- * Falha **classificada** de `git push` do motor de publicação.
+ * Falha **classificada** de um comando Git do motor de publicação.
  *
  * Distinta de `AstroCheckError` (conteúdo/verificação) e de `RegistryAuthError`
- * (credencial do registry npm): aqui a escrita no repositório do site falhou por
- * **permissão** do App ou por **conflito de branch**. A rota de publish mapeia para
- * **502 `PUBLISH_GIT_PUSH_DENIED`** / **502 `PUBLISH_GIT_PUSH_FAILED`** /
- * **409 `PUBLISH_BRANCH_CONFLICT`** com o `hint` acionável — nunca um 500 genérico.
+ * (credencial do registry npm): aqui a operação no repositório do site falhou por
+ * **permissão** do App, por **conflito de branch** ou por **timeout** do processo.
+ * A rota de publish mapeia para **502 `PUBLISH_GIT_PUSH_DENIED`** /
+ * **502 `PUBLISH_GIT_PUSH_FAILED`** / **409 `PUBLISH_BRANCH_CONFLICT`** com o
+ * `hint` acionável — nunca um 500 genérico.
  */
 export class GitPushError extends Error {
   /** Subcódigo estável (ver `GitPushSubcode`). */
@@ -492,19 +545,106 @@ export function formatAstroCheckOutput(
 }
 
 /**
- * Argumentos globais de autenticação Git SEM embutir o token na URL.
+ * Variáveis de ambiente que autenticam o processo Git **sem o token no argv**.
  *
- * A URL do remoto permanece limpa (`https://github.com/...`), então o token
- * nunca é persistido em `.git/config` nem aparece em logs de erro do git
- * (que imprimem a URL). O header HTTP `AUTHORIZATION` é passado por `-c`
- * apenas nesta invocação do processo git.
+ * `GIT_CONFIG_COUNT`/`GIT_CONFIG_KEY_n`/`GIT_CONFIG_VALUE_n` entregam ao `git` a
+ * mesma configuração que `-c http.extraHeader=…` faria, mas fora da linha de
+ * comando: `/proc/<pid>/cmdline` é 0444 (qualquer usuário do host lê, e base64
+ * decodifica de volta na credencial), enquanto `/proc/<pid>/environ` é 0400 (só
+ * o dono do processo). A URL do remoto continua limpa — nada em `.git/config`
+ * nem em log de erro do git (achado A2 do review de 20/12).
+ *
+ * @param remoteUrl URL do remoto; só HTTPS recebe credencial.
+ * @param token *Installation token* do App; ausente → nenhuma configuração.
+ * @returns Env a mesclar no `execFile` (vazio quando não há token ou o remoto não é HTTPS).
+ * @example
+ * ```ts
+ * buildGitAuthEnv('https://github.com/estudemarxismo/site.git', 'ghs_token');
+ * // { GIT_CONFIG_COUNT: '1',
+ * //   GIT_CONFIG_KEY_0: 'http.extraHeader',
+ * //   GIT_CONFIG_VALUE_0: 'AUTHORIZATION: basic <base64>' }
+ * buildGitAuthEnv('/srv/remote.git', 'ghs_token'); // {} — remoto local
+ * ```
  */
-export function buildGitAuthArgs(remoteUrl: string, token?: string): string[] {
+export function buildGitAuthEnv(remoteUrl: string, token?: string): Record<string, string> {
   if (!token || !remoteUrl.startsWith('https://')) {
-    return [];
+    return {};
   }
   const basic = Buffer.from(`x-access-token:${token}`, 'utf-8').toString('base64');
-  return ['-c', `http.extraHeader=AUTHORIZATION: basic ${basic}`];
+  return {
+    GIT_CONFIG_COUNT: '1',
+    GIT_CONFIG_KEY_0: 'http.extraHeader',
+    GIT_CONFIG_VALUE_0: `AUTHORIZATION: basic ${basic}`,
+  };
+}
+
+/**
+ * `true` quando a falha de um `execFile` é o **estouro do timeout** do processo —
+ * e não um erro do próprio comando.
+ *
+ * `killed`/`timedOut` são os sinais que o Node coloca no erro de `execFile` ao
+ * matar o filho por tempo (o `code` é `null` no Node 26 e `ETIMEDOUT` em versões
+ * antigas, por isso os três são aceitos).
+ */
+function isGitTimeoutFailure(error: unknown): boolean {
+  const err = error as { killed?: boolean; timedOut?: boolean; code?: unknown };
+  return (
+    err?.timedOut === true ||
+    err?.killed === true ||
+    (typeof err?.code === 'string' && err.code === 'ETIMEDOUT')
+  );
+}
+
+/**
+ * Reconstrói o comando Git **sem os pares `-c <valor>`**.
+ *
+ * Defensivo: desde o achado A2 a credencial do remoto vai por `GIT_CONFIG_*` no
+ * env (nunca em argv), mas qualquer `-c <valor>` futuro (ex.: `-c core.hooksPath`)
+ * continua sendo removido do detalhe enviado ao log/auditoria — imprimir a argv
+ * crua ao lado de um `-c http.extraHeader=…` vazaria o *installation token*.
+ *
+ * @param args argv do `git` como passado ao processo.
+ * @returns Até dois termos do comando (ex.: `push <remote>`), sem `-c`.
+ * @example
+ * ```ts
+ * redactedGitCommand(['-c', 'http.extraHeader=AUTHORIZATION: basic ***', 'push', url]);
+ * // 'push <url>'
+ * ```
+ */
+function redactedGitCommand(args: string[]): string {
+  const terms: string[] = [];
+  for (let index = 0; index < args.length; index += 1) {
+    if (args[index] === '-c') {
+      index += 1;
+      continue;
+    }
+    terms.push(args[index] ?? '');
+  }
+  return terms.slice(0, 2).join(' ');
+}
+
+/**
+ * Traduz o estouro de timeout de um comando Git em `GitPushError('TIMEOUT')`.
+ *
+ * Qualquer **outra** falha devolve `null` (o chamador relança o erro original):
+ * classificar um erro desconhecido como timeout mascararia a causa real.
+ *
+ * @param error Erro cru do `execFile`.
+ * @param args argv do comando (para o detalhe auditável, já redigido).
+ * @param timeoutMs Timeout efetivo aplicado ao processo.
+ * @returns `GitPushError('TIMEOUT')` ou `null` quando não foi timeout.
+ * @example
+ * ```ts
+ * toGitTimeoutError({ killed: true }, ['push', url], 120_000); // GitPushError(TIMEOUT)
+ * toGitTimeoutError({ code: 128 }, ['push', url], 120_000);    // null
+ * ```
+ */
+function toGitTimeoutError(error: unknown, args: string[], timeoutMs: number): GitPushError | null {
+  if (!isGitTimeoutFailure(error)) return null;
+  return new GitPushError(
+    'TIMEOUT',
+    `git ${redactedGitCommand(args)} excedeu o timeout de ${timeoutMs}ms e foi encerrado.`,
+  );
 }
 
 /**
@@ -574,6 +714,8 @@ export interface SiteRepoOptions {
   getAuthToken?: () => Promise<string>;
   /** Timeout do `astro check`; default `resolveAstroCheckTimeoutMs()`. */
   astroCheckTimeoutMs?: number;
+  /** Timeout de **um comando Git**; default `resolveGitTimeoutMs()` (2 min). */
+  gitTimeoutMs?: number;
   /** Timeout do `npm ci` no clone antes do check; default `resolveSiteDepsInstallTimeoutMs()`. */
   siteDepsTimeoutMs?: number;
   /**
@@ -662,6 +804,7 @@ export class SiteRepoService {
   readonly remoteUrl: string;
   readonly baseBranch: string;
   readonly astroCheckTimeoutMs: number;
+  readonly gitTimeoutMs: number;
   readonly siteDepsTimeoutMs: number;
   readonly siteDepsCacheDir: string;
   private readonly getAuthToken?: () => Promise<string>;
@@ -677,6 +820,7 @@ export class SiteRepoService {
     this.baseBranch = options.baseBranch ?? 'main';
     this.getAuthToken = options.getAuthToken;
     this.astroCheckTimeoutMs = options.astroCheckTimeoutMs ?? resolveAstroCheckTimeoutMs();
+    this.gitTimeoutMs = options.gitTimeoutMs ?? resolveGitTimeoutMs();
     this.siteDepsTimeoutMs = options.siteDepsTimeoutMs ?? resolveSiteDepsInstallTimeoutMs();
     this.siteDepsCacheDir = options.siteDepsCacheDir ?? resolveSiteDepsCacheDir(options.repoPath);
     this.registryTokenProvider = options.registryTokenProvider;
@@ -686,19 +830,58 @@ export class SiteRepoService {
     this.commandRunner = options.commandRunner ?? defaultCommandRunner;
   }
 
-  private async runGit(args: string[], cwd = this.repoPath): Promise<string> {
-    const { stdout } = await execFileAsync('git', args, {
-      cwd,
-      env: { ...process.env, GIT_TERMINAL_PROMPT: '0' },
-    });
-    return stdout.trim();
+  /**
+   * Executa **um** comando Git do motor, com timeout e teto de saída.
+   *
+   * Todo o caminho remoto (`clone`, `fetch`, `ls-remote`, `push`, `push --delete`)
+   * e o local (`worktree add`, `add`, `commit`, `rev-parse`) passam por aqui: sem
+   * `timeout`, um processo pendurado congela a fila do clone (`withRepoLock`)
+   * para sempre. O estouro de tempo vira `GitPushError('TIMEOUT')` — classificado
+   * e auditável, nunca um 500 genérico.
+   *
+   * @param args argv do `git` (sem o binário).
+   * @param cwd Diretório de execução; default o clone do site.
+   * @param extraEnv Env adicional desta invocação (ex.: `GIT_CONFIG_*` da credencial
+   *   remota); **nunca** carrega o token no argv.
+   * @returns stdout do comando, sem espaços nas pontas.
+   * @throws {GitPushError} `TIMEOUT` quando o processo excede `gitTimeoutMs`.
+   * @throws Error original do `git` (stderr) nas demais falhas.
+   */
+  private async runGit(
+    args: string[],
+    cwd = this.repoPath,
+    extraEnv: Record<string, string> = {},
+  ): Promise<string> {
+    try {
+      const { stdout } = await execFileAsync('git', args, {
+        cwd,
+        timeout: this.gitTimeoutMs,
+        maxBuffer: GIT_MAX_BUFFER_BYTES,
+        env: { ...process.env, GIT_TERMINAL_PROMPT: '0', ...extraEnv },
+      });
+      return stdout.trim();
+    } catch (error) {
+      const timeoutError = toGitTimeoutError(error, args, this.gitTimeoutMs);
+      if (!timeoutError) throw error;
+      // `detail` é redigido (nenhum `-c <valor>` vaza): vai para audit_logs e alertas.
+      this.logger?.warn('site.git.timeout', {
+        command: redactedGitCommand(args),
+        timeoutMs: this.gitTimeoutMs,
+      });
+      throw timeoutError;
+    }
   }
 
-  /** Como `runGit`, mas injetando o header de autenticação (token fora da URL). */
+  /**
+   * Como `runGit`, mas injetando o header de autenticação **pelo env** do processo.
+   *
+   * O token não entra na URL (nada em `.git/config`) nem no argv
+   * (`/proc/<pid>/cmdline` é legível por qualquer usuário do host): vai em
+   * `GIT_CONFIG_*`, que só o dono do processo lê (achado A2).
+   */
   private async runGitRemote(args: string[], cwd = this.repoPath): Promise<string> {
     const token = this.getAuthToken ? await this.getAuthToken() : undefined;
-    const authArgs = buildGitAuthArgs(this.remoteUrl, token);
-    return this.runGit([...authArgs, ...args], cwd);
+    return this.runGit(args, cwd, buildGitAuthEnv(this.remoteUrl, token));
   }
 
   private async syncInternal(): Promise<{ headSha: string }> {
@@ -1134,6 +1317,8 @@ export class SiteRepoService {
         this.repoPath,
       );
     } catch (error) {
+      // Timeout já vem classificado de `runGit`: não rebaixar para LEASE_UNAVAILABLE.
+      if (error instanceof GitPushError) throw error;
       throw new GitPushError('LEASE_UNAVAILABLE', this.rawCommandText(error));
     }
     try {
@@ -1154,6 +1339,17 @@ export class SiteRepoService {
     try {
       await this.runGitRemote(buildPushArgs(this.remoteUrl, branchName, currentRemoteSha), cwd);
     } catch (error) {
+      // Timeout (e qualquer falha já classificada por `runGit`) não é reinterpretado:
+      // `classifyGitPushFailure` procura sinais de saída do git e cairia em UNCLASSIFIED.
+      if (error instanceof GitPushError) {
+        this.logger?.warn('site.publish.push_failed', {
+          branch: branchName,
+          subcode: error.subcode,
+          remoteBranchExisted: currentRemoteSha !== null,
+          reason: (error.detail ?? '').slice(0, 500),
+        });
+        throw error;
+      }
       const output = this.rawCommandText(error);
       const subcode = classifyGitPushFailure(output);
       // Log estruturado com o motivo cru do git (sem credenciais: a URL é limpa).

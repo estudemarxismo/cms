@@ -10,7 +10,7 @@ import { auditLogs, publishRequests, revisionEvents } from '../src/db/schema.js'
 import type { GitHubPublisherClient } from '../src/git/github-app.js';
 import {
   AstroCheckError,
-  buildGitAuthArgs,
+  buildGitAuthEnv,
   GitPushError,
   resolveAstroCheckTimeoutMs,
   SiteRepoService,
@@ -172,26 +172,51 @@ function webhookHeaders(body: string, event = 'pull_request', secret = WEBHOOK_S
   };
 }
 
-describe('#45 — token do GitHub fora da URL do git', () => {
-  it('monta o header AUTHORIZATION em base64 sem expor o token na URL nem em texto claro', () => {
+describe('#45 / A2 — token do GitHub fora da URL e fora do argv do git', () => {
+  it('monta a autenticação em GIT_CONFIG_* (env do processo), com o header em base64', () => {
     const remote = 'https://github.com/estudemarxismo/site.git';
     const token = 'ghs_super_secret_token_value';
-    const args = buildGitAuthArgs(remote, token);
+    const env = buildGitAuthEnv(remote, token);
 
-    expect(args[0]).toBe('-c');
-    expect(args[1].startsWith('http.extraHeader=AUTHORIZATION: basic ')).toBe(true);
-    const encoded = args[1].slice('http.extraHeader=AUTHORIZATION: basic '.length);
+    expect(env.GIT_CONFIG_COUNT).toBe('1');
+    expect(env.GIT_CONFIG_KEY_0).toBe('http.extraHeader');
+    const encoded = env.GIT_CONFIG_VALUE_0.slice('AUTHORIZATION: basic '.length);
     expect(Buffer.from(encoded, 'base64').toString('utf-8')).toBe(['x-access-token', token].join(':'));
-    // O token nunca aparece literalmente nos argumentos passados ao processo git.
-    expect(args.join(' ')).not.toContain(token);
-    // A URL permanece limpa (sem user:pass embutido).
+    // O env carrega o header em base64 (0400 do dono em /proc/<pid>/environ),
+    // nunca o token em texto claro; a URL permanece limpa (sem user:pass).
+    expect(env.GIT_CONFIG_VALUE_0).not.toContain(token);
     expect(remote).not.toContain('@');
     expect(remote).not.toContain(token);
   });
 
   it('não injeta header quando não há token ou o remoto não é HTTPS', () => {
-    expect(buildGitAuthArgs('https://github.com/x/y.git', undefined)).toEqual([]);
-    expect(buildGitAuthArgs('/tmp/local-remote.git', 'token')).toEqual([]);
+    expect(buildGitAuthEnv('https://github.com/x/y.git', undefined)).toEqual({});
+    expect(buildGitAuthEnv('/tmp/local-remote.git', 'token')).toEqual({});
+  });
+
+  it('o git de verdade lê o header do ambiente (mesma semântica do `-c`)', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'estudemarxismo-git-auth-real-'));
+    const token = 'ghs_real_process_token_value';
+    try {
+      const service = new SiteRepoService({
+        repoPath: dir,
+        remoteUrl: 'https://github.com/estudemarxismo/site.git',
+        getAuthToken: async () => token,
+      });
+      // `runGitRemote` é privado; o cast existe só para provar, com um `git`
+      // real, que a configuração injetada no env chega ao processo — sem `-c`.
+      const runRemote = (
+        service as unknown as { runGitRemote(args: string[]): Promise<string> }
+      ).runGitRemote.bind(service);
+
+      const header = await runRemote(['config', '--get', 'http.extraHeader']);
+
+      expect(header).toBe(
+        `AUTHORIZATION: basic ${Buffer.from(`x-access-token:${token}`, 'utf-8').toString('base64')}`,
+      );
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 });
 
@@ -610,6 +635,49 @@ describe('P0 — push rejeitado no publish: 409/502 acionável (nunca 500 genér
 
       const audits = await ctx.db.select().from(auditLogs).all();
       expect(audits.some((row) => row.action === 'draft.publish_push_denied')).toBe(true);
+    } finally {
+      ctx.close();
+    }
+  });
+
+  it('comando Git que estoura o timeout → 502 PUBLISH_GIT_PUSH_FAILED + auditoria própria', async () => {
+    // A1 do review de 20/12: sem timeout por comando, o publish ficava pendurado no
+    // git e a fila do clone congelava até restart. Agora o processo é encerrado e a
+    // falha chega ao operador como 502 acionável (nunca 500 genérico), com auditoria.
+    const fake = createFakeSiteRepo({
+      commitAndPushBranch: vi.fn(async () => {
+        throw new GitPushError(
+          'TIMEOUT',
+          'git push excedeu o timeout de 120000ms e foi encerrado.',
+        );
+      }),
+    });
+    const ctx = await setupApp({ siteRepo: fake.service });
+    try {
+      const id = await ctx.createInReviewGlossario('push-timeout');
+      const res = await ctx.req(`/api/drafts/${id}/publish`, 'POST', { expectedVersion: 1 });
+      expect(res.status).toBe(502);
+      const body = (await res.json()) as {
+        error: string;
+        message: string;
+        subcode?: string;
+        branchName?: string;
+      };
+      expect(body.error).toBe('PUBLISH_GIT_PUSH_FAILED');
+      expect(body.subcode).toBe('TIMEOUT');
+      // Acionável: nomeia a configuração e o que verificar, não um "erro interno".
+      expect(body.message).toMatch(/GIT_TIMEOUT_MS/);
+      expect(body.message).toMatch(/rede|DNS|proxy/i);
+
+      // Nada foi aberto e o rascunho continua publicável (sem perda de estado).
+      expect(ctx.githubClient.createPullRequest).not.toHaveBeenCalled();
+      const detail = await ctx.req(`/api/drafts/${id}`);
+      expect(((await detail.json()) as { draft: { status: string } }).draft.status).toBe(
+        'in_review',
+      );
+
+      const audits = await ctx.db.select().from(auditLogs).all();
+      expect(audits.some((row) => row.action === 'draft.publish_push_timeout')).toBe(true);
     } finally {
       ctx.close();
     }
