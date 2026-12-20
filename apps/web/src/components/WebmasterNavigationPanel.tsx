@@ -10,7 +10,7 @@ import {
   type NavigationMenuDto,
 } from '../lib/navigation-editor.js';
 import { FormField, InlineConfirm, ValidationSummary, type ValidationSummaryItem } from './forms/index.js';
-import { useResetWhenHidden } from './useResetWhenHidden.js';
+import { useResetWhenHidden, whenActiveTab } from './useResetWhenHidden.js';
 import { useToast } from './ToastProvider.js';
 
 /** Estado do resultado da última publicação via PR. */
@@ -35,11 +35,14 @@ interface PublishOutcome {
  */
 export function WebmasterNavigationPanel({
   canManage = true,
-  isActive = true,
+  isActive,
 }: {
   canManage?: boolean;
   isActive?: boolean;
 }) {
+  // Default `true` sem parâmetro default na desestruturação (que somaria +1 no ESLint
+  // `complexity`); `!== false` mantém o painel utilizável sem a prop.
+  const tabActive = isActive !== false;
   const { notify } = useToast();
   const [menu, setMenu] = useState<NavigationMenuDto | null>(null);
   const [items, setItems] = useState<NavigationItemDto[]>([]);
@@ -72,7 +75,7 @@ export function WebmasterNavigationPanel({
 
   // U2 (keep-alive, issue #153): aba oculta fecha a confirmação pendente — o
   // `InlineConfirm` ouve `keydown` no `document` e capturaria `Esc` à distância.
-  useResetWhenHidden<string | null>(isActive, null, setConfirmDeleteId);
+  useResetWhenHidden<string | null>(tabActive, null, setConfirmDeleteId);
 
   const tree = useMemo(() => buildPreviewTree(items), [items]);
   const issues = useMemo(() => validatePreviewTree(tree), [tree]);
@@ -274,7 +277,7 @@ export function WebmasterNavigationPanel({
                       canMoveUp={index > 0}
                       canMoveDown={index < topLevel.length - 1}
                       childCount={items.filter((i) => i.parentId === item.id).length}
-                      confirmingDelete={isActive && confirmDeleteId === item.id}
+                      confirmingDelete={whenActiveTab(tabActive, confirmDeleteId) === item.id}
                       onRequestDelete={() => setConfirmDeleteId(item.id)}
                       onCancelDelete={() => setConfirmDeleteId(null)}
                       onConfirmDelete={() => void handleDelete(item.id)}
@@ -294,7 +297,7 @@ export function WebmasterNavigationPanel({
                                 item={child}
                                 busy={busy}
                                 compact
-                                confirmingDelete={isActive && confirmDeleteId === child.id}
+                                confirmingDelete={whenActiveTab(tabActive, confirmDeleteId) === child.id}
                                 onRequestDelete={() => setConfirmDeleteId(child.id)}
                                 onCancelDelete={() => setConfirmDeleteId(null)}
                                 onConfirmDelete={() => void handleDelete(child.id)}
@@ -315,7 +318,7 @@ export function WebmasterNavigationPanel({
                     item={cta}
                     busy={busy}
                     cta
-                    confirmingDelete={isActive && confirmDeleteId === cta.id}
+                    confirmingDelete={whenActiveTab(tabActive, confirmDeleteId) === cta.id}
                     onRequestDelete={() => setConfirmDeleteId(cta.id)}
                     onCancelDelete={() => setConfirmDeleteId(null)}
                     onConfirmDelete={() => void handleDelete(cta.id)}

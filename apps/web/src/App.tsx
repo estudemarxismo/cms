@@ -53,6 +53,7 @@ import {
 } from './components/forms/index.js';
 import { ToastProvider, useToast } from './components/ToastProvider.js';
 import { WebmasterTabs } from './components/WebmasterTabs.js';
+import { useWebmasterDeepLink } from './components/useWebmasterDeepLink.js';
 import { PublishFeedbackBanner, PublishProgressBanner } from './components/SiteCatalogFeedback.js';
 import { ApiError, DRAFTS_PAGE_SIZE, cmsApi, describePublishError, onAuthFailure, resolvePublishExpectedVersion, type DraftListItem } from './lib/api.js';
 import {
@@ -220,6 +221,8 @@ function AppShell() {
   // banner (link do PR no sucesso; mensagem + detalhes + retry no erro).
   const [publishingDraftId, setPublishingDraftId] = useState<string | null>(null);
   const [publishAttempt, setPublishAttempt] = useState<PublishAttempt | null>(null);
+  // Issue #153 — abrir a Área do Webmaster (deep-link `?wm=`); callback estável para o hook.
+  const openWebmasterSection = useCallback(() => setActiveSection('webmaster'), []);
 
   const loadAuthConfig = useCallback(async () => {
     try {
@@ -287,24 +290,15 @@ function AppShell() {
     }
   }, [session, sessionChecked]);
 
-  // Issue #153 — deep-link `?wm=<slug>` da Área do Webmaster: entra direto na seção,
-  // mas SÓ com `canManageWebmaster` (o gate RBAC precede o parse; `?wm=` nunca concede
-  // acesso). Sem `?wm=` na URL inicial o CMS continua abrindo em "Meus Rascunhos".
-  useEffect(() => {
-    if (!sessionChecked || !session || typeof window === 'undefined') return;
-    if (!session.permissions.canManageWebmaster) return;
-    if (new URLSearchParams(window.location.search).has('wm')) {
-      setActiveSection('webmaster');
-    }
-  }, [sessionChecked, session]);
-
-  // Issue #153 — foco no `<h2>` (tabIndex=-1) só ao ENTRAR na seção; alternar de aba não
-  // re-dispara (activeSection não muda), preservando o foco no botão da aba.
-  useEffect(() => {
-    if (activeSection === 'webmaster' && session?.permissions.canManageWebmaster) {
-      webmasterTitleRef.current?.focus();
-    }
-  }, [activeSection, session?.permissions.canManageWebmaster]);
+  // Issue #153 — deep-link `?wm=<slug>` (gate RBAC antes do parse) e foco no `<h2>` ao
+  // entrar na Área do Webmaster; os efeitos vivem em `useWebmasterDeepLink`.
+  useWebmasterDeepLink({
+    sessionChecked,
+    session,
+    activeSection,
+    titleRef: webmasterTitleRef,
+    onOpenWebmaster: openWebmasterSection,
+  });
 
   useEffect(() => {
     fetch('/api/health')

@@ -29,3 +29,26 @@ export function useResetWhenHidden<T>(
     if (!isActive) setValue(resetValue);
   }, [isActive, resetValue, setValue]);
 }
+
+/**
+ * Gate de render das confirmações `InlineConfirm` no keep-alive (issue #153, UX U2):
+ * devolve o valor pendente somente com a aba visível, para a confirmação sumir já na
+ * renderização em que a aba é ocultada — antes mesmo do reset do efeito.
+ *
+ * Fica fora dos painéis de propósito: a condição booleana vive num helper e não soma
+ * complexidade ciclomática aos componentes (gate de lint `complexity` = 15).
+ *
+ * @param isActive `true` quando a aba dona do painel está visível.
+ * @param pending Valor pendente da confirmação (id do alvo, booleano ou estado).
+ * @returns `pending` quando a aba está ativa; `null` quando a aba está oculta.
+ *
+ * @example
+ * ```tsx
+ * const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
+ * useResetWhenHidden(isActive, null, setConfirmDeleteId);
+ * <Row confirmingDeleteId={whenActiveTab(isActive, confirmDeleteId)} />;
+ * ```
+ */
+export function whenActiveTab<T>(isActive: boolean, pending: T): T | null {
+  return isActive ? pending : null;
+}

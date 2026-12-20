@@ -10,7 +10,7 @@ import {
   type CategoryMetaIssue,
 } from '../lib/category-meta-editor.js';
 import { FormField, InlineConfirm, ValidationSummary, type ValidationSummaryItem } from './forms/index.js';
-import { useResetWhenHidden } from './useResetWhenHidden.js';
+import { useResetWhenHidden, whenActiveTab } from './useResetWhenHidden.js';
 import { useToast } from './ToastProvider.js';
 
 /** Estado do resultado da última publicação via PR. */
@@ -38,11 +38,14 @@ interface PublishOutcome {
  */
 export function WebmasterCategoriesPanel({
   canManage = true,
-  isActive = true,
+  isActive,
 }: {
   canManage?: boolean;
   isActive?: boolean;
 }) {
+  // Default `true` sem parâmetro default na desestruturação (que somaria +1 no ESLint
+  // `complexity`); `!== false` mantém o painel utilizável sem a prop.
+  const tabActive = isActive !== false;
   const { notify } = useToast();
   const [categories, setCategories] = useState<CategoryDto[]>([]);
   const [phase, setPhase] = useState<'loading' | 'ready' | 'error'>('loading');
@@ -71,7 +74,7 @@ export function WebmasterCategoriesPanel({
 
   // U2 (keep-alive, issue #153): aba oculta fecha a confirmação pendente — o
   // `InlineConfirm` ouve `keydown` no `document` e capturaria `Esc` à distância.
-  useResetWhenHidden<string | null>(isActive, null, setConfirmDeleteId);
+  useResetWhenHidden<string | null>(tabActive, null, setConfirmDeleteId);
 
   const active = useMemo(
     () =>
@@ -201,7 +204,7 @@ export function WebmasterCategoriesPanel({
                   <CategoryEditor
                     category={category}
                     busy={busy}
-                    confirmingDeleteId={isActive ? confirmDeleteId : null}
+                    confirmingDeleteId={whenActiveTab(tabActive, confirmDeleteId)}
                     onRequestDelete={setConfirmDeleteId}
                     onCancelDelete={() => setConfirmDeleteId(null)}
                     onDelete={() => void handleDelete(category.id)}
