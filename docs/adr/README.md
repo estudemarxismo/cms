@@ -20,25 +20,33 @@ Os documentos em `docs/` descrevem o **estado atual** (arquitetura, DER, identid
   - **Mudança de rumo** = criar um **novo ADR** e, no antigo, alterar o `Status` para
     `Superseded by adr-NNNN` (marcando também no novo: `Supersedes adr-NNNN`).
   - Correções factuais/typos são permitidas; **a decisão não muda**.
-- **Status válidos:** `Proposto` · `Aprovado (DD/MM/AAAA)` · `Rejeitado` · `Superseded by adr-NNNN`.
-  - Um ADR só muda para `Aprovado` após aprovação explícita do dono (guardrail do `AGENTS.md`: nada de commit/publicação sem aprovação).
+- **Status válidos:** `Proposto` · `Aceito (DD/MM/AAAA)` · `Aprovado (DD/MM/AAAA)` · `Rejeitado` · `Superseded by adr-NNNN`.
+  - `Aceito (DD/MM/AAAA)` é a terminologia da metodologia v2 (ratificação pelo PO); `Aprovado (DD/MM/AAAA)` é mantido nos ADRs anteriores à v2 por **imutabilidade** — os dois significam "decisão vigente".
+  - Um ADR só muda para `Aceito`/`Aprovado` após aprovação explícita do dono (guardrail do `AGENTS.md`: nada de commit/publicação sem aprovação).
 
 ## Índice de ADRs
+
+**17 ADRs** (0001–0017). O próximo número livre é `0018`.
 
 | ADR | Título | Status | Data |
 | :--- | :--- | :--- | :--- |
 | [adr-0001](./adr-0001-extracao-shared.md) | Extração de `@estudemarxismo/shared` para o repositório `estudemarxismo/schemas` | Aprovado (16/12/2026) | 16/12/2026 |
-| [adr-0002](./adr-0002-transacoes-atomicas-escrita.md) | Transações atômicas (`withTransaction`) nos fluxos multi-escrita da API | Proposto | 16/12/2026 |
+| [adr-0002](./adr-0002-transacoes-atomicas-escrita.md) | Transações atômicas (`withTransaction`) nos fluxos multi-escrita da API | Aceito (20/12/2026) | 16/12/2026 |
 | [adr-0003](./adr-0003-modelo-deploy-github-actions.md) | GitHub Actions como modelo único de deploy do site | Aprovado (16/12/2026) | 16/12/2026 |
 | [adr-0004](./adr-0004-dominio-webmaster-workflow-editorial.md) | Domínio Webmaster no workflow editorial — fluxo de 2 alvos + autopublicação auditada | Aprovado (16/12/2026 — decisão do dono) | 16/12/2026 |
 | [adr-0005](./adr-0005-hospedagem-de-midia.md) | Hospedagem de mídia — assets commitados no repositório do site (R2/CDN como evolução) | Aprovado (16/12/2026 — decisão do dono) | 16/12/2026 |
-| [adr-0006](./adr-0006-code-splitting-bundle-budget.md) | Code-splitting e orçamento de bundle do CMS web (`React.lazy` + boundary único + grupos de vendor + gate `npm run check:bundle`) | Proposto | 16/12/2026 |
-| [adr-0007](./adr-0007-a11y-automatizada-teclado-husky.md) | Acessibilidade automatizada (axe-core no Vitest) + teclado (focus-trap e grafo) + gate de pré-commit (husky) | Proposto | 16/12/2026 |
-| [adr-0008](./adr-0008-variantes-de-imagem-sharp.md) | Variantes de imagem `avif`/`webp` geradas com `sharp` no publish (não-fatal, sem upscale, teto de 1600px) | Proposto | 16/12/2026 |
-| [adr-0009](./adr-0009-feedback-visual-sync-acervo.md) | Feedback visual de operações assíncronas — spinner inline, banner transitório (sucesso) e persistente (erro) + skeleton de primeira carga | Proposto | 17/12/2026 |
+| [adr-0006](./adr-0006-code-splitting-bundle-budget.md) | Code-splitting e orçamento de bundle do CMS web (`React.lazy` + boundary único + grupos de vendor + gate `npm run check:bundle`) | Aceito (20/12/2026) | 16/12/2026 |
+| [adr-0007](./adr-0007-a11y-automatizada-teclado-husky.md) | Acessibilidade automatizada (axe-core no Vitest) + teclado (focus-trap e grafo) + gate de pré-commit (husky) | Aceito (20/12/2026) | 16/12/2026 |
+| [adr-0008](./adr-0008-variantes-de-imagem-sharp.md) | Variantes de imagem `avif`/`webp` geradas com `sharp` no publish (não-fatal, sem upscale, teto de 1600px) | Aceito (20/12/2026) | 16/12/2026 |
+| [adr-0009](./adr-0009-feedback-visual-sync-acervo.md) | Feedback visual de operações assíncronas — spinner inline, banner transitório (sucesso) e persistente (erro) + skeleton de primeira carga | Aceito (20/12/2026) | 17/12/2026 |
 | [adr-0010](./adr-0010-publicacao-concorrencia.md) | Concorrência na publicação (multi-publisher) — concorrência otimista por revisão + single-flight lock + lease explícito | Aprovado (17/12/2026 — decisão do dono) | 17/12/2026 |
-| [adr-0011](./adr-0011-dispatcher-editores-e-estrutura.md) | Dispatcher de editores por `targetType` + editor JSON estruturado reutilizável (descritor de campos × validação Zod do shared) | Proposto | 19/12/2026 |
+| [adr-0011](./adr-0011-dispatcher-editores-e-estrutura.md) | Dispatcher de editores por `targetType` + editor JSON estruturado reutilizável (descritor de campos × validação Zod do shared) | Aceito (20/12/2026) | 19/12/2026 |
 | [adr-0012](./adr-0012-workflow-status-por-linha-itens-estruturais.md) | `workflow_status` por linha nos itens estruturais (`navigation_items`, `faq_groups`, `faq_items`, `site_settings`) — enum editorial canônico espelhado, transições por linha + auditoria em `audit_logs`; publish/PR fora do escopo (#12–#14) | Aprovado (19/12/2026 — decisão do PO) | 19/12/2026 |
+| [adr-0013](./adr-0013-autenticacao-jwks-rbac.md) | Autenticação por Cloudflare Access (JWT/JWKS) e RBAC de 3 papéis (`escritor` · `revisor` · `webmaster`) | Proposto | 20/12/2026 |
+| [adr-0014](./adr-0014-publicacao-via-pr.md) | Publicação do CMS via Pull Request no repositório do site (GitHub App · PR como gate · webhook de merge) | Proposto | 20/12/2026 |
+| [adr-0015](./adr-0015-backup-offsite-r2.md) | Backup automático do SQLite — snapshot consistente, cifra AES-256-GCM e cópia offsite no Cloudflare R2 | Proposto | 20/12/2026 |
+| [adr-0016](./adr-0016-copyright-mia.md) | Copyright auditável — proveniência canônica (`fonte_origem`), `obra_terceiros` e revisão de direitos com responsável e data | Proposto | 20/12/2026 |
+| [adr-0017](./adr-0017-revisao-editorial-thread-diff.md) | Revisão editorial no CMS — thread de comentários com resolução, diff rascunho × publicado e `prStatus`/`ciStatus` | Proposto | 20/12/2026 |
 
 ## Como criar um ADR
 

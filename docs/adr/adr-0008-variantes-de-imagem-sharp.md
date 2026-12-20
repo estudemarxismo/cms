@@ -1,8 +1,9 @@
 # ADR-0008 — Variantes de imagem `avif`/`webp` geradas com `sharp` no publish (não-fatal, sem upscale)
 
-- **Status:** Proposto
+- **Status:** Aceito (20/12/2026)
 - **Data:** 16/12/2026
-- **Aprovação:** implementação pré-aprovada pelo dono no card Kanban `t_5677c105`; aprovação formal deste ADR (mudança de `Proposto` → `Aprovado`) pendente de validação manual.
+- **Aprovação:** PO (Pedro) — ratificação em bloco do plano v2 (decisões D2–D11, 20/12/2026); card Kanban `t_81230f51`. Implementação já pré-aprovada no card `t_5677c105`.
+- **Evidência (implementado):** `apps/api/src/services/media-publish.ts:356` (`generateImageVariants`), teto `IMAGE_VARIANT_MAX_WIDTH_PX` em `:242`.
 - **Card Kanban:** `t_5677c105` (tenant `estudemarxismo`)
 - **Issues relacionadas:** CMS `#47` (parte A — geração das variantes), site `#47` (parte B — `<picture>` avif→webp→original, commit `ff8b7f5`)
 - **Autores:** `@be` (Back-end)
