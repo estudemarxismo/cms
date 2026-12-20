@@ -149,9 +149,15 @@ function createInstallationTokenSource(
     }
 
     const data = (await res.json()) as { token: string; expires_at: string };
+    const parsedExpiryMs = Date.parse(data.expires_at);
     cachedToken = {
       token: data.token,
-      expiresAtMs: Date.parse(data.expires_at),
+      // `expires_at` em formato inesperado (`NaN`) desligaria o cache por completo —
+      // `NaN - now > margin` é sempre falso e cada publish minaria um token novo
+      // (latência + rate limit). Cai no TTL de reserva (50 min; o GitHub emite ~1 h).
+      expiresAtMs: Number.isFinite(parsedExpiryMs)
+        ? parsedExpiryMs
+        : options.now() + INSTALLATION_TOKEN_FALLBACK_TTL_MS,
     };
     return data.token;
   };
@@ -159,6 +165,23 @@ function createInstallationTokenSource(
 
 /** Antecedência de renovação do token do publicador (2 min antes de expirar). */
 const PUBLISHER_TOKEN_REFRESH_MARGIN_MS = 120_000;
+
+/**
+ * TTL de reserva do *installation token* quando `expires_at` vem num formato
+ * inesperado — 50 min (o GitHub emite tokens de ~1 h).
+ */
+const INSTALLATION_TOKEN_FALLBACK_TTL_MS = 50 * 60 * 1000;
+
+/**
+ * Permissões mínimas do token do publicador (achado A3): o token serve para
+ * **ler/escrever o conteúdo do site e abrir/fechar PRs** — nada além disso.
+ * Declarar o subconjunto impede que o token herde, hoje ou amanhã, qualquer
+ * permissão extra concedida ao App (o GitHub valida a concessão no *mint*).
+ */
+const PUBLISHER_TOKEN_PERMISSIONS: Record<string, string> = {
+  contents: 'write',
+  pull_requests: 'write',
+};
 
 /**
  * Cria o cliente do GitHub App (JWT RS256 → installation token → API de PRs).
@@ -177,6 +200,7 @@ export function createGitHubAppClient(config: GitHubAppConfig): GitHubPublisherC
     apiBaseUrl: apiBase,
     fetchImpl: fetchFn,
     now: () => Date.now(),
+    permissions: PUBLISHER_TOKEN_PERMISSIONS,
     refreshMarginMs: PUBLISHER_TOKEN_REFRESH_MARGIN_MS,
   });
 
@@ -199,7 +223,9 @@ export function createGitHubAppClient(config: GitHubAppConfig): GitHubPublisherC
     });
 
     if (res.status === 422) {
-      // Se já existir PR aberto para a mesma branch, retorna o PR existente
+      // 422 pode ser "já existe PR para esta branch" — ou qualquer outra recusa da
+      // API (ex.: validação). Só reusar um PR cujo `head.ref`/`base.ref` confiram
+      // com o pedido: devolver `list[0]` de outra branch/base mascararia o erro real.
       const listRes = await fetchFn(
         `${apiBase}/repos/${config.owner}/${config.repo}/pulls?state=open&head=${encodeURIComponent(`${config.owner}:${input.head}`)}`,
         {
@@ -215,9 +241,14 @@ export function createGitHubAppClient(config: GitHubAppConfig): GitHubPublisherC
           number: number;
           html_url: string;
           state: string;
+          head?: { ref?: string };
+          base?: { ref?: string };
         }[];
-        if (list.length > 0) {
-          return { number: list[0].number, url: list[0].html_url, state: list[0].state };
+        const existing = list.find(
+          (pr) => pr.head?.ref === input.head && pr.base?.ref === input.base,
+        );
+        if (existing) {
+          return { number: existing.number, url: existing.html_url, state: existing.state };
         }
       }
     }

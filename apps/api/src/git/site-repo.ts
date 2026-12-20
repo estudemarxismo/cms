@@ -545,19 +545,37 @@ export function formatAstroCheckOutput(
 }
 
 /**
- * Argumentos globais de autenticação Git SEM embutir o token na URL.
+ * Variáveis de ambiente que autenticam o processo Git **sem o token no argv**.
  *
- * A URL do remoto permanece limpa (`https://github.com/...`), então o token
- * nunca é persistido em `.git/config` nem aparece em logs de erro do git
- * (que imprimem a URL). O header HTTP `AUTHORIZATION` é passado por `-c`
- * apenas nesta invocação do processo git.
+ * `GIT_CONFIG_COUNT`/`GIT_CONFIG_KEY_n`/`GIT_CONFIG_VALUE_n` entregam ao `git` a
+ * mesma configuração que `-c http.extraHeader=…` faria, mas fora da linha de
+ * comando: `/proc/<pid>/cmdline` é 0444 (qualquer usuário do host lê, e base64
+ * decodifica de volta na credencial), enquanto `/proc/<pid>/environ` é 0400 (só
+ * o dono do processo). A URL do remoto continua limpa — nada em `.git/config`
+ * nem em log de erro do git (achado A2 do review de 20/12).
+ *
+ * @param remoteUrl URL do remoto; só HTTPS recebe credencial.
+ * @param token *Installation token* do App; ausente → nenhuma configuração.
+ * @returns Env a mesclar no `execFile` (vazio quando não há token ou o remoto não é HTTPS).
+ * @example
+ * ```ts
+ * buildGitAuthEnv('https://github.com/estudemarxismo/site.git', 'ghs_token');
+ * // { GIT_CONFIG_COUNT: '1',
+ * //   GIT_CONFIG_KEY_0: 'http.extraHeader',
+ * //   GIT_CONFIG_VALUE_0: 'AUTHORIZATION: basic <base64>' }
+ * buildGitAuthEnv('/srv/remote.git', 'ghs_token'); // {} — remoto local
+ * ```
  */
-export function buildGitAuthArgs(remoteUrl: string, token?: string): string[] {
+export function buildGitAuthEnv(remoteUrl: string, token?: string): Record<string, string> {
   if (!token || !remoteUrl.startsWith('https://')) {
-    return [];
+    return {};
   }
   const basic = Buffer.from(`x-access-token:${token}`, 'utf-8').toString('base64');
-  return ['-c', `http.extraHeader=AUTHORIZATION: basic ${basic}`];
+  return {
+    GIT_CONFIG_COUNT: '1',
+    GIT_CONFIG_KEY_0: 'http.extraHeader',
+    GIT_CONFIG_VALUE_0: `AUTHORIZATION: basic ${basic}`,
+  };
 }
 
 /**
@@ -580,15 +598,16 @@ function isGitTimeoutFailure(error: unknown): boolean {
 /**
  * Reconstrói o comando Git **sem os pares `-c <valor>`**.
  *
- * Obrigatório no detalhe enviado ao log/auditoria: `runGitRemote` injeta
- * `-c http.extraHeader=AUTHORIZATION: basic <token>` — imprimir a argv crua
- * vazaria o *installation token* no `audit_logs` e no alerta.
+ * Defensivo: desde o achado A2 a credencial do remoto vai por `GIT_CONFIG_*` no
+ * env (nunca em argv), mas qualquer `-c <valor>` futuro (ex.: `-c core.hooksPath`)
+ * continua sendo removido do detalhe enviado ao log/auditoria — imprimir a argv
+ * crua ao lado de um `-c http.extraHeader=…` vazaria o *installation token*.
  *
  * @param args argv do `git` como passado ao processo.
  * @returns Até dois termos do comando (ex.: `push <remote>`), sem `-c`.
  * @example
  * ```ts
- * redactedGitCommand(['-c', 'http.extraHeader=AUTHORIZATION: basic X', 'push', url]);
+ * redactedGitCommand(['-c', 'http.extraHeader=AUTHORIZATION: basic ***', 'push', url]);
  * // 'push <url>'
  * ```
  */
@@ -822,23 +841,29 @@ export class SiteRepoService {
    *
    * @param args argv do `git` (sem o binário).
    * @param cwd Diretório de execução; default o clone do site.
+   * @param extraEnv Env adicional desta invocação (ex.: `GIT_CONFIG_*` da credencial
+   *   remota); **nunca** carrega o token no argv.
    * @returns stdout do comando, sem espaços nas pontas.
    * @throws {GitPushError} `TIMEOUT` quando o processo excede `gitTimeoutMs`.
    * @throws Error original do `git` (stderr) nas demais falhas.
    */
-  private async runGit(args: string[], cwd = this.repoPath): Promise<string> {
+  private async runGit(
+    args: string[],
+    cwd = this.repoPath,
+    extraEnv: Record<string, string> = {},
+  ): Promise<string> {
     try {
       const { stdout } = await execFileAsync('git', args, {
         cwd,
         timeout: this.gitTimeoutMs,
         maxBuffer: GIT_MAX_BUFFER_BYTES,
-        env: { ...process.env, GIT_TERMINAL_PROMPT: '0' },
+        env: { ...process.env, GIT_TERMINAL_PROMPT: '0', ...extraEnv },
       });
       return stdout.trim();
     } catch (error) {
       const timeoutError = toGitTimeoutError(error, args, this.gitTimeoutMs);
       if (!timeoutError) throw error;
-      // `detail` é redigido (sem `-c http.extraHeader=…`): vai para audit_logs e alertas.
+      // `detail` é redigido (nenhum `-c <valor>` vaza): vai para audit_logs e alertas.
       this.logger?.warn('site.git.timeout', {
         command: redactedGitCommand(args),
         timeoutMs: this.gitTimeoutMs,
@@ -847,11 +872,16 @@ export class SiteRepoService {
     }
   }
 
-  /** Como `runGit`, mas injetando o header de autenticação (token fora da URL). */
+  /**
+   * Como `runGit`, mas injetando o header de autenticação **pelo env** do processo.
+   *
+   * O token não entra na URL (nada em `.git/config`) nem no argv
+   * (`/proc/<pid>/cmdline` é legível por qualquer usuário do host): vai em
+   * `GIT_CONFIG_*`, que só o dono do processo lê (achado A2).
+   */
   private async runGitRemote(args: string[], cwd = this.repoPath): Promise<string> {
     const token = this.getAuthToken ? await this.getAuthToken() : undefined;
-    const authArgs = buildGitAuthArgs(this.remoteUrl, token);
-    return this.runGit([...authArgs, ...args], cwd);
+    return this.runGit(args, cwd, buildGitAuthEnv(this.remoteUrl, token));
   }
 
   private async syncInternal(): Promise<{ headSha: string }> {
