@@ -1,0 +1,35 @@
+# release-paths.txt — allowlist de caminhos do GATE 2 (PRs docs-only)
+# Ecossistema Estude Marxismo (metodologia v2, Onda 1) · arquivo espelhado em
+# estudemarxismo/cms e estudemarxismo/site (conteúdo idêntico).
+#
+# CRITÉRIO: um PR cujos arquivos estejam TODOS nesta lista é docs-only e pode
+# seguir o GATE 2 reduzido — sem review de código do @sec e sem os gates de
+# código (lint/test/build), só com o lint de Markdown. É coerente com o
+# mapeamento de commits docs/chore/ci -> sem bump (docs/README.md): nada aqui
+# muda comportamento executável, schema, build, dependência ou deploy.
+#
+# O que entra (e por quê):
+#   - docs/**        documentação viva: specs, ux, reviews, ADRs (inclusive a
+#                    mudança de Status de ADR para "Aprovado (DD/MM/AAAA)", que
+#                    é registro de decisão, não código), runbooks, handoffs;
+#   - CHANGELOG.md   registro de versão/notas — sem tocar em package.json,
+#                    então não bumpa versão.
+#
+# O que NÃO entra (excesso = risco):
+#   - package.json / package-lock.json (versão, dependências, scripts);
+#   - apps/**, packages/**, src/**, scripts/** (código, testes, migrations);
+#   - .github/** (workflows, CODEOWNERS, PR template, dependabot);
+#   - .husky/**, .gitleaks.toml, .markdownlint-cli2.jsonc (gates e hooks);
+#   - README.md raiz, AGENTS.md, LICENSE (identidade e regras do repo).
+#
+# REGRAS DE USO:
+#   - um padrão por linha, glob estilo gitignore (`*` dentro de um segmento,
+#     `**` em qualquer profundidade); `#` inicia comentário; linha vazia é ignorada.
+#   - é tudo-ou-nada: UM arquivo fora da lista => o PR perde a qualificação e
+#     segue o gate normal (review @sec + checks completos de CI).
+#   - a allowlist vale para o diff do PR; mudanças nela são decisão de
+#     arquitetura (@arq) e passam pelo GATE 2 normal.
+#   - irmã do CODEOWNERS: PR docs-only ainda pede revisão do dono (@opedropontes).
+
+docs/**
+CHANGELOG.md
