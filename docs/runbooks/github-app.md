@@ -54,6 +54,13 @@
    | **Pull requests** | Read & write | abrir/atualizar e consultar o PR (`apps/api/src/git/github-app.ts:92`, `:147`). |
    | **Metadata** | Read (auto) | obrigatório implícito. |
 
+   > **Menor privilégio no *mint* (achado A3):** o publicador chama
+   > `POST /app/installations/:id/access_tokens` com
+   > `permissions: { contents: write, pull_requests: write }`
+   > (`PUBLISHER_TOKEN_PERMISSIONS` em `apps/api/src/git/github-app.ts`), então conceder
+   > **mais** permissões ao App — hoje ou depois — **não** amplia o token do publish.
+   > `permissions` ausente no *mint* herdaria tudo: não remova o campo.
+
    > **Não** é preciso conceder **Packages** ao App. O registry npm do GitHub Packages
    > (`npm.pkg.github.com`) **não autentica** *installation tokens* — o `Packages: Read-only`
    > no App **não** desbloqueia o `npm ci` do clone do site (o mint devolve 201, mas o npm
