@@ -114,8 +114,8 @@ cp .env.example .env
 | `SITE_REPO_REMOTE` | URL do remoto do site. Default `https://github.com/estudemarxismo/site.git`. | não | `https://github.com/estudemarxismo/site.git` |
 | `CF_ACCESS_TEAM_DOMAIN` | Domínio do time no Cloudflare Zero Trust; usado como `issuer` do JWT. | auth: sim | `estudemarxismo.cloudflareaccess.com` |
 | `CF_ACCESS_AUD` | Audience (AUD tag) da aplicação Access; validado no JWT. | auth: sim | `a1b2c3…` (hash hex) |
-| `INITIAL_WEBMASTER_EMAIL` | Semeia **um** webmaster no 1º boot (se não existir). | 1º boot: sim | `webmaster@estudemarxismo.com.br` |
-| `DEV_AUTH_EMAIL` | **Só em dev.** Habilita login local sem Cloudflare. **Recusado em produção** pelo boot-guard. | dev: opcional | `webmaster@estudemarxismo.com.br` |
+| `INITIAL_WEBMASTER_EMAIL` | Semeia **um** webmaster no 1º boot (se não existir). Em dev use sempre uma fixture `.test`. | 1º boot: sim | `webmaster@estudemarxismo.test` |
+| `DEV_AUTH_EMAIL` | **Só em dev.** Habilita login local sem Cloudflare. **Recusado em produção** pelo boot-guard. Precisa existir em `users`. | dev: opcional | `webmaster@estudemarxismo.test` |
 | `GITHUB_APP_ID` | ID do GitHub App (JWT de app). | publish: sim | `123456` |
 | `GITHUB_APP_INSTALLATION_ID` | ID da instalação do App na org. | publish: sim | `98765432` |
 | `GITHUB_APP_PRIVATE_KEY_BASE64` | Chave privada do App em **base64** (PEM). | publish: sim | `LS0tLS1CRUdJTi…` |
@@ -152,12 +152,56 @@ Estado atual: **6 migrações** (`0001`–`0006`), listadas em `apps/api/src/db/
 > rm -f apps/api/data/cms-dev.db*
 > ```
 
+#### 3.5.1 Reset do banco de dev para fixture `.test` (LGPD — achado A7)
+
+O banco de desenvolvimento é **dado de teste**: a política de higiene de fixtures
+(`docs/arquitetura-cms.md` § Política de cobertura e fixtures) proíbe e-mail de domínio
+real ali, igual aos testes. O reset não apaga o banco (perderia rascunhos e mídia
+locais): reescreve só a identidade.
+
+```bash
+node scripts/sanitize-dev-db.mjs --dry-run   # mostra o mapa real -> fixture, não escreve
+node scripts/sanitize-dev-db.mjs             # aplica no apps/api/data/cms-dev.db
+```
+
+O que ele faz, em uma transação:
+
+1. Descobre todo e-mail fora da política em **qualquer** coluna TEXT (`users.email`,
+   `audit_logs.actor_email_snapshot`, JSON de auditoria etc.).
+2. Mapeia cada usuário para a fixture **derivada do papel** — `<role_code>@estudemarxismo.test`
+   (`webmaster@…`, `escritor@…`, `revisor@…`; sufixo numérico em colisão) — e o nome de
+   exibição para `<Papel> de Teste`. O e-mail real nunca é reproduzido no código.
+3. **Fail-closed:** e-mail real que não pertence a nenhum usuário não tem papel para gerar
+   fixture → aborta sem escrever nada e pede mapeamento manual.
+4. Derruba e recria os triggers de imutabilidade (`audit_logs`, `revision_events`) em volta
+   do `UPDATE`, então a auditoria volta imutável ao fim.
+5. Cria **uma vez** o backup `apps/api/data/cms-dev.db.bak-sanitize` (nunca sobrescreve —
+   esse é o ponto de rollback e continua com o PII antigo, então **não sai da máquina**),
+   roda `wal_checkpoint(TRUNCATE)` + `VACUUM` e confere os **bytes** do arquivo para provar
+   que nenhuma página livre guardou o e-mail antigo.
+
+Validação manual (deve listar só `.test`):
+
+```bash
+sqlite3 apps/api/data/cms-dev.db "SELECT email FROM users ORDER BY email;"
+# escritor@estudemarxismo.test
+# webmaster@estudemarxismo.test
+```
+
+Para começar de um banco novo já sintético, defina as duas variáveis com a mesma fixture
+e suba a API (o 1º boot semeia o webmaster; o dev-login exige que o usuário exista):
+
+```bash
+export INITIAL_WEBMASTER_EMAIL="webmaster@estudemarxismo.test"
+export DEV_AUTH_EMAIL="webmaster@estudemarxismo.test"
+```
+
 ### 3.6 Subir a API e o Web
 
 Terminal 1 — API (`http://localhost:3000`):
 
 ```bash
-export DEV_AUTH_EMAIL="webmaster@estudemarxismo.com.br"   # habilita login dev
+export DEV_AUTH_EMAIL="webmaster@estudemarxismo.test"   # habilita login dev (fixture .test)
 npm run dev:api
 ```
 
@@ -169,13 +213,13 @@ npm run dev:web
 
 ```powershell
 # PowerShell (equivalente ao Terminal 1)
-$env:DEV_AUTH_EMAIL = "webmaster@estudemarxismo.com.br"
+$env:DEV_AUTH_EMAIL = "webmaster@estudemarxismo.test"
 npm run dev:api
 ```
 
 - Scripts: `dev:api`/`dev:web` em `package.json:14`; a API roda via `tsx watch src/index.ts` (`apps/api/package.json:7`); o web via `vite` (`apps/web/package.json:7`).
 - Portas e proxy: `apps/web/vite.config.ts:8` (`port: 5173`, `proxy: { '/api': 'http://localhost:3000' }`).
-- O primeiro boot **semeia o webmaster** a partir de `INITIAL_WEBMASTER_EMAIL` (ou, em dev, do `DEV_AUTH_EMAIL`) — `apps/api/src/db/client.ts:60`.
+- O primeiro boot **semeia o webmaster** a partir de `INITIAL_WEBMASTER_EMAIL` — `apps/api/src/db/client.ts:60`. `DEV_AUTH_EMAIL` **não** semeia ninguém: ele só escolhe quem o `dev-login` autentica, então em banco novo defina as duas variáveis (mesma fixture `.test`) ou o login responde `404 USER_NOT_FOUND`.
 
 ### 3.7 Login em desenvolvimento
 

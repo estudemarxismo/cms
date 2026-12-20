@@ -57,8 +57,11 @@ import { WebmasterMaintenancePanel } from './components/WebmasterMaintenancePane
 import { PublishFeedbackBanner, PublishProgressBanner } from './components/SiteCatalogFeedback.js';
 import { ApiError, DRAFTS_PAGE_SIZE, cmsApi, describePublishError, onAuthFailure, resolvePublishExpectedVersion, type DraftListItem } from './lib/api.js';
 import {
+  STATUS_BADGE_STYLES,
+  STATUS_LABELS,
   canEditDraftContent,
   canPublishDraftViaPr,
+  describePrStatus,
   publishActionLabel,
   readOnlyStatusNotice,
 } from './lib/editorial-status.js';
@@ -102,6 +105,13 @@ const WebmasterFaqPanel = lazy(() =>
 const WebmasterCategoriesPanel = lazy(() =>
   import('./components/WebmasterCategoriesPanel.js').then((m) => ({
     default: m.WebmasterCategoriesPanel,
+  })),
+);
+// Issue #15 — tela de Revisão Editorial (abas + thread + aprovação). Fica no
+// chunk sob demanda, como os demais workspaces pesados.
+const ReviewWorkspace = lazy(() =>
+  import('./components/review/ReviewWorkspace.js').then((m) => ({
+    default: m.ReviewWorkspace,
   })),
 );
 
@@ -150,23 +160,8 @@ const WEBMASTER_LABELS: Record<(typeof WEBMASTER_AREAS)[number], string> = {
   faq: 'FAQ & Institucionais',
 };
 
-const STATUS_LABELS: Record<EditorialStatus, string> = {
-  draft: 'Rascunho',
-  in_review: 'Em revisão',
-  changes_requested: 'Ajustes solicitados',
-  pr_open: 'PR aberto',
-  published: 'Publicado',
-  archived: 'Arquivado',
-};
-
-const STATUS_BADGE_STYLES: Record<EditorialStatus, string> = {
-  draft: 'border-[var(--border-hairline)] bg-[var(--surface-subtle)] text-[var(--ink-secondary)]',
-  in_review: 'border-amber-200 bg-amber-50 text-amber-900',
-  changes_requested: 'border-rose-200 bg-rose-50 text-rose-900',
-  pr_open: 'border-sky-200 bg-sky-50 text-sky-900',
-  published: 'border-emerald-200 bg-emerald-50 text-emerald-900',
-  archived: 'border-stone-300 bg-stone-100 text-stone-700',
-};
+// Issue #15 — os mapas de rótulo/cor do status editorial saíram para
+// `lib/editorial-status.ts` (fonte única usada pela listagem e pela revisão).
 
 const ROLE_DISPLAY: Record<UserRole, string> = {
   escritor: 'Escritor',
@@ -244,6 +239,8 @@ function AppShell() {
   const [rejectingDraftId, setRejectingDraftId] = useState<string | null>(null);
   const [rejectReason, setRejectReason] = useState('');
   const [historyTarget, setHistoryTarget] = useState<{ id: string; title: string } | null>(null);
+  // Issue #15 — alvo da tela de Revisão Editorial (aberta pela linha da fila).
+  const [reviewTarget, setReviewTarget] = useState<{ id: string; title: string } | null>(null);
   const [dashboardError, setDashboardError] = useState<string | null>(null);
   // Etapa 0.7 (#42): publicação via Pull Request. `publishingDraftId` controla o
   // spinner/`aria-busy` do botão; `publishAttempt` guarda o último resultado para o
@@ -282,6 +279,7 @@ function AppShell() {
       setDraftsOffset(0);
       setDashboardError(null);
       setHistoryTarget(null);
+      setReviewTarget(null);
       setConfirmDeleteId(null);
       setRejectingDraftId(null);
       setRejectReason('');
@@ -1176,7 +1174,27 @@ function AppShell() {
           activeDraft ? 'max-w-[1600px] py-4' : 'max-w-6xl py-7'
         }`}
       >
-        {activeDraft ? (
+        {reviewTarget ? (
+          <DeferredBoundary label="a revisão editorial">
+            <ReviewWorkspace
+              key={reviewTarget.id}
+              draftId={reviewTarget.id}
+              initialTitle={reviewTarget.title}
+              currentUser={user}
+              onClose={() => {
+                setReviewTarget(null);
+                void loadDrafts();
+              }}
+              onDraftChanged={(updated) =>
+                setDrafts((prev) =>
+                  prev.some((item) => item.id === updated.id)
+                    ? prev.map((item) => (item.id === updated.id ? updated : item))
+                    : prev,
+                )
+              }
+            />
+          </DeferredBoundary>
+        ) : activeDraft ? (
           <DeferredBoundary label="o editor de conteúdo">
             <DraftEditor
               key={editorSessionKey || activeDraft.id}
@@ -1539,6 +1557,16 @@ function AppShell() {
                     const canEditRow = canEditDraftContent(user, d);
                     const canPublishRow = canPublishDraftViaPr(user, d);
                     const readOnlyNotice = readOnlyStatusNotice(d.status);
+                    // Issue #15 — a tela de Revisão atende rascunhos que já saíram do
+                    // estúdio (em revisão, com ajustes pedidos ou com PR aberto).
+                    const canReviewRow =
+                      permissions.canReview &&
+                      !d.deletedAt &&
+                      (d.status === 'in_review' ||
+                        d.status === 'changes_requested' ||
+                        d.status === 'pr_open');
+                    const prInfo = describePrStatus(d);
+                    const hasPrIntel = Boolean(d.prUrl || d.prNumber || d.prStatus);
                     const isBusy = busyDraftId === d.id;
                     const isPublishingRow = publishingDraftId === d.id;
                     const isConfirmingDelete = confirmDeleteId === d.id;
@@ -1634,18 +1662,32 @@ function AppShell() {
                               </span>
                             </div>
 
-                            {!d.deletedAt && d.prUrl && (
-                              <p className="mt-2 flex flex-wrap items-center gap-1.5 text-[11px] text-sky-800">
+                            {!d.deletedAt && hasPrIntel && (
+                              <p
+                                data-testid={`draft-pr-status-${d.id}`}
+                                className="mt-2 flex flex-wrap items-center gap-1.5 text-[11px] text-sky-800"
+                              >
                                 <GitPullRequest className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-                                <a
-                                  href={d.prUrl}
-                                  target="_blank"
-                                  rel="noopener noreferrer"
-                                  data-testid={`draft-pr-link-${d.id}`}
-                                  className="font-semibold underline decoration-sky-600/40 underline-offset-2 hover:decoration-sky-600"
-                                >
-                                  {d.prNumber ? `PR #${d.prNumber} no GitHub` : 'Pull Request no GitHub'}
-                                </a>
+                                <span className="font-medium">{prInfo.description}</span>
+                                {d.prUrl && (
+                                  <>
+                                    <span aria-hidden="true">·</span>
+                                    <a
+                                      href={d.prUrl}
+                                      target="_blank"
+                                      rel="noopener noreferrer"
+                                      data-testid={`draft-pr-link-${d.id}`}
+                                      aria-label={
+                                        d.prNumber
+                                          ? `Abrir Pull Request #${d.prNumber} no GitHub (nova aba)`
+                                          : 'Abrir Pull Request no GitHub (nova aba)'
+                                      }
+                                      className="font-semibold underline decoration-sky-600/40 underline-offset-2 hover:decoration-sky-600"
+                                    >
+                                      Ver no GitHub
+                                    </a>
+                                  </>
+                                )}
                               </p>
                             )}
 
@@ -1725,6 +1767,25 @@ function AppShell() {
                               </>
                             ) : (
                               <>
+                                {canReviewRow && (
+                                  <button
+                                    type="button"
+                                    disabled={isBusy}
+                                    data-testid={`review-open-${d.id}`}
+                                    title="Revisar: prévia, comparação, checklist e comentários"
+                                    aria-label={`Revisar ${d.title}`}
+                                    onClick={() => {
+                                      setConfirmDeleteId(null);
+                                      setRejectingDraftId(null);
+                                      setRejectReason('');
+                                      setReviewTarget({ id: d.id, title: d.title });
+                                    }}
+                                    className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-[var(--accent)]/40 bg-[var(--accent-soft)] px-2.5 text-xs font-semibold text-[var(--accent)] transition-colors hover:border-[var(--accent)] hover:bg-[var(--accent-soft)] disabled:opacity-50"
+                                  >
+                                    <ClipboardCheck className="h-3.5 w-3.5" aria-hidden="true" />
+                                    <span>Revisar</span>
+                                  </button>
+                                )}
                                 <button
                                   type="button"
                                   disabled={isBusy}

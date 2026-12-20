@@ -247,8 +247,6 @@ describe('#45 — timeout do astro check', () => {
         relativePath: 'src/content/glossario/pt-br/astro-teste.mdx',
         fileContent: '---\ntermo: Astro\n---\n\nCorpo.\n',
         commitMessage: 'test: astro check',
-        authorName: 'Pedro',
-        authorEmail: 'pedro@estudemarxismo.test',
       };
 
       // Desligado: não chama o runner e o push é concluído.

@@ -1137,45 +1137,6 @@ export function mapRevisionEventToHistory(
 }
 
 /**
- * `Draft` hidratado acrescido dos campos de auditoria da revisão de direitos
- * autorais (Issue #52). Espelha `copyrightReviewed*` do `DraftSchema` de
- * `@estudemarxismo/shared` — o pin publicado ainda não os traz; trocar por
- * `Draft` do pacote quando a versão com os campos for publicada e o pin
- * bumpado (card de release + follow-up).
- */
-type DraftWithCopyrightAudit = Draft & {
-  copyrightReviewedBy: string | null;
-  copyrightReviewedByName: string | null;
-  copyrightReviewedAt: string | null;
-};
-
-/**
- * `Draft` hidratado acrescido do **status do PR/CI** da última publicação como
- * Pull Request (Issue #15). Espelha `prStatus`/`ciStatus` do `DraftSchema` de
- * `@estudemarxismo/shared` — o pin publicado ainda não os traz; trocar por
- * `Draft` do pacote quando a versão com os campos for publicada e o pin bumpado
- * (card de release + follow-up, mesmo padrão de `copyrightReviewed*`).
- */
-type DraftWithPrIntel = DraftWithCopyrightAudit & {
-  prStatus: string | null;
-  ciStatus: string | null;
-};
-
-/**
- * `ReviewComment` hidratado com **thread/anchor** e **estado de resolução**
- * (Issue #15). Espelha os campos equivalentes do `ReviewCommentSchema` de
- * `@estudemarxismo/shared` enquanto o pin publicado não os traz (mesmo padrão de
- * tipo local + pendência de release).
- */
-export type ReviewCommentWithThread = ReviewComment & {
-  parentCommentId: string | null;
-  fieldPath: string | null;
-  resolvedAt: string | null;
-  resolvedBy: string | null;
-  resolvedByName: string | null;
-};
-
-/**
  * Mapeia uma linha de `review_comments` para o contrato `ReviewComment`
  * (Issue #15: inclui thread/anchor e quem/quando resolveu).
  *
@@ -1190,7 +1151,7 @@ export function mapReviewCommentRow(
   draftId: string,
   authorName?: string | null,
   resolvedByName?: string | null,
-): ReviewCommentWithThread {
+): ReviewComment {
   return {
     id: row.id,
     draftId,
@@ -1498,7 +1459,7 @@ export async function hydrateContentRevisionsAsDrafts(
       latestReviewByRev.set(r.contentRevisionId, r);
     }
   }
-  const latestCommentByRev = new Map<string, ReviewCommentWithThread>();
+  const latestCommentByRev = new Map<string, ReviewComment>();
   for (const c of commentRows) {
     if (c.comment.contentRevisionId && !latestCommentByRev.has(c.comment.contentRevisionId)) {
       latestCommentByRev.set(
@@ -1674,7 +1635,7 @@ export async function hydrateContentRevisionsAsDrafts(
         ? 'archived'
         : (rev.workflowStatus as EditorialStatus);
 
-    const draft: DraftWithPrIntel = {
+    const draft: Draft = {
       id: rev.id,
       contentItemId: item.id,
       pageId: null,
@@ -1837,7 +1798,7 @@ export async function hydrateWebmasterPageRevisionsAsDrafts(
         ? 'archived'
         : (rev.workflowStatus as EditorialStatus);
 
-    const draft: DraftWithPrIntel = {
+    const draft: Draft = {
       id: rev.id,
       contentItemId: null,
       pageId: page.id,

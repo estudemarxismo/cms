@@ -484,7 +484,10 @@ deixaria o túnel subir com o SQLite inacessível.
 `sync`/publish, então exigi-lo no boot deixaria o container "doente" para sempre num
 deploy limpo (impasse com o `depends_on`). O payload do health raso anterior
 (`status`/`service`/`version`/`timestamp`) foi preservado, então o app web e o
-`ApiHealthSchema` do `@estudemarxismo/shared` seguem válidos. Efeito observável na UI:
+`ApiHealthSchema` do `@estudemarxismo/shared` seguem válidos. O check `repo` expõe só
+**estado** (`configured`/`cloneExists`), nunca o caminho do clone: a rota é pública e o
+caminho absoluto é layout interno do container (achado A5 do review de autenticação/RBAC,
+`t_6f88eba1`). Efeito observável na UI:
 com a API degradada (503) o indicador do painel passa a "offline" — comportamento
 desejado, já que o CMS está de fato indisponível.
 
@@ -590,6 +593,7 @@ caminho crítico da primeira pintura, mesmo para quem só ia abrir a lista de ra
 | Antes (#57) — chunk único | 995,77 kB | 292,10 kB | — |
 | Após `React.lazy` das telas/editor (passo 1) | 403,64 kB | 119,37 kB | 554,67 kB (`TextAnalysisEditor`) |
 | Após lazy interno + `codeSplitting` (passos 1+2) | **411,91 kB** | **121,41 kB** | 417,81 kB (`tiptap`) |
+| Após a tela de Revisão Editorial (#15, 20/12) | 451,40 kB | 130,86 kB | 417,81 kB (`tiptap`) |
 
 **Limites (contrato de time).** Definidos a partir do medido pós-split, arredondados
 para cima com ~10% de margem (tolera ruído de minificador/dependência menor, mas pega
@@ -597,8 +601,13 @@ regressão estrutural — ex.: alguém voltar a importar o tiptap estaticamente)
 
 | Métrica do payload inicial | Medido | Limite |
 | :--- | :--- | :--- |
-| JS bruto | 411,91 kB | **450 kB** |
-| JS gzip | 121,41 kB | **140 kB** |
+| JS bruto | 451,40 kB | **456 kB** |
+| JS gzip | 130,86 kB | **140 kB** |
+
+A revisão de 20/12/2026 (issue #15) subiu o bruto de 448,01 kB para 451,40 kB porque a
+**porta de entrada** da revisão — o botão "Revisar" e a linha de PR/CI de cada rascunho —
+vive na listagem, que é o chunk inicial por desenho. O resto da tela (workspace, abas,
+thread) vem por `React.lazy` (`ReviewWorkspace`, ≈35,5 kB). O gzip segue com folga.
 
 Alterar os limites exige atualizar o cabeçalho de `scripts/check-bundle-budget.mjs`,
 esta seção e a linha do `CHANGELOG.md`, com justificativa. O CSS (`60,56 kB`) é
@@ -646,6 +655,37 @@ passa de 1 s e consultas desistem por **tempo**, não por regressão de código.
 para **5000 ms** em jsdom; os casos historicamente flaky ainda declaram `{ timeout: 5000 }`
 inline (#71 e o flake `t_ee817419`). É **teto, não retry**: um elemento que não renderiza
 continua reprovando a mesma asserção, apenas após 5 s.
+
+### Base da imagem de produção e CVEs de infraestrutura (card `t_7a1b3ad3`)
+
+A imagem de produção é `FROM node:24-alpine` (buildada pelo Coolify, fora do CI). O
+scan de imagem (`trivy image`, workflow `trivy-image.yml` que entra com o PR #143)
+**bloqueia em CRITICAL** e apenas **reporta** HIGH. Estado medido em 20/12/2026 na tag
+vigente (`node:24-alpine`, publicada pelo upstream em 16/12/2026): **0 CRITICAL ·
+25 HIGH · 12 MEDIUM · 3 LOW**.
+
+| Grupo | Pacote (versão) | Correção | Ação |
+| :--- | :--- | :--- | :--- |
+| Base Alpine | `busybox`, `busybox-binsh`, `ssl_client` 1.38.0-r9 | `1.38.0-r13` já publicado no repositório v3.25 | **Corrigido no build**: `apk upgrade --no-cache` no estágio `runner` (3 HIGH + 6 MEDIUM + 3 LOW — 4 CVEs em 3 pacotes: `CVE-2026-124747` HIGH, `CVE-2026-38753`/`CVE-2026-38755` MEDIUM e `CVE-2025-60876` LOW) |
+| Node/npm | `tar` 7.5.22 (npm embutido na base) | só em `tar` 8.x | **Não acionável no repositório** — justificativa abaixo |
+
+Na imagem **buildada com esta configuração** (20/12/2026: `docker build` do repo + `trivy image`) o resultado medido é **0 CRITICAL · 22 HIGH · 7 MEDIUM · 0 LOW** — a família `busybox` sai da lista; os MEDIUM restantes são `tar`/`glob`/`minimatch` do npm e um `@hono/node-server` (dependência nossa, card `t_7cedacd1`).
+
+**Por que o `tar` não é corrigido aqui.** As 22 CVEs HIGH de `tar` (20 com correção em
+8.0.0, 1 em 8.0.2 e só 1 em 7.5.24) vivem no npm que a imagem do Node embute. Tanto o
+npm **11.21.3** (o da imagem) quanto o **12.2.3** (último) declaram `tar: ^7.5.22`, então
+o conserto depende de o npm adotar `tar` 8 — a única que cabe no range (7.5.24) volta
+quando o npm republicar com a árvore de dependências atualizada. **Remover o npm do runtime não é
+opção**: o motor de publicação roda `npm ci` e `astro check` **dentro do container** no
+cache de deps do site (`apps/api/src/git/site-repo.ts`). Risco residual limitado: o
+`npm ci` instala a partir do `package-lock.json` do site (versões + `integrity`
+fixados) e o processo roda como usuário não-root `node`.
+
+**Quando reavaliar.** (a) Reconstrução upstream da `node:24-alpine`: o `apk upgrade`
+vira no-op e pode ser removido. (b) npm adotando `tar` 8: os HIGH de imagem vão a 0.
+(c) Dispatch manual do `trivy-image.yml` depois do merge do PR #143 (o workflow ainda
+não está na `main`). Até lá o gate noturno reporta HIGH sem bloquear, por decisão
+registrada neste parágrafo. Os dois follow-ups nasceram deste card: `t_ff7aa920` (@infra — dispatch do workflow, rebuild no Coolify, monitorar `tar`/npm e `node:26-alpine`) e `t_7cedacd1` (@dev — bump major do `@hono/node-server`).
 
 ---
 
@@ -800,9 +840,9 @@ anônimo → `401`).
 | Método | Rota | Papel | Resumo |
 | :--- | :--- | :--- | :--- |
 | `GET` | `/api/webmaster/navigation/menus` | autenticado | lista menus (`?includeDeleted=true`) |
-| `POST` / `PATCH` / `DELETE` | `/api/webmaster/navigation/menus[/:id]` | `webmaster` | cria/atualiza/soft-deleta menu (409 se código duplicado ou com itens ativos) |
+| `POST` / `PATCH` / `DELETE` | `/api/webmaster/navigation/menus[/:id]` | `webmaster` | cria/atualiza/soft-deleta menu (409 se código duplicado ou com itens ativos; `code` restrito a `^[a-z0-9][a-z0-9_-]{0,63}$`) |
 | `GET` | `/api/webmaster/navigation/items` | autenticado | lista itens (`?menuId=`, `?includeDeleted=true`) |
-| `POST` / `PATCH` / `DELETE` | `/api/webmaster/navigation/items[/:id]` | `webmaster` | CRUD do item (400 se apontar para página **e** conteúdo; 409 se tiver subitens) |
+| `POST` / `PATCH` / `DELETE` | `/api/webmaster/navigation/items[/:id]` | `webmaster` | CRUD do item (400 se apontar para página **e** conteúdo; 409 se tiver subitens; `parentId` validado no `POST` **e** no `PATCH`) |
 | `POST` | `/api/webmaster/navigation/items/:id/status` | `webmaster` | transição de `workflow_status` |
 | `GET` | `/api/webmaster/faq/groups` · `/faq/items` | autenticado | listas (`?groupId=`, `?includeDeleted=true`) |
 | `POST` / `PATCH` / `DELETE` | `/api/webmaster/faq/groups[/:id]` | `webmaster` | CRUD do grupo (409 se slug duplicado ou com perguntas) |
@@ -832,6 +872,33 @@ anônimo → `401`).
   — tentar criá-lo/alterá-lo por aqui devolve `409 SETTING_MANAGED_ELSEWHERE`.
 - **`faq_items.is_published` removida** pela migração `0010` (era fonte duplicada de
   verdade): `workflow_status` é a fonte única do ciclo de vida.
+- **Hierarquia do item (`parentId`).** `POST` e `PATCH /navigation/items` compartilham
+  `validateNavigationParent` (`routes/webmaster-structure.ts`): o pai precisa existir (fora
+  do soft-delete), pertencer ao **mesmo menu** e não criar ciclo (auto-pai ou descendente).
+  Pai ausente/de outro menu ⇒ `404 NAVIGATION_ITEM_NOT_FOUND`; ciclo ⇒ `400 VALIDATION_ERROR`
+  (`issues.parentId`). A checagem lê os itens do menu numa única consulta (Map id →
+  `parentId`, sem N+1). Sem ela o serializer promove o item cross-menu ao topo e **descarta**
+  o auto-pai do `navigation.ts` publicado (review W1, `t_a44748cc`). Em profundidade, o
+  **publish** roda `validateNavigationHierarchy` (linhas do menu, inclusive invisíveis)
+  antes de montar a árvore e reprova com `400 NAVIGATION_VALIDATION_ERROR` + `errors[]`
+  qualquer `parentId` fora do menu ou ciclo — nada é commitado nem enviado ao GitHub.
+  Testes: `apps/api/tests/webmaster-navigation-hierarchy.test.ts`.
+- **Hierarquia do rodapé (follow-up do W1).** `POST /api/webmaster/footer/publish` roda
+  `validateStructureHierarchy` (`services/structure-hierarchy.ts` — o mesmo serviço do
+  publish da navegação, agora compartilhado) sobre **todas** as linhas do menu
+  `footer_columns`, com `parentMustBeTopLevel`: `parentId` fora do menu/soft-deletado,
+  ciclo (auto-pai ou descendente) e link cujo pai é outro link — o rodapé é de dois
+  níveis (`coluna → link`) — reprovam com `400 FOOTER_VALIDATION_ERROR` + `errors[]`
+  antes de `buildFooterStructure`, sem commit/PR. Sem esse guard o serializador descarta
+  o filho em silêncio (`if (!parent) continue`) e o `footer.ts` publicado fica diferente
+  do CMS. **Semântica de coluna oculta:** coluna com `isVisible=false` oculta também os
+  links dela no arquivo publicado (o filtro tira a coluna do conjunto de destinos); o
+  link visível sob coluna oculta some de propósito e o publish **não** reprova — não é
+  hierarquia corrompida. Testes: `apps/api/tests/webmaster-footer-publish-hierarchy.test.ts`.
+- **`navigation_menus.code` é ref de branch.** O código vira sufixo do nome da branch
+  editorial (`editorial/navigation-<code>`, `editorial/footer-<code>`), então o Zod exige
+  `^[a-z0-9][a-z0-9_-]{0,63}$` (`NAVIGATION_MENU_CODE_PATTERN`) — espaço, `..`, `/`,
+  maiúscula ou hífen inicial devolvem `400 VALIDATION_ERROR` em vez de estourar o `git`.
 - **Serialização para o site / publish via PR** (escrever `navigation.ts`,
   `SiteFooter.astro`, FAQ…) é escopo das issues **#12–#14** — este card entrega só o
   estado editorial + auditoria. A estrutura hoje ainda é roteada como payload de
@@ -912,13 +979,18 @@ apenas *cita* o MIA era classificável como acervo MIA).
   `users`), `copyrightReviewedByName` (resolvido no `userNameMap` já montado, que
   passou a somar os ids de `copyrightReviewedBy`) e `copyrightReviewedAt` (ISO) —
   todos `null` quando o conteúdo não foi revisado. É o contrato que o editor em
-  **modo leitura** consome para exibir **responsável + data**.
-- **Pendência de release.** Os três campos foram adicionados ao `DraftSchema` do
-  pacote `@estudemarxismo/shared` (`estudemarxismo/schemas`, em `[Unreleased]`), mas
-  o pin publicado ainda é `1.2.0`; até a release minor sair (tag aprovada →
-  `release.yml`) e o pin ser bumpado em **CMS e site**, o backend e o FE usam um
-  **tipo local estendido** (`DraftWithCopyrightAudit`) espelhando o contrato —
-  trocar pelo `Draft` do pacote no follow-up da release.
+  **modo leitura** consome para exibir **responsável + data**. O trio é tipado pelo
+  **`DraftSchema` do pacote** (`@estudemarxismo/shared@1.3.0`) e o CMS **não mantém
+  tipo local espelhando esse contrato** — `copyright-audit.test.ts` falha se um tipo
+  local voltar a redeclarar campo já tipado pelo schema publicado.
+- **Modo leitura (`apps/web`).** Com o contrato do `Draft` disponível,
+  `TextAnalysisEditor` exibe, no bloco **Revisão de direitos autorais** da aba de
+  metadados, **responsável + data** quando o rascunho está em **somente leitura**
+  (`pr_open`/`published`) — `Revisado por <nome> em <data>`, reusando
+  `formatReviewDate`. A renderização é **defensiva**: sem nome e sem data, ou em
+  rascunho virtual (nunca persistido), o bloco não aparece; só nome ou só data
+  rendem a frase parcial correspondente. Nenhuma regra de negócio na UI.
+  Cobertura: `apps/web/tests/copyright-provenance.test.tsx` (presença e ausência).
 - **Testes (backend/shared):** `apps/api/tests/copyright-audit.test.ts` (migração +
   CHECK, resolução de fonte dirigida pela origem, persistência do revisor/data,
   auditoria e as regras de contrato do publish via `serializeContentEntry`: MIA+CC
@@ -955,15 +1027,16 @@ apenas *cita* o MIA era classificável como acervo MIA).
   `ciStatus` reflete o estado conhecido pelo CMS (`queued` ao abrir o PR → `success`
   no merge, webhook `pull_request`); ingestão ao vivo de check-runs é follow-up de
   infra (evento/permissão do GitHub App).
-- **Pendência de release.** Os campos novos de `ReviewComment` (`parentCommentId`,
-  `fieldPath`, `resolvedAt`/`resolvedBy`/`resolvedByName`), os de `Draft`
-  (`prStatus`/`ciStatus`), o par `parentCommentId`/`fieldPath` de
-  `CreateReviewCommentInputSchema` e o **novo** `DraftDiffSchema` foram adicionados ao
-  pacote `@estudemarxismo/shared` (`estudemarxismo/schemas`, `[Unreleased]`), mas o pin
-  publicado ainda é `1.2.0`; até a release minor sair e o pin ser bumpado, o backend
-  usa **tipos locais** (`ReviewCommentWithThread`, `DraftWithPrIntel`) e valida
-  `parentCommentId`/`fieldPath` inline — trocar pelo contrato do pacote no follow-up da
-  release.
+- **Contrato publicado (`@estudemarxismo/shared@1.4.0`).** Os campos de `ReviewComment`
+  (`parentCommentId`, `fieldPath`, `resolvedAt`/`resolvedBy`/`resolvedByName`), os de
+  `Draft` (`prStatus`/`ciStatus`), o par `parentCommentId`/`fieldPath` de
+  `CreateReviewCommentInputSchema` e o `DraftDiffSchema` vêm do pacote **pinado em
+  `apps/api`/`apps/web`** — o backend **não** declara tipo local nem valida campo
+  inline: `mapReviewCommentRow` devolve `ReviewComment`, `buildDraftDiff` devolve
+  `DraftDiff` e o `POST /api/drafts/:id/comments` valida thread/âncora pelo
+  `CreateReviewCommentInputSchema` (só normaliza: `trim`, vazio ⇒ sem âncora,
+  `fieldPath` ≤ 200). O guard `apps/api/tests/shared-contract-adoption.test.ts` falha
+  se um tipo local voltar a espelhar esses contratos.
 - **Testes (backend):** `apps/api/tests/editorial-review.test.ts` (thread + resolução
   com auditoria, diff campo/linha contra a base publicada e exposição de
   `prStatus`/`ciStatus`).

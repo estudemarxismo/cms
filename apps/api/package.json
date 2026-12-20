@@ -1,6 +1,6 @@
 {
   "name": "@estudemarxismo/api",
-  "version": "0.11.1",
+  "version": "0.12.0",
   "private": true,
   "type": "module",
   "scripts": {
@@ -9,8 +9,8 @@
     "typecheck": "tsc -p tsconfig.json --noEmit"
   },
   "dependencies": {
-    "@estudemarxismo/shared": "1.3.0",
-    "@hono/node-server": "1.19.20",
+    "@estudemarxismo/shared": "1.4.0",
+    "@hono/node-server": "2.1.13",
     "drizzle-orm": "^0.45.4",
     "hono": "^4.10.7",
     "jose": "^6.3.1",

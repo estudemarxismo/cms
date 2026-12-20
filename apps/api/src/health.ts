@@ -30,6 +30,14 @@
  *   exigi-lo no boot criaria um impasse com o `depends_on: service_healthy`
  *   (container "doente" para sempre num deploy limpo). Ele é reportado para
  *   diagnóstico, sem derrubar o health.
+ *
+ * ## O que o payload NÃO devolve
+ * O caminho absoluto do clone (`SiteRepoService.repoPath`) **não** é serializado em
+ * campo algum. Este endpoint é **público** (política de *Bypass* no Cloudflare
+ * Access, por design — é o probe do `cloudflared`/UptimeRobot) e o caminho é layout
+ * interno do container: expô-lo não ajuda quem opera (que tem os logs) e entrega
+ * reconhecimento a quem não tem. `repo` devolve só `configured`/`cloneExists`
+ * (achado A5 do review de autenticação/RBAC, `t_6f88eba1`).
  */
 import { existsSync } from 'node:fs';
 import { join } from 'node:path';
@@ -77,12 +85,17 @@ export interface MigrationsCheck {
   detail?: string;
 }
 
-/** Estado do clone local de `estudemarxismo/site`. Informativo (não derruba o health). */
+/**
+ * Estado do clone local de `estudemarxismo/site`. Informativo (não derruba o health).
+ *
+ * Só o **estado** viaja no payload (`configured`/`cloneExists`): o caminho absoluto
+ * é layout interno do container e o endpoint é público. Não reintroduza `path` —
+ * o teste `health-deep.test.ts` ("não vaza o caminho interno") falha de propósito.
+ */
 export interface RepoCheck {
   ok: boolean;
   critical: false;
   configured: boolean;
-  path?: string;
   cloneExists?: boolean;
   detail?: string;
 }
@@ -210,7 +223,6 @@ function checkRepo(siteRepoPath: string | undefined): RepoCheck {
     ok: cloneExists,
     critical: false,
     configured: true,
-    path: siteRepoPath,
     cloneExists,
     ...(cloneExists
       ? {}

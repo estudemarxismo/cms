@@ -5,6 +5,7 @@ import { recordAuditLog, withTransaction, type CmsDatabase } from '../db/client.
 import { navigationItems, navigationMenus, publishRequests } from '../db/schema.js';
 import { generateUuidV7 } from '../db/uuid.js';
 import type { GitHubPublisherClient, PullRequestResult } from '../git/github-app.js';
+import { PUBLISH_ATTRIBUTION_LINE } from '../git/publish-attribution.js';
 import {
   AstroCheckError,
   GitPushError,
@@ -21,6 +22,7 @@ import {
   NAVIGATION_MODULE_PATH,
   type NavigationItemRow,
 } from '../services/navigation-serializer.js';
+import { validateStructureHierarchy } from '../services/structure-hierarchy.js';
 import type { AppEnv } from '../types.js';
 
 /** Código do menu de cabeçalho semeado (`navigation_menus.code` — migração 0002). */
@@ -145,8 +147,9 @@ export function createWebmasterNavigationRouter(options: WebmasterNavigationRout
       .orderBy(asc(navigationItems.position), asc(navigationItems.createdAt))
       .all();
 
-    const tree = buildNavigationTree(rows.map(toSerializerRow));
-    const errors = validateNavigationTree(tree);
+    const serializerRows = rows.map(toSerializerRow);
+    const tree = buildNavigationTree(serializerRows);
+    const errors = [...validateStructureHierarchy(serializerRows), ...validateNavigationTree(tree)];
     if (errors.length > 0) {
       return c.json(
         {
@@ -178,8 +181,6 @@ export function createWebmasterNavigationRouter(options: WebmasterNavigationRout
         relativePath: NAVIGATION_MODULE_PATH,
         fileContent,
         commitMessage: `feat(site): atualiza cabecalho/menus via CMS (refs estudemarxismo/cms#12)`,
-        authorName: actor.name,
-        authorEmail: actor.email,
         runAstroCheck: options.runAstroCheck ?? true,
       }));
     } catch (error) {
@@ -198,7 +199,7 @@ export function createWebmasterNavigationRouter(options: WebmasterNavigationRout
         `- **Menu:** \`${menu.code}\``,
         `- **Arquivo:** \`${NAVIGATION_MODULE_PATH}\``,
         `- **Commit:** \`${commitSha.slice(0, 7)}\``,
-        `- **Aprovado por:** ${actor.name} (\`${actor.email}\`)`,
+        PUBLISH_ATTRIBUTION_LINE,
         '',
         'Revise o preview do cabeçalho no CMS antes do merge.',
       ].join('\n'),

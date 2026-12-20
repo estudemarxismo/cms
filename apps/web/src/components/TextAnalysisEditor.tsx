@@ -20,6 +20,7 @@ import {
   Send,
   Settings2,
   Trash2,
+  UserCheck,
   X,
   XCircle,
 } from 'lucide-react';
@@ -430,6 +431,21 @@ export function TextAnalysisEditor({
   // responde 403 `FORBIDDEN_COPYRIGHT_REVIEW` e o campo fica somente leitura.
   const canAttestCopyright = currentUser.role !== 'escritor';
   const readOnlyNotice = isVirtualDraft ? null : readOnlyStatusNotice(draft.status);
+  // Item 4 do #52 — em modo leitura exibimos o **responsável + data** da revisão
+  // de direitos autorais (contrato `copyrightReviewedByName`/`copyrightReviewedAt`
+  // do `Draft` hidratado). Guarda por presença de dado: rascunho virtual nasce sem
+  // o par, então o bloco simplesmente não aparece (renderização defensiva).
+  const copyrightReviewLabel = useMemo(() => {
+    if (!isReadOnlyStatus && !isVirtualDraft) return null;
+    const reviewer = draft.copyrightReviewedByName?.trim() || null;
+    const reviewedAt = draft.copyrightReviewedAt
+      ? formatReviewDate(draft.copyrightReviewedAt)
+      : '';
+    if (reviewer && reviewedAt) return `Revisado por ${reviewer} em ${reviewedAt}`;
+    if (reviewer) return `Revisado por ${reviewer}`;
+    if (reviewedAt) return `Revisado em ${reviewedAt}`;
+    return null;
+  }, [draft, isReadOnlyStatus, isVirtualDraft]);
 
   useEffect(() => {
     void cmsApi
@@ -2541,6 +2557,15 @@ export function TextAnalysisEditor({
                         <span>{fieldErrors.revisao_direitos_autorais[0]}</span>
                       </p>
                     )}
+                  {copyrightReviewLabel && (
+                    <p
+                      data-testid="copyright-review-audit"
+                      className="mt-2 inline-flex items-start gap-1.5 text-xs text-[var(--ink-muted)]"
+                    >
+                      <UserCheck className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                      <span>{copyrightReviewLabel}</span>
+                    </p>
+                  )}
                 </div>
               </div>
             </details>

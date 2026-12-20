@@ -33,7 +33,17 @@ ENV APP_COMMIT_SHA=${APP_COMMIT_SHA}
 ENV APP_BUILT_AT=${APP_BUILT_AT}
 WORKDIR /app
 
-RUN apk add --no-cache git
+# Segurança (card t_7a1b3ad3 · achado Trivy [ALTO] da Onda 3): a base
+# `node:24-alpine` publicada em 16/12/2026 ainda embute busybox/ssl_client
+# 1.38.0-r9, e o repositório Alpine v3.25 já publica r13 — que corrige
+# 3 HIGH + 6 MEDIUM + 3 LOW (4 CVEs em busybox/busybox-binsh/ssl_client, entre
+# elas CVE-2026-124747 HIGH, fix em r12). `apk upgrade` aplica as
+# correções de patch da MESMA série (3.25), sem trocar de série nem adicionar
+# repositório; deixa de ser necessário quando o upstream reconstruir a base.
+# Os HIGH restantes são do `tar` embutido no npm (correção só em tar 8.x, que o
+# npm não adotou): justificativa em `docs/arquitetura-cms.md` §3 "Base da imagem".
+RUN apk upgrade --no-cache \
+ && apk add --no-cache git
 COPY --from=build /app/node_modules ./node_modules
 COPY --from=build /app/package.json ./
 COPY --from=build /app/apps/api/package.json ./apps/api/

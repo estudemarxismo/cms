@@ -4,6 +4,7 @@ import { createApp } from '../src/app.js';
 import { createDatabase } from '../src/db/client.js';
 import { categories, contentItems, contentRevisions, licenses, publishRequests, sources, users } from '../src/db/schema.js';
 import type { GitHubPublisherClient } from '../src/git/github-app.js';
+import { PUBLISH_ATTRIBUTION_LINE } from '../src/git/publish-attribution.js';
 import type { SiteRepoService } from '../src/git/site-repo.js';
 import { makeContentItem, makeContentRevision } from './factories/index.js';
 
@@ -122,6 +123,17 @@ describe('Issue #14 — publish estrutural das categorias', () => {
       expect(call.fileContent).toContain('export const CATEGORY_META_DATA');
       expect(call.fileContent).toContain("slug: 'materialismo-historico',");
       expect(call.fileContent).toContain("slug: 'questao-nacional-colonial',");
+
+      // Achado W5 / decisão D2 (ADR-0014 §8.6): o histórico do GitHub é imutável —
+      // nenhum e-mail no corpo do PR e o commit é assinado pelo App.
+      const prInput = h.createPullRequest.mock.calls[0][0] as { body: string };
+      expect(prInput.body).not.toContain(WEBMASTER);
+      expect(prInput.body).not.toMatch(/[\w.+-]+@[\w.-]+\.[A-Za-z]{2,}/);
+      expect(prInput.body).toContain(PUBLISH_ATTRIBUTION_LINE);
+      // D2-c: o contrato de `commitAndPushBranch` não tem onde passar identidade humana.
+      const gitInput = h.commitAndPushBranch.mock.calls[0][0] as Record<string, unknown>;
+      expect(Object.keys(gitInput)).not.toContain('authorName');
+      expect(Object.keys(gitInput)).not.toContain('authorEmail');
 
       const prs = await h.db
         .select()
