@@ -1,6 +1,6 @@
 # AGENTS.md — Estude Marxismo · CMS (`estudemarxismo/cms`)
 
-Regras para qualquer agente de IA (Hermes, Claude Code, Codex, Cursor, Copilot ou chat assistido) que atue neste repositório. **Metodologia v2**, adotada em 20/12/2026 (plano de adequação v2, decisões D2–D11). Este documento substitui a v1: saíram o *Accuracy Score*, a indicação de modelos, o "dois repositórios", o roadmap datado, o commit direto na `main` e o semver a cada commit.
+Regras para qualquer agente de IA (Hermes, Claude Code, Codex, Cursor, Copilot ou chat assistido) que atue neste repositório. **Metodologia v2**, adotada em 20/12/2026 (plano de adequação v2, decisões D2–D11). Este documento substitui integralmente a versão anterior do `AGENTS.md`.
 
 ## 1. Ecossistema
 
@@ -12,7 +12,7 @@ O **Estude Marxismo** (`estudemarxismo.com.br`) é uma plataforma educacional li
 | `estudemarxismo/site` | portal público (`estudemarxismo.com.br`) | Astro 7.4, React 19 (islands), Tailwind CSS 4, Pagefind | Cloudflare Workers (Static Assets) |
 | `estudemarxismo/schemas` | pacote `@estudemarxismo/shared`: schemas Zod e contratos de API compartilhados | TypeScript, Zod `peerDependency` 4.6.7, Vitest | GitHub Packages (`npm.pkg.github.com`) |
 
-Os outros dois repositórios têm o próprio `AGENTS.md`; no workspace local, o `AGENTS.md` da raiz aponta para os três.
+Os demais repositórios do ecossistema têm o próprio `AGENTS.md`; no workspace local, o `AGENTS.md` da raiz aponta para os três.
 
 ### Contrato entre repos — por versão publicada
 
@@ -80,7 +80,7 @@ Antes de qualquer ação relevante (feature, refactor amplo, mudança de process
 - `[BLOQUEANTE]` e `[ALTO]` sempre voltam ao `@dev`; `[MÉDIO]` e `[SUGESTÃO]` só viram pendência com id de card. Segredo em claro é `[BLOQUEANTE]` independente do risco (rotação + card `@infra`). **Circuit Breaker:** três rodadas `REPROVADO` na mesma feature ⇒ escala ao PO.
 - `risco_efetivo: alto` ⇒ seção STRIDE completa no review; o checklist LGPD (7 itens, com `N/A` explícito) é sempre preenchido.
 - PR: branch `feat/issue-<N>-<slug>` (correção: `fix/issue-<N>-<slug>`), corpo pelo `.github/pull_request_template.md`, linha `Closes #N`, revisão do `@sec` no range revisado.
-- Merge: **squash-only**, autorizado pelo PO. A organização está no plano free (sem ruleset/branch protection), então o gate é **procedural**: CI obrigatório verde + revisão + alerta de push direto na `main`.
+- Merge: **squash-only**, autorizado pelo PO. A organização está no plano free (sem ruleset/branch protection), então o gate é **procedural**: CI obrigatório verde + revisão + alerta de push sem PR na `main`.
 - Provas do GATE 2: allowlist `docs/release-paths.txt` (PR com todos os arquivos dentro dela é docs-only e segue o GATE 2 reduzido, só com lint de Markdown — `AGENTS.md` e `README.md` da raiz estão **fora** da allowlist); identidade de árvore para o squash; tag anotada no SHA aprovado (release); cross-repo = 2 reviews (produtor e consumidor) e pin no range revisado.
 - Alterações triviais (`docs`, `chore`, `ci`, `test`, `style`) dispensam spec, mas ainda passam por branch + PR + checks. **Hotfix de incidente:** registra a linha no `CHANGELOG.md` na hora e gera a retro-spec (`status: implementado`) em seguida.
 
