@@ -53,6 +53,11 @@ export class TabErrorBoundary extends Component<TabErrorBoundaryProps, TabErrorB
     this.setState({ failed: false }, () => panel?.focus());
   };
 
+  /** Recarrega o documento: saída para chunk 404 depois de um deploy (R2-3). */
+  private handleReload = () => {
+    window.location.reload();
+  };
+
   /**
    * Renderiza o conteúdo da aba ou o alerta de falha de chunk.
    *
@@ -68,13 +73,22 @@ export class TabErrorBoundary extends Component<TabErrorBoundaryProps, TabErrorB
         className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-950"
       >
         <span>{this.props.message}</span>
-        <button
-          type="button"
-          onClick={this.handleRetry}
-          className="rounded-lg border border-red-300 bg-white px-3 py-1.5 text-xs font-medium text-red-950 transition-colors hover:bg-red-100"
-        >
-          Tentar de novo
-        </button>
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            onClick={this.handleRetry}
+            className="rounded-lg border border-red-300 bg-white px-3 py-1.5 text-xs font-medium text-red-950 transition-colors hover:bg-red-100"
+          >
+            Tentar de novo
+          </button>
+          <button
+            type="button"
+            onClick={this.handleReload}
+            className="rounded-lg border border-red-300 bg-white px-3 py-1.5 text-xs font-medium text-red-950 transition-colors hover:bg-red-100"
+          >
+            Recarregar a página
+          </button>
+        </div>
       </div>
     );
   }
