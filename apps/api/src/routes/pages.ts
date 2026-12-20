@@ -7,6 +7,7 @@ import {
   type EditorialStatus,
   type PageRevisionBlockInput,
 } from '@estudemarxismo/shared';
+import { resolveHistoryActor } from '../auth/actor-visibility.js';
 import { requireRole } from '../auth/middleware.js';
 import { recordAuditLog, withTransaction, type CmsDatabase } from '../db/client.js';
 import {
@@ -665,6 +666,7 @@ export function createPagesRouter(db: CmsDatabase) {
   });
 
   router.get('/:id/history', async (c) => {
+    const user = c.get('user');
     const id = c.req.param('id');
     const detail = await hydratePageDetail(db, id);
     if (!detail) {
@@ -684,7 +686,7 @@ export function createPagesRouter(db: CmsDatabase) {
       events: rows.map(({ event, actorName, actorEmail }) =>
         mapRevisionEventToHistory(
           event,
-          actorName || actorEmail ? { name: actorName ?? actorEmail ?? '', email: actorEmail ?? '' } : null,
+          resolveHistoryActor(user.role, { name: actorName, email: actorEmail }),
         ),
       ),
     });
