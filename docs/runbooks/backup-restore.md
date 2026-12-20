@@ -218,7 +218,10 @@ o backup ao R2 (recusamos enviar backup em claro).
 A tag tem **16 bytes fixos** e o leitor passa `authTagLength: 16` ao
 `createDecipheriv` (regra Semgrep `javascript.node-crypto.security.gcm-no-tag-length`,
 card `t_7a1b3ad3`): sem a opção o Node inferiria o tamanho da tag a partir do
-`setAuthTag` e aceitaria uma tag **truncada**. O formato **não mudou** (`EMBK1\n ||
+`setAuthTag`, aceitando uma tag de tamanho diferente de 16 **caso o formato evolua**.
+Era **padrão latente, não falha explorável**: o leitor já fatia sempre `TAG_LEN`
+bytes e o guard de tamanho mínimo barra payload curto, então tag truncada era
+rejeitada antes e depois da correção. O formato **não mudou** (`EMBK1\n ||
 iv 12 || tag 16 || ciphertext`), então snapshots gravados antes da correção continuam
 legíveis — `apps/api/tests/backup-sqlite.test.ts` decifra um fixture gerado pelo
 formato anterior e rejeita um artefato com tag curta.

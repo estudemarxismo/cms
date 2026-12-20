@@ -660,7 +660,7 @@ vigente (`node:24-alpine`, publicada pelo upstream em 16/12/2026): **0 CRITICAL 
 
 | Grupo | Pacote (versão) | Correção | Ação |
 | :--- | :--- | :--- | :--- |
-| Base Alpine | `busybox`, `busybox-binsh`, `ssl_client` 1.38.0-r9 | `1.38.0-r13` já publicado no repositório v3.25 | **Corrigido no build**: `apk upgrade --no-cache` no estágio `runner` (3 HIGH da CVE-2026-124747, 2 MEDIUM e 1 LOW) |
+| Base Alpine | `busybox`, `busybox-binsh`, `ssl_client` 1.38.0-r9 | `1.38.0-r13` já publicado no repositório v3.25 | **Corrigido no build**: `apk upgrade --no-cache` no estágio `runner` (3 HIGH + 6 MEDIUM + 3 LOW — 4 CVEs em 3 pacotes: `CVE-2026-124747` HIGH, `CVE-2026-38753`/`CVE-2026-38755` MEDIUM e `CVE-2025-60876` LOW) |
 | Node/npm | `tar` 7.5.22 (npm embutido na base) | só em `tar` 8.x | **Não acionável no repositório** — justificativa abaixo |
 
 Na imagem **buildada com esta configuração** (20/12/2026: `docker build` do repo + `trivy image`) o resultado medido é **0 CRITICAL · 22 HIGH · 7 MEDIUM · 0 LOW** — a família `busybox` sai da lista; os MEDIUM restantes são `tar`/`glob`/`minimatch` do npm e um `@hono/node-server` (dependência nossa, card `t_7cedacd1`).
