@@ -559,6 +559,7 @@ caminho crítico da primeira pintura, mesmo para quem só ia abrir a lista de ra
 | Antes (#57) — chunk único | 995,77 kB | 292,10 kB | — |
 | Após `React.lazy` das telas/editor (passo 1) | 403,64 kB | 119,37 kB | 554,67 kB (`TextAnalysisEditor`) |
 | Após lazy interno + `codeSplitting` (passos 1+2) | **411,91 kB** | **121,41 kB** | 417,81 kB (`tiptap`) |
+| Após a tela de Revisão Editorial (#15, 20/12) | 451,40 kB | 130,86 kB | 417,81 kB (`tiptap`) |
 
 **Limites (contrato de time).** Definidos a partir do medido pós-split, arredondados
 para cima com ~10% de margem (tolera ruído de minificador/dependência menor, mas pega
@@ -566,8 +567,13 @@ regressão estrutural — ex.: alguém voltar a importar o tiptap estaticamente)
 
 | Métrica do payload inicial | Medido | Limite |
 | :--- | :--- | :--- |
-| JS bruto | 411,91 kB | **450 kB** |
-| JS gzip | 121,41 kB | **140 kB** |
+| JS bruto | 451,40 kB | **456 kB** |
+| JS gzip | 130,86 kB | **140 kB** |
+
+A revisão de 20/12/2026 (issue #15) subiu o bruto de 448,01 kB para 451,40 kB porque a
+**porta de entrada** da revisão — o botão "Revisar" e a linha de PR/CI de cada rascunho —
+vive na listagem, que é o chunk inicial por desenho. O resto da tela (workspace, abas,
+thread) vem por `React.lazy` (`ReviewWorkspace`, ≈35,5 kB). O gzip segue com folga.
 
 Alterar os limites exige atualizar o cabeçalho de `scripts/check-bundle-budget.mjs`,
 esta seção e a linha do `CHANGELOG.md`, com justificativa. O CSS (`60,56 kB`) é
@@ -872,13 +878,18 @@ apenas *cita* o MIA era classificável como acervo MIA).
   `users`), `copyrightReviewedByName` (resolvido no `userNameMap` já montado, que
   passou a somar os ids de `copyrightReviewedBy`) e `copyrightReviewedAt` (ISO) —
   todos `null` quando o conteúdo não foi revisado. É o contrato que o editor em
-  **modo leitura** consome para exibir **responsável + data**.
-- **Pendência de release.** Os três campos foram adicionados ao `DraftSchema` do
-  pacote `@estudemarxismo/shared` (`estudemarxismo/schemas`, em `[Unreleased]`), mas
-  o pin publicado ainda é `1.2.0`; até a release minor sair (tag aprovada →
-  `release.yml`) e o pin ser bumpado em **CMS e site**, o backend e o FE usam um
-  **tipo local estendido** (`DraftWithCopyrightAudit`) espelhando o contrato —
-  trocar pelo `Draft` do pacote no follow-up da release.
+  **modo leitura** consome para exibir **responsável + data**. O trio é tipado pelo
+  **`DraftSchema` do pacote** (`@estudemarxismo/shared@1.3.0`) e o CMS **não mantém
+  tipo local espelhando esse contrato** — `copyright-audit.test.ts` falha se um tipo
+  local voltar a redeclarar campo já tipado pelo schema publicado.
+- **Modo leitura (`apps/web`).** Com o contrato do `Draft` disponível,
+  `TextAnalysisEditor` exibe, no bloco **Revisão de direitos autorais** da aba de
+  metadados, **responsável + data** quando o rascunho está em **somente leitura**
+  (`pr_open`/`published`) — `Revisado por <nome> em <data>`, reusando
+  `formatReviewDate`. A renderização é **defensiva**: sem nome e sem data, ou em
+  rascunho virtual (nunca persistido), o bloco não aparece; só nome ou só data
+  rendem a frase parcial correspondente. Nenhuma regra de negócio na UI.
+  Cobertura: `apps/web/tests/copyright-provenance.test.tsx` (presença e ausência).
 - **Testes (backend/shared):** `apps/api/tests/copyright-audit.test.ts` (migração +
   CHECK, resolução de fonte dirigida pela origem, persistência do revisor/data,
   auditoria e as regras de contrato do publish via `serializeContentEntry`: MIA+CC
@@ -915,15 +926,16 @@ apenas *cita* o MIA era classificável como acervo MIA).
   `ciStatus` reflete o estado conhecido pelo CMS (`queued` ao abrir o PR → `success`
   no merge, webhook `pull_request`); ingestão ao vivo de check-runs é follow-up de
   infra (evento/permissão do GitHub App).
-- **Pendência de release.** Os campos novos de `ReviewComment` (`parentCommentId`,
-  `fieldPath`, `resolvedAt`/`resolvedBy`/`resolvedByName`), os de `Draft`
-  (`prStatus`/`ciStatus`), o par `parentCommentId`/`fieldPath` de
-  `CreateReviewCommentInputSchema` e o **novo** `DraftDiffSchema` foram adicionados ao
-  pacote `@estudemarxismo/shared` (`estudemarxismo/schemas`, `[Unreleased]`), mas o pin
-  publicado ainda é `1.2.0`; até a release minor sair e o pin ser bumpado, o backend
-  usa **tipos locais** (`ReviewCommentWithThread`, `DraftWithPrIntel`) e valida
-  `parentCommentId`/`fieldPath` inline — trocar pelo contrato do pacote no follow-up da
-  release.
+- **Contrato publicado (`@estudemarxismo/shared@1.4.0`).** Os campos de `ReviewComment`
+  (`parentCommentId`, `fieldPath`, `resolvedAt`/`resolvedBy`/`resolvedByName`), os de
+  `Draft` (`prStatus`/`ciStatus`), o par `parentCommentId`/`fieldPath` de
+  `CreateReviewCommentInputSchema` e o `DraftDiffSchema` vêm do pacote **pinado em
+  `apps/api`/`apps/web`** — o backend **não** declara tipo local nem valida campo
+  inline: `mapReviewCommentRow` devolve `ReviewComment`, `buildDraftDiff` devolve
+  `DraftDiff` e o `POST /api/drafts/:id/comments` valida thread/âncora pelo
+  `CreateReviewCommentInputSchema` (só normaliza: `trim`, vazio ⇒ sem âncora,
+  `fieldPath` ≤ 200). O guard `apps/api/tests/shared-contract-adoption.test.ts` falha
+  se um tipo local voltar a espelhar esses contratos.
 - **Testes (backend):** `apps/api/tests/editorial-review.test.ts` (thread + resolução
   com auditoria, diff campo/linha contra a base publicada e exposição de
   `prStatus`/`ciStatus`).

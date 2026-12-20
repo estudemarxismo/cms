@@ -1,7 +1,11 @@
 import { describe, expect, it } from 'vitest';
 import { and, eq } from 'drizzle-orm';
 import { DatabaseSync } from 'node:sqlite';
-import { FONTES_ORIGEM, type Draft } from '@estudemarxismo/shared';
+import { readdirSync, readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import * as ts from 'typescript';
+import { DraftSchema, FONTES_ORIGEM, type Draft } from '@estudemarxismo/shared';
 import { createApp } from '../src/app.js';
 import { createDatabase } from '../src/db/client.js';
 import { migration0011CopyrightAudit } from '../src/db/migrations/0011_copyright_audit.js';
@@ -14,17 +18,6 @@ import {
 } from '../src/services/content-repository.js';
 
 const WEBMASTER = 'webmaster@estudemarxismo.test';
-
-/**
- * `Draft` hidratado + campos de auditoria da revisão de direitos autorais
- * (Issue #52). O pin publicado (`@estudemarxismo/shared@1.2.0`) ainda não tipa o
- * trio — trocar por `Draft` do pacote quando o pin for bumpado.
- */
-type DraftWithCopyrightAudit = Draft & {
-  copyrightReviewedBy: string | null;
-  copyrightReviewedByName: string | null;
-  copyrightReviewedAt: string | null;
-};
 
 function setupApp() {
   const { db, sqlite, close } = createDatabase(':memory:', {
@@ -74,6 +67,43 @@ async function createGlossarioDraft(
   expect(res.status).toBe(201);
   const { draft } = (await res.json()) as { draft: Draft };
   return draft;
+}
+
+/**
+ * Varre `apps/api/src/**` e devolve os campos de `Draft` que tipos locais
+ * redeclaram via `type X = Draft & { ... }`. A fonte única do contrato é o
+ * `DraftSchema` publicado em `@estudemarxismo/shared` (Issue #52-follow).
+ *
+ * @returns Identificadores `arquivo:Tipo.campo` duplicados (vazio quando não há dívida).
+ * @throws Nenhum — leitura síncrona de arquivos locais do próprio `apps/api`.
+ * @example
+ * expect(findDraftFieldsDuplicatedByLocalTypes()).toEqual([]);
+ */
+function findDraftFieldsDuplicatedByLocalTypes(): string[] {
+  const published = new Set(Object.keys(DraftSchema.shape));
+  const srcDir = fileURLToPath(new URL('../src', import.meta.url));
+  const duplicated: string[] = [];
+  for (const rel of readdirSync(srcDir, { recursive: true, encoding: 'utf8' })) {
+    if (!rel.endsWith('.ts')) continue;
+    const text = readFileSync(join(srcDir, rel), 'utf8');
+    const source = ts.createSourceFile(rel, text, ts.ScriptTarget.ESNext);
+    for (const stmt of source.statements) {
+      // Só interessa alias que ESTENDE o `Draft` do pacote (a dívida do #52-follow).
+      if (!ts.isTypeAliasDeclaration(stmt) || !ts.isIntersectionTypeNode(stmt.type)) continue;
+      const extendsDraft = stmt.type.types.some(
+        (part) => ts.isTypeReferenceNode(part) && ts.isIdentifier(part.typeName) && part.typeName.text === 'Draft',
+      );
+      if (!extendsDraft) continue;
+      for (const part of stmt.type.types) {
+        if (!ts.isTypeLiteralNode(part)) continue;
+        for (const member of part.members) {
+          const name = member.name && ts.isIdentifier(member.name) ? member.name.text : null;
+          if (name && published.has(name)) duplicated.push(`${rel}:${stmt.name.text}.${name}`);
+        }
+      }
+    }
+  }
+  return duplicated;
 }
 
 describe('Issue #52 — migração 0011 (copyright auditável)', () => {
@@ -231,7 +261,7 @@ describe('Issue #52 — persistência e auditoria da revisão de direitos autora
 
       // Payload hidratado devolve a origem declarada (auditável de ponta a ponta).
       const detail = (await (await req(`/api/drafts/${draft.id}`)).json()) as {
-        draft: DraftWithCopyrightAudit;
+        draft: Draft;
       };
       expect(detail.draft.payload.fonte_origem).toBe('autoral');
       expect(detail.draft.payload.revisao_direitos_autorais).toBe(true);
@@ -263,10 +293,10 @@ describe('Issue #52 — persistência e auditoria da revisão de direitos autora
         fonte_origem: 'autoral',
         revisao_direitos_autorais: false,
       });
-      const getDraft = async (): Promise<DraftWithCopyrightAudit> =>
+      const getDraft = async (): Promise<Draft> =>
         (
           (await (await req(`/api/drafts/${draft.id}`)).json()) as {
-            draft: DraftWithCopyrightAudit;
+            draft: Draft;
           }
         ).draft;
       let row = (
@@ -669,5 +699,23 @@ describe('Issue #52 / D1 — atestação da revisão de direitos por papel (ADR-
     } finally {
       close();
     }
+  });
+});
+
+describe('Issue #52-follow — copyright auditável vem do pacote (fonte única)', () => {
+  const COPYRIGHT_AUDIT_FIELDS = [
+    'copyrightReviewedBy',
+    'copyrightReviewedByName',
+    'copyrightReviewedAt',
+  ] as const;
+
+  it('o DraftSchema publicado tipa o trio revisor/nome/data', () => {
+    for (const field of COPYRIGHT_AUDIT_FIELDS) {
+      expect(Object.keys(DraftSchema.shape)).toContain(field);
+    }
+  });
+
+  it('nenhum tipo local de apps/api/src redeclara campos já tipados pelo DraftSchema', () => {
+    expect(findDraftFieldsDuplicatedByLocalTypes()).toEqual([]);
   });
 });

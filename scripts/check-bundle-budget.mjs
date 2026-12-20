@@ -18,8 +18,13 @@
 // LIMITES: definidos a partir do medido pós-split, arredondados PARA CIMA com margem
 // (~10%) para não travar por ruído de minificador/dependência menor, mas ainda assim
 // pegar regressão estrutural (ex.: alguém voltar a importar o tiptap estaticamente).
-//   - Payload inicial (JS, bruto): 450 kB  (medido: ~412 kB)
-//   - Payload inicial (JS, gzip):  140 kB  (medido: ~123 kB)
+//   - Payload inicial (JS, bruto): 456 kB  (medido: ~412 kB em 16/12; 451,40 kB em 20/12)
+//   - Payload inicial (JS, gzip):  140 kB  (medido: ~123 kB em 16/12; 130,86 kB em 20/12)
+// Revisão de 20/12/2026 (issue #15 — tela de Revisão Editorial): o bruto subiu de
+// 448,01 kB para 451,40 kB porque a **porta de entrada** da revisão (botão "Revisar"
+// e a linha de PR/CI do rascunho) vive na listagem, isto é, no chunk inicial por
+// desenho. Tudo o mais da #15 é lazy (ReviewWorkspace ≈ 35,5 kB + MdxPreview/
+// structure-preview compartilhados); o gzip ficou em 130,86 kB de 140 kB.
 // Ajustar aqui exige atualizar este cabeçalho, o `docs/arquitetura-cms.md` e a linha
 // do CHANGELOG — o número é um contrato de time, não um detalhe do script.
 //
@@ -36,7 +41,7 @@ import path from 'node:path';
 
 /** Limites do gate (kB decimais de 1000 bytes, iguais aos do relatório do Vite). */
 const LIMITS = {
-  initialRawKb: 450,
+  initialRawKb: 456,
   initialGzipKb: 140,
 };
 

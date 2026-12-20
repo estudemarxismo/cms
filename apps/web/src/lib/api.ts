@@ -3,8 +3,10 @@ import type {
   AuthMode,
   ContentType,
   CreateDraftInput,
+  CreateReviewCommentInput,
   CreateUserInput,
   Draft,
+  DraftDiff,
   DraftHistoryEvent,
   EditorialStatus,
   MediaAsset,
@@ -69,6 +71,31 @@ export interface ApiVersionInfo {
   commit: string | null;
   builtAt: string | null;
   env: 'production' | 'development';
+}
+
+/** Referência quebrada do Grafo de Conhecimento (sub-lista de `brokenReferences`). */
+export interface DraftGraphBrokenReference {
+  sourceSlug: string;
+  sourceType: string;
+  field: string;
+  targetSlug: string;
+  reason: string;
+}
+
+/**
+ * Relatório de integridade do Grafo de Conhecimento
+ * (`POST /api/drafts/:id/validate-graph`, issue #15).
+ *
+ * `ok === false` bloqueia a aprovação na aba Checklist. As sub-listas existem
+ * por paridade com o relatório do site (`services/graph-integrity.ts`); a UI
+ * consome `ok` e `errors`.
+ */
+export interface DraftGraphReport {
+  ok: boolean;
+  errors: { code: string; message: string; field: string; slug: string; sourceSlug?: string }[];
+  duplicateSlugs: string[];
+  brokenReferences: DraftGraphBrokenReference[];
+  prerequisiteCycles: string[][];
 }
 
 /**
@@ -574,6 +601,53 @@ export const cmsApi = {
     requestJson<{ deleted: boolean; softDeleted?: boolean; id: string; deletedAt?: string }>(
       `/api/drafts/${id}`,
       { method: 'DELETE' },
+    ),
+
+  /**
+   * Diff determinístico do rascunho × versão publicada (`GET /api/drafts/:id/diff`,
+   * issue #15) — alimenta a aba **Comparação**. Calculado no servidor (spec R8):
+   * a UI só renderiza.
+   */
+  getDraftDiff: (id: string) => requestJson<DraftDiff>(`/api/drafts/${id}/diff`),
+
+  /**
+   * Cria comentário interno na thread do rascunho (`POST /api/drafts/:id/comments`,
+   * issue #15). `parentCommentId` responde a outro comentário **do mesmo** rascunho
+   * e `fieldPath` ancora a observação em um campo (`title`/`bodyMdx`/`payload`).
+   */
+  createReviewComment: (id: string, input: CreateReviewCommentInput) =>
+    requestJson<{ comment: ReviewComment }>(`/api/drafts/${id}/comments`, {
+      method: 'POST',
+      body: JSON.stringify(input),
+    }),
+
+  /**
+   * Marca um comentário como resolvido (`POST /api/drafts/:id/comments/:commentId/resolve`,
+   * issue #15). Idempotente no servidor; a UI substitui o item pelo estado devolvido.
+   */
+  resolveReviewComment: (id: string, commentId: string) =>
+    requestJson<{ comment: ReviewComment }>(
+      `/api/drafts/${id}/comments/${encodeURIComponent(commentId)}/resolve`,
+      { method: 'POST' },
+    ),
+
+  /**
+   * Valida o Grafo de Conhecimento do rascunho (`POST /api/drafts/:id/validate-graph`,
+   * issue #15) — item C2 do checklist editorial. Alvos estruturais do Webmaster
+   * respondem `400 UNSUPPORTED_VALIDATION_TARGET`; a UI não chama nesses casos.
+   */
+  validateDraftGraph: (id: string) =>
+    requestJson<DraftGraphReport>(`/api/drafts/${id}/validate-graph`, { method: 'POST' }),
+
+  /**
+   * Reconcilia o estado do PR já aberto com o GitHub (`POST /api/drafts/:id/sync-pr`,
+   * role `revisor`/`webmaster`) — é o "Atualizar status" do card de PR/CI. O CMS
+   * não recebe check-runs ao vivo (spec R14), então este é o caminho honesto.
+   */
+  syncDraftPr: (id: string) =>
+    requestJson<{ pr: { number: number; url: string; merged: boolean }; status: EditorialStatus }>(
+      `/api/drafts/${id}/sync-pr`,
+      { method: 'POST' },
     ),
   restoreDraft: (id: string) =>
     requestJson<{ draft: Draft }>(`/api/drafts/${id}/restore`, {

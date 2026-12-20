@@ -1,5 +1,5 @@
 import { existsSync } from 'node:fs';
-import { resolve } from 'node:path';
+import { join, resolve } from 'node:path';
 import { serveStatic } from '@hono/node-server/serve-static';
 import { and, asc, eq, isNull } from 'drizzle-orm';
 import { Hono } from 'hono';
@@ -62,6 +62,12 @@ export interface CreateAppOptions {
   githubClient?: GitHubPublisherClient;
   runAstroCheck?: boolean;
   mediaDir?: string;
+  /**
+   * Diretório do build da SPA servido por `serveStatic`; default:
+   * `apps/web/dist` sob o `cwd`. Existe para os testes exercitarem o `serveStatic`
+   * com um build controlado (a CI roda os testes ANTES do `build`).
+   */
+  webDistDir?: string;
   githubWebhookSecret?: string;
   /** Logger injetável (testes); default: JSON em stdout/stderr com `LOG_LEVEL`. */
   logger?: Logger;
@@ -374,10 +380,10 @@ export function createApp(options: CreateAppOptions = {}) {
     }),
   );
 
-  const webDist = resolve(process.cwd(), 'apps/web/dist');
+  const webDist = resolve(options.webDistDir ?? resolve(process.cwd(), 'apps/web/dist'));
   if (existsSync(webDist)) {
-    app.use('/*', serveStatic({ root: './apps/web/dist' }));
-    app.get('*', serveStatic({ path: './apps/web/dist/index.html' }));
+    app.use('/*', serveStatic({ root: webDist }));
+    app.get('*', serveStatic({ path: join(webDist, 'index.html') }));
   }
 
   return app;
