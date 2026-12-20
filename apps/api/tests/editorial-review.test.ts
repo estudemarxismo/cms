@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { eq } from 'drizzle-orm';
-import type { Draft } from '@estudemarxismo/shared';
+import { DraftDiffSchema, type Draft } from '@estudemarxismo/shared';
 import { createApp } from '../src/app.js';
 import { createDatabase } from '../src/db/client.js';
 import { contentItems, contentRevisions, publishRequests, users } from '../src/db/schema.js';
@@ -235,6 +235,8 @@ describe('Issue #15 — revisão editorial: comentários, diff e status de CI (b
       };
       expect(diff.hasBase).toBe(true);
       expect(diff.baseRevisionId).toBe(baseId);
+      // O payload do endpoint obedece ao `DraftDiffSchema` publicado (Issue #15-follow).
+      expect(DraftDiffSchema.safeParse(diff).success).toBe(true);
 
       const title = diff.fields.find((f) => f.field === 'title')!;
       expect(title.changed).toBe(true);

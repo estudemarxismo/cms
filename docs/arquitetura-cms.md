@@ -1027,15 +1027,16 @@ apenas *cita* o MIA era classificável como acervo MIA).
   `ciStatus` reflete o estado conhecido pelo CMS (`queued` ao abrir o PR → `success`
   no merge, webhook `pull_request`); ingestão ao vivo de check-runs é follow-up de
   infra (evento/permissão do GitHub App).
-- **Pendência de release.** Os campos novos de `ReviewComment` (`parentCommentId`,
-  `fieldPath`, `resolvedAt`/`resolvedBy`/`resolvedByName`), os de `Draft`
-  (`prStatus`/`ciStatus`), o par `parentCommentId`/`fieldPath` de
-  `CreateReviewCommentInputSchema` e o **novo** `DraftDiffSchema` foram adicionados ao
-  pacote `@estudemarxismo/shared` (`estudemarxismo/schemas`, `[Unreleased]`), mas o pin
-  publicado ainda é `1.2.0`; até a release minor sair e o pin ser bumpado, o backend
-  usa **tipos locais** (`ReviewCommentWithThread`, `DraftWithPrIntel`) e valida
-  `parentCommentId`/`fieldPath` inline — trocar pelo contrato do pacote no follow-up da
-  release.
+- **Contrato publicado (`@estudemarxismo/shared@1.4.0`).** Os campos de `ReviewComment`
+  (`parentCommentId`, `fieldPath`, `resolvedAt`/`resolvedBy`/`resolvedByName`), os de
+  `Draft` (`prStatus`/`ciStatus`), o par `parentCommentId`/`fieldPath` de
+  `CreateReviewCommentInputSchema` e o `DraftDiffSchema` vêm do pacote **pinado em
+  `apps/api`/`apps/web`** — o backend **não** declara tipo local nem valida campo
+  inline: `mapReviewCommentRow` devolve `ReviewComment`, `buildDraftDiff` devolve
+  `DraftDiff` e o `POST /api/drafts/:id/comments` valida thread/âncora pelo
+  `CreateReviewCommentInputSchema` (só normaliza: `trim`, vazio ⇒ sem âncora,
+  `fieldPath` ≤ 200). O guard `apps/api/tests/shared-contract-adoption.test.ts` falha
+  se um tipo local voltar a espelhar esses contratos.
 - **Testes (backend):** `apps/api/tests/editorial-review.test.ts` (thread + resolução
   com auditoria, diff campo/linha contra a base publicada e exposição de
   `prStatus`/`ciStatus`).
