@@ -87,10 +87,10 @@ Formato do corpo: `{ "error": "<CODE>", "message": "<pt-BR amigável>", "details
 | HTTP | `error` | Quando ocorre | Mensagem (pt-BR) |
 | :--- | :--- | :--- | :--- |
 | 400 | `VALIDATION_ERROR` | corpo fora do schema Zod inline (`apps/api/src/routes/webmaster-structure.ts:208`) | issues por campo (`fieldErrors`) |
-| 400 | `NAVIGATION_VALIDATION_ERROR` | árvore de navegação inválida (links internos, hierarquia) (`apps/api/src/routes/webmaster-navigation.ts:153`) | `Corrija os problemas do cabeçalho antes de publicar.` |
-| 400 | `FAQ_VALIDATION_ERROR` | grupos/perguntas/links inválidos (`apps/api/src/routes/webmaster-faq.ts:139`) | `Corrija os problemas do FAQ antes de publicar.` |
-| 400 | `FOOTER_VALIDATION_ERROR` | colunas/links do rodapé inválidos (`apps/api/src/routes/webmaster-footer.ts:172`) | `Corrija os problemas do rodapé antes de publicar.` |
-| 400 | `FOOTER_SETTINGS_MISSING` | texto obrigatório do rodapé ausente/arquivado (`apps/api/src/routes/webmaster-footer.ts:159`) | `Há textos do rodapé sem configuração no CMS.` |
+| 400 | `NAVIGATION_VALIDATION_ERROR` | árvore de navegação inválida (links internos, hierarquia) e filho ativo de item `archived` (`apps/api/src/routes/webmaster-navigation.ts:160`, `:174`) | `Corrija os problemas do cabeçalho antes de publicar.` |
+| 400 | `FAQ_VALIDATION_ERROR` | grupos/perguntas/links inválidos e pergunta ativa em grupo `archived` (`apps/api/src/routes/webmaster-faq.ts:162`, `:180`) | `Corrija os problemas do FAQ antes de publicar.` |
+| 400 | `FOOTER_VALIDATION_ERROR` | colunas/links do rodapé inválidos e link ativo em coluna `archived` (`apps/api/src/routes/webmaster-footer.ts:145`, `:193`) | `Corrija os problemas do rodapé antes de publicar.` |
+| 400 | `FOOTER_SETTINGS_MISSING` | texto obrigatório do rodapé ausente/arquivado (`apps/api/src/routes/webmaster-footer.ts:179`) | `Há textos do rodapé sem configuração no CMS.` |
 | 400 | `CATEGORY_META_VALIDATION_ERROR` | categoria canônica ausente ou slug referenciado que sumiria (`apps/api/src/routes/webmaster-categories.ts:131`) | `Corrija os problemas das categorias antes de publicar.` |
 | 403 | `FORBIDDEN_TRANSITION` | transição fora da máquina ou estado reservado nesta fase (`apps/api/src/routes/webmaster-structure.ts:283-289`) | explica o estado atual (`structureTransitionReason`, `:154-171`) |
 | 403 | `FORBIDDEN_ROLE` | papel ≠ `webmaster` em rota de escrita | `Apenas webmasters podem …` |
@@ -125,11 +125,12 @@ Formato do corpo: `{ "error": "<CODE>", "message": "<pt-BR amigável>", "details
 | R9 | Exclusão é soft-delete para menus/itens/grupos/perguntas, mas bloqueada se houver dependentes ativos. | não deixar órfãos nem perder conteúdo. | `apps/api/src/routes/webmaster-structure.ts:651-686`; teste `apps/api/tests/webmaster-structure.test.ts:234` |
 | R10 | Publicação estrutural só escreve em branch editorial + PR; nunca na `main` do site. | gate humano (ADR-0014). | `apps/api/src/routes/webmaster-navigation.ts:176-205`; teste `apps/api/tests/webmaster-navigation-publish.test.ts:115` |
 | R11 | O conteúdo do arquivo do site é montado e validado por serializer (links internos contra o registro de rotas; limites de FAQ; textos obrigatórios). | barrar quebra no site antes do PR. | `apps/api/src/services/navigation-serializer.ts:153`; `apps/api/src/services/faq-serializer.ts:143`; `apps/api/src/services/footer-serializer.ts:116-122` |
-| R12 | Toda publicação grava `publish_requests` (`scope`, branch, sha, PR, `pr_status`, `ci_status`) e marca as entidades do escopo como `pr_open` (categorias não têm `workflow_status`; nelas só o registro é gravado). | rastreabilidade e estado visível no CMS. | `apps/api/src/routes/webmaster-navigation.ts:207-244`; `apps/api/src/routes/webmaster-faq.ts:200-228` |
+| R12 | Toda publicação grava `publish_requests` (`scope`, branch, sha, PR, `pr_status`, `ci_status`) e marca as entidades do escopo como `pr_open`, **exceto as `archived`** (R17; categorias não têm `workflow_status`; nelas só o registro é gravado). | rastreabilidade e estado visível no CMS. | `apps/api/src/routes/webmaster-navigation.ts:207-244`; `apps/api/src/routes/webmaster-faq.ts:200-228` |
 | R13 | `astro check` roda no worktree quando configurado; falha ⇒ `422` e **nenhum** PR. | não quebrar o build do site. | `apps/api/src/routes/webmaster-navigation.ts:176-189` |
 | R14 | Leitura exige sessão autenticada (qualquer papel); escrita exige `webmaster`. | menor privilégio. | `apps/api/src/app.ts:287-288`; `apps/api/src/routes/webmaster-structure.ts:340` |
 | R15 | O toggle de manutenção lê o estado **real** da Cloudflare e persiste apenas o espelho local + auditoria. | a fonte de verdade não é o CMS. | `apps/api/src/routes/webmaster.ts:127-139`, `:159-174` |
 | R16 | Linha estrutural em `pr_open`/`published` é **somente-leitura**: `PATCH`/`DELETE` (navegação, FAQ) e `PUT` (`site_settings`, quando a chave já existe) recusam com `409 REVISION_LOCKED_STRUCTURE` sem escrever nem auditar, e o estado é revalidado **dentro** da transação de escrita. `DELETE /settings/:key` (arquivar) é a exceção — é a transição para `archived`. | impede CMS ≠ arquivo versionado (o PR ficaria com o valor antigo e o site o receberia no merge); mesmo princípio do `REVISION_LOCKED` dos drafts. | `apps/api/src/services/structure-workflow.ts` (`canEditStructureRow`); `apps/api/src/routes/webmaster-structure.ts` (`revisionLocked`); teste `apps/api/tests/structure-revision-lock.test.ts` |
+| R17 | `archived` é **fora do acervo** (ADR-0012 §2.1.1; §2.1.5 para `site_settings`): a publicação estrutural **não serializa** a linha e **não sobrescreve** o `archived` com `pr_open` — o arquivado continua arquivado e o arquivo do site não o recebe. O publish recusa com `400` do escopo (`path: 'archivedParent'`) quando um filho **ativo** ficaria órfão de um pai arquivado, porque a árvore içaria o órfão para o topo (navegação) ou o descartaria em silêncio (rodapé/FAQ). | não publicar o que foi retirado do acervo nem mentir o status; nunca perder conteúdo sem intenção explícita. | política em `apps/api/src/services/structure-publication.ts` (`selectPublishableStructureRows`, `findArchivedParentViolations`); testes `apps/api/tests/webmaster-publish-archived.test.ts` |
 
 ### 3.2 Performance
 
@@ -162,8 +163,9 @@ Formato do corpo: `{ "error": "<CODE>", "message": "<pt-BR amigável>", "details
 | B16 | GitHub App / clone ausente | `503 PUBLISHER_NOT_CONFIGURED`, nenhuma escrita | `apps/api/src/routes/webmaster-navigation.ts:161-166` |
 | B17 | `astro check` falha | `422 ASTRO_CHECK_FAILED`, worktree limpo e sem push | `apps/api/src/routes/webmaster-navigation.ts:82-90` |
 | B18 | PR mesclado depois da publicação estrutural | `publish_requests.pr_status` permanece `open`: o webhook só reconhece revisões de conteúdo (202 `publish_request_not_found`) | `apps/api/src/routes/webhooks.ts:283-296`; decisão D1 |
-| B19 | Publicar FAQ/navegação com itens `archived` | a publicação marca **todos** os itens não deletados como `pr_open` (inclusive arquivados), sobrescrevendo o estado anterior | `apps/api/src/routes/webmaster-faq.ts:219-228`; decisão D2 |
+| B19 | Publicar navegação/rodapé/FAQ com itens `archived` | itens `archived` ficam **fora** do arquivo (`navigation.ts`/`footer.ts`/`faq.ts`) e **mantêm** `workflow_status = 'archived'`; só os publicáveis viram `pr_open` (o publish anterior marcava **todos** os não deletados, levando o arquivado ao site e apagando o `archived`) | R17; `apps/api/src/services/structure-publication.ts`; `apps/api/tests/webmaster-publish-archived.test.ts` |
 | B20 | Editar/remover linha estrutural em `pr_open`/`published` | `409 REVISION_LOCKED_STRUCTURE` (sem escrita nem auditoria); reabrir pela rota de status (`changes_requested`/`archived → draft`) e republicar atualiza o PR | `apps/api/tests/structure-revision-lock.test.ts`; R16 |
+| B21 | Filho ativo de linha `archived` (item de navegação, link de coluna, pergunta de grupo) | `400` do escopo com `path: 'archivedParent'` nomeando filho e pai ("restaure X ou arquive Y"), **sem** push/PR e sem escrita de status | R17; teste `apps/api/tests/webmaster-publish-archived.test.ts` |
 
 ## 5. Modelagem de ameaças (STRIDE)
 
@@ -199,6 +201,7 @@ stateDiagram-v2
         A rota /status recusa pr_open/published.
         Editar DADOS nesse estado: 409 REVISION_LOCKED_STRUCTURE (R16).
         Reabrir (changes_requested) e republicar atualiza o PR.
+        Item archived não é publicado nem vira pr_open (R17).
         Após o merge, nada no CMS marca published
         (webhook só trata revisão de conteúdo, D1).
     end note
@@ -213,15 +216,15 @@ sequenceDiagram
     participant SR as SiteRepoService (worktree)
     participant GH as GitHub (site)
     W->>API: POST /api/webmaster/faq/publish {}
-    API->>DB: lê grupos/itens ativos
-    API->>API: buildFaqStructure + validateFaqStructure
-    alt validação falha
+    API->>DB: lê grupos/itens não deletados
+    API->>API: exclui archived + buildFaqStructure + validateFaqStructure
+    alt validação falha (ou filho de grupo archived)
         API-->>W: 400 FAQ_VALIDATION_ERROR (sem Git)
     else válida
         API->>SR: commitAndPushBranch (astro check)
         SR-->>API: commitSha
         API->>GH: createPullRequest
-        API->>DB: publish_requests(scope=faq) + itens pr_open + audit
+        API->>DB: publish_requests(scope=faq) + itens publicáveis pr_open + audit
         API-->>W: 200 { published, branchName, relativePath, commitSha, pr }
     end
 ```
@@ -246,6 +249,7 @@ sequenceDiagram
 
 - [ ] `escritor`/`revisor` recebem `403` em toda escrita estrutural; anônimo recebe `401`; `webmaster` escreve (`apps/api/tests/webmaster-structure.test.ts:123`).
 - [ ] Workflow percorre `draft → in_review → changes_requested → in_review → archived → draft` e grava 1 auditoria por transição (`apps/api/tests/webmaster-structure.test.ts:266`).
+- [ ] Item `archived` não aparece em `navigation.ts`/`footer.ts`/`faq.ts` e mantém `archived` depois do publish; filho ativo de linha arquivada ⇒ `400` do escopo sem tocar no Git (`apps/api/tests/webmaster-publish-archived.test.ts`).
 - [ ] `pr_open`/`published` pela rota de status ⇒ `403 FORBIDDEN_TRANSITION` com motivo (ADR-0012 §2.1.2).
 - [ ] Linha estrutural em `pr_open`/`published` recusa `PATCH`/`DELETE`/`PUT` com `409 REVISION_LOCKED_STRUCTURE` (sem escrever); `draft`/`in_review`/`changes_requested` continuam editáveis e reabrir + republicar atualiza o PR (`apps/api/tests/structure-revision-lock.test.ts`).
 - [ ] Migração `0010` adiciona `workflow_status` com default `draft`, remove `faq_items.is_published` e é idempotente (`apps/api/tests/webmaster-structure.test.ts:82-120`).
@@ -267,7 +271,7 @@ sequenceDiagram
 | P3 | Premissa | O clone local do site está no host e o `astro check` roda no container da API. | `@infra` — premissa de deploy. |
 | P4 | Premissa | Os módulos gerados são o contrato com o site; não há pacote/semver intermediário. | `@arq` — validado por `astro check` no PR. |
 | D1 | Aberta | **Reconciliação pós-merge estrutural:** o webhook só reconhece `publish_requests` de revisão de conteúdo, então itens ficam `pr_open` mesmo após o merge (`apps/api/src/routes/webhooks.ts:283-296`). Implementar handler por `scope` + transição `pr_open → published` para estrutura? | PO — GATE 1 da próxima evolução (bloqueia a promessa de "status honesto"). |
-| D2 | Aberta | **Publicação sobrescreve status:** FAQ e navegação marcam **todos** os itens ativos como `pr_open`, inclusive `archived`/`in_review` (`apps/api/src/routes/webmaster-faq.ts:219-228`). Restringir a `draft`/`in_review`/`changes_requested`? | PO — decidir semântica antes da UI do editor. |
+| D2 | **Resolvida na parte `archived`** | **Publicação sobrescreve status:** a parte de segurança foi decidida pelo ADR-0012 §2.1.1/§2.1.5 (`archived` = fora do acervo): o publish **não** serializa nem promove item arquivado e recusa hierarquia com pai arquivado (R17/B19/B21). **Segue aberta** a pergunta de produto: o publish deve exigir status aprovado (`in_review`+) ou continua publicando `draft`/`in_review`/`changes_requested` como hoje? O statu quo (publica qualquer status não arquivado) foi mantido para não travar a UI do editor. | PO — fechar a parte restante antes da UI do editor. |
 | D3 | Aberta | **Sem rate limiting de aplicação** nas rotas de escrita (contenção só no edge/Cloudflare). | `@infra` — decisão transversal (também em `autenticacao-e-rbac`). |
 | D4 | Aberta | Navegação/FAQ/rodapé/categorias não usam `PublishDraftInputSchema`/`expectedVersion`: duas publicações concorrentes são serializadas pelo lock, mas não há CAS por versão. A **edição** concorrente está coberta pelo lock de estado (R16, revalidado dentro da transação); o CAS por versão da publicação segue aberto. | PO — avaliar necessidade de CAS estrutural. |
 | O1 | Observação | `publish_requests.content_revision_id`/`page_revision_id` ficam `NULL` no fluxo estrutural; a tabela é compartilhada e o `scope` distingue. | `@arq` — documentado para o @sec não tratar como inconsistência. |
@@ -277,4 +281,5 @@ sequenceDiagram
 | Data | Status | Evento | Ref |
 | :--- | :--- | :--- | :--- |
 | 20/12/2026 | implementado | Retro-spec criada pelo `@arq` (Onda 2, lote 2) a partir do código em produção; `risco_efetivo: alto` (auth + PII em auditoria + contrato com o site + rebuild de `faq_items`), ADRs 0012/0004/0002 | `t_f751524f` |
+| 20/12/2026 | implementado | `archived` sai da publicação estrutural — não é serializado nem vira `pr_open`, e filho ativo de linha arquivada recusa com `400` (achado W4 do review `webmaster-endpoints-review.md`); R17, B19, B21, D2 e §6 | `t_3fb93341` |
 | 20/12/2026 | implementado | Lock de edição estrutural em `pr_open`/`published` — `409 REVISION_LOCKED_STRUCTURE` com revalidação dentro da transação (achado W2 do review `webmaster-endpoints-review.md`); R16, B20, §2.1/§2.3/§6/§8 | `t_1177ad88` |

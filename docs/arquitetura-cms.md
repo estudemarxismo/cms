@@ -781,6 +781,16 @@ anônimo → `401`).
   (`pr_open → changes_requested`; de `published`, `archived → draft`) e publique novamente —
   o publish reusa a branch editorial e atualiza o PR. O `DELETE /settings/:key` **não** entra
   no lock: ele é a transição para `archived`, a única saída de `published` na máquina.
+- **Item `archived` fora da publicação (achado W4 do review `webmaster-endpoints-review.md`).**
+  `archived` é o estado que **retira a linha do acervo** (ADR-0012 §2.1.1; §2.1.5 para
+  `site_settings`), então os três publishes estruturais (`/navigation/publish`,
+  `/footer/publish`, `/faq/publish`) **não serializam** a linha arquivada e **não sobrescrevem**
+  o `archived` com `pr_open` — ela continua arquivada e não volta ao site. A seleção é uma
+  política única em `apps/api/src/services/structure-publication.ts`
+  (`selectPublishableStructureRows`). Filho **ativo** de pai arquivado recusa o publish com
+  `400` do escopo (`path: 'archivedParent'`, mensagem nomeando filho e pai), porque a árvore do
+  cabeçalho içaria o órfão para o topo e o rodapé/FAQ o descartariam em silêncio. As auditorias
+  `webmaster.*.pr_opened` ganharam `archivedExcluded` (quantos itens ficaram fora do arquivo).
 - **Contrato de erro:** `400 VALIDATION_ERROR` (Zod inline, `{ issues }`), `403`
   (`FORBIDDEN_ROLE` / `FORBIDDEN_TRANSITION`), `404` (`*_NOT_FOUND`), `409`
   (`*_ALREADY_EXISTS` / `*_IN_USE` / `SETTING_MANAGED_ELSEWHERE` / `SETTING_ALREADY_ARCHIVED`).

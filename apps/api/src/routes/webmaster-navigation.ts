@@ -1,4 +1,4 @@
-import { and, asc, eq, isNull } from 'drizzle-orm';
+import { and, asc, eq, isNull, ne } from 'drizzle-orm';
 import { Hono, type Context } from 'hono';
 import { requireRole } from '../auth/middleware.js';
 import { recordAuditLog, withTransaction, type CmsDatabase } from '../db/client.js';
@@ -21,6 +21,10 @@ import {
   NAVIGATION_MODULE_PATH,
   type NavigationItemRow,
 } from '../services/navigation-serializer.js';
+import {
+  findArchivedParentViolations,
+  selectPublishableStructureRows,
+} from '../services/structure-publication.js';
 import type { AppEnv } from '../types.js';
 
 /** Código do menu de cabeçalho semeado (`navigation_menus.code` — migração 0002). */
@@ -108,7 +112,8 @@ function resolveFailure(error: unknown): FailureOutcome | null {
  * menu (`header_main` por padrão), valida os links internos contra o registro de
  * rotas do portal, gera `src/data/navigation.ts`, abre o PR via GitHub App
  * (reutilizando `SiteRepoService.commitAndPushBranch`, com `astro check`) e grava
- * `publish_requests` + auditoria marcando os itens como `pr_open`.
+ * `publish_requests` + auditoria marcando os itens publicados como `pr_open` —
+ * itens `archived` (fora do acervo) ficam fora do arquivo e do status.
  *
  * @param options Banco, motor Git do site, cliente GitHub, `astro check` e logger.
  * @returns Hono router da publicação estrutural da navegação.
@@ -145,7 +150,23 @@ export function createWebmasterNavigationRouter(options: WebmasterNavigationRout
       .orderBy(asc(navigationItems.position), asc(navigationItems.createdAt))
       .all();
 
-    const tree = buildNavigationTree(rows.map(toSerializerRow));
+    // Achado W4: item arquivado saiu do acervo (ADR-0012 §2.1.1) — não é
+    // publicado nem vira `pr_open`; filho ativo de pai arquivado é recusado
+    // (o construtor da árvore içaria o órfão para o topo do cabeçalho).
+    const archivedViolations = findArchivedParentViolations(rows, { parent: 'item' });
+    if (archivedViolations.length > 0) {
+      return c.json(
+        {
+          error: 'NAVIGATION_VALIDATION_ERROR',
+          message: 'Corrija os problemas do cabeçalho antes de publicar.',
+          errors: archivedViolations,
+        },
+        400,
+      );
+    }
+
+    const publishable = selectPublishableStructureRows(rows);
+    const tree = buildNavigationTree(publishable.map(toSerializerRow));
     const errors = validateNavigationTree(tree);
     if (errors.length > 0) {
       return c.json(
@@ -230,7 +251,13 @@ export function createWebmasterNavigationRouter(options: WebmasterNavigationRout
       await options.db
         .update(navigationItems)
         .set({ workflowStatus: 'pr_open', updatedAt: now })
-        .where(and(eq(navigationItems.menuId, menu.id), isNull(navigationItems.deletedAt)))
+        .where(
+          and(
+            eq(navigationItems.menuId, menu.id),
+            isNull(navigationItems.deletedAt),
+            ne(navigationItems.workflowStatus, 'archived'),
+          ),
+        )
         .run();
 
       await recordAuditLog(options.db, {
@@ -239,7 +266,14 @@ export function createWebmasterNavigationRouter(options: WebmasterNavigationRout
         action: 'webmaster.navigation.pr_opened',
         entityType: 'navigation_menu',
         entityId: menu.id,
-        metadata: { branchName, relativePath: NAVIGATION_MODULE_PATH, commitSha, prNumber: pr.number, prUrl: pr.url },
+        metadata: {
+          branchName,
+          relativePath: NAVIGATION_MODULE_PATH,
+          commitSha,
+          prNumber: pr.number,
+          prUrl: pr.url,
+          archivedExcluded: rows.length - publishable.length,
+        },
       });
     });
 

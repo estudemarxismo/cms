@@ -24,6 +24,10 @@ import {
   type FooterItemRow,
   type FooterTexts,
 } from '../services/footer-serializer.js';
+import {
+  findArchivedParentViolations,
+  selectPublishableStructureRows,
+} from '../services/structure-publication.js';
 import type { AppEnv } from '../types.js';
 
 /** Dependências do router de publicação estrutural do rodapé. */
@@ -97,7 +101,8 @@ function resolveFailure(error: unknown): FailureOutcome | null {
  * `src/data/footer.ts`, abre o PR via GitHub App (reutilizando
  * `SiteRepoService.commitAndPushBranch`, com `astro check`) e grava
  * `publish_requests` (`scope = 'footer'`) + auditoria, marcando os itens como
- * `pr_open`.
+ * `pr_open` — pulando os itens `archived` (fora do acervo: não vão para o
+ * arquivo nem mudam de status).
  *
  * @param options Banco, motor Git do site, cliente GitHub, `astro check` e logger.
  * @returns Hono router da publicação estrutural do rodapé.
@@ -129,6 +134,21 @@ export function createWebmasterFooterRouter(options: WebmasterFooterRouterOption
       .where(and(eq(navigationItems.menuId, menu.id), isNull(navigationItems.deletedAt)))
       .orderBy(asc(navigationItems.position), asc(navigationItems.createdAt))
       .all();
+
+    // Achado W4: o link/coluna arquivado saiu do acervo (ADR-0012 §2.1.1) —
+    // não vai para o `footer.ts` nem vira `pr_open`. Filho ativo de coluna
+    // arquivada é recusado (o rodapé o descartaria em silêncio).
+    const archivedViolations = findArchivedParentViolations(rows, { parent: 'item' });
+    if (archivedViolations.length > 0) {
+      return c.json(
+        {
+          error: 'FOOTER_VALIDATION_ERROR',
+          message: 'Corrija os problemas do rodapé antes de publicar.',
+          errors: archivedViolations,
+        },
+        400,
+      );
+    }
 
     const keys = Object.values(FOOTER_SETTING_KEYS);
     // `site_settings` não tem soft-delete: `archived` é o estado terminal — uma
@@ -164,7 +184,8 @@ export function createWebmasterFooterRouter(options: WebmasterFooterRouterOption
       );
     }
 
-    const structure = buildFooterStructure(rows.map(toSerializerRow), texts);
+    const publishable = selectPublishableStructureRows(rows);
+    const structure = buildFooterStructure(publishable.map(toSerializerRow), texts);
     const errors = validateFooterStructure(structure);
     if (errors.length > 0) {
       return c.json(
@@ -253,7 +274,13 @@ export function createWebmasterFooterRouter(options: WebmasterFooterRouterOption
       await options.db
         .update(navigationItems)
         .set({ workflowStatus: 'pr_open', updatedAt: now })
-        .where(and(eq(navigationItems.menuId, menu.id), isNull(navigationItems.deletedAt)))
+        .where(
+          and(
+            eq(navigationItems.menuId, menu.id),
+            isNull(navigationItems.deletedAt),
+            ne(navigationItems.workflowStatus, 'archived'),
+          ),
+        )
         .run();
 
       await recordAuditLog(options.db, {
@@ -268,6 +295,7 @@ export function createWebmasterFooterRouter(options: WebmasterFooterRouterOption
           commitSha,
           prNumber: pr.number,
           prUrl: pr.url,
+          archivedExcluded: rows.length - publishable.length,
         },
       });
     });

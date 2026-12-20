@@ -1,4 +1,4 @@
-import { asc, isNull } from 'drizzle-orm';
+import { and, asc, isNull, ne } from 'drizzle-orm';
 import { Hono, type Context } from 'hono';
 import { requireRole } from '../auth/middleware.js';
 import { recordAuditLog, withTransaction, type CmsDatabase } from '../db/client.js';
@@ -22,6 +22,10 @@ import {
   type FaqGroupRow,
   type FaqItemRow,
 } from '../services/faq-serializer.js';
+import {
+  findArchivedParentViolations,
+  selectPublishableStructureRows,
+} from '../services/structure-publication.js';
 import type { AppEnv } from '../types.js';
 
 /** Dependências do router de publicação estrutural do FAQ. */
@@ -104,7 +108,8 @@ function resolveFailure(error: unknown): FailureOutcome | null {
  * internos contra o registro de rotas do portal), gera `src/data/faq.ts`, abre o
  * PR via GitHub App (reutilizando `SiteRepoService.commitAndPushBranch`, com
  * `astro check`) e grava `publish_requests` (`scope = 'faq'`) + auditoria,
- * marcando grupos e perguntas como `pr_open`.
+ * marcando grupos e perguntas publicados como `pr_open` — os `archived`
+ * (fora do acervo) ficam fora do arquivo e do status.
  *
  * @param options Banco, motor Git do site, cliente GitHub, `astro check` e logger.
  * @returns Hono router da publicação estrutural do FAQ.
@@ -131,7 +136,43 @@ export function createWebmasterFaqRouter(options: WebmasterFaqRouterOptions) {
       .orderBy(asc(faqItems.position), asc(faqItems.createdAt))
       .all();
 
-    const structure = buildFaqStructure(groups.map(toGroupRow), items.map(toItemRow));
+    // Achado W4: grupo/pergunta arquivados saíram do acervo (ADR-0012 §2.1.1) —
+    // não vão para o `faq.ts` nem viram `pr_open`. Pergunta ativa em grupo
+    // arquivado é recusada (o grupo sumiria e a pergunta iria junto, calada).
+    const archivedViolations = findArchivedParentViolations(
+      [
+        ...groups.map((group) => ({
+          id: group.id,
+          parentId: null,
+          label: group.title,
+          workflowStatus: group.workflowStatus,
+        })),
+        ...items.map((item) => ({
+          id: item.id,
+          parentId: item.groupId,
+          label: item.question,
+          workflowStatus: item.workflowStatus,
+        })),
+      ],
+      { parent: 'grupo' },
+    );
+    if (archivedViolations.length > 0) {
+      return c.json(
+        {
+          error: 'FAQ_VALIDATION_ERROR',
+          message: 'Corrija os problemas do FAQ antes de publicar.',
+          errors: archivedViolations,
+        },
+        400,
+      );
+    }
+
+    const publishableGroups = selectPublishableStructureRows(groups);
+    const publishableItems = selectPublishableStructureRows(items);
+    const structure = buildFaqStructure(
+      publishableGroups.map(toGroupRow),
+      publishableItems.map(toItemRow),
+    );
     const errors = validateFaqStructure(structure);
     if (errors.length > 0) {
       return c.json(
@@ -219,12 +260,12 @@ export function createWebmasterFaqRouter(options: WebmasterFaqRouterOptions) {
       await options.db
         .update(faqGroups)
         .set({ workflowStatus: 'pr_open', updatedAt: now })
-        .where(isNull(faqGroups.deletedAt))
+        .where(and(isNull(faqGroups.deletedAt), ne(faqGroups.workflowStatus, 'archived')))
         .run();
       await options.db
         .update(faqItems)
         .set({ workflowStatus: 'pr_open', updatedAt: now })
-        .where(isNull(faqItems.deletedAt))
+        .where(and(isNull(faqItems.deletedAt), ne(faqItems.workflowStatus, 'archived')))
         .run();
 
       await recordAuditLog(options.db, {
@@ -240,6 +281,10 @@ export function createWebmasterFaqRouter(options: WebmasterFaqRouterOptions) {
           prNumber: pr.number,
           prUrl: pr.url,
           groups: structure.length,
+          archivedExcluded: {
+            groups: groups.length - publishableGroups.length,
+            items: items.length - publishableItems.length,
+          },
         },
       });
     });
