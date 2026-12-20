@@ -30,6 +30,7 @@
     "loc:report": "node scripts/loc-report.mjs",
     "backup": "node scripts/backup-sqlite.mjs",
     "restore": "node scripts/restore-sqlite.mjs",
+    "sanitize:dev-db": "node scripts/sanitize-dev-db.mjs",
     "prepare": "husky",
     "docs:build": "typedoc",
     "docs:check": "node scripts/check-typedoc-baseline.mjs",
