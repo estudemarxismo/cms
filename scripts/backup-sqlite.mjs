@@ -45,6 +45,7 @@
  * | `BACKUP_R2_SECRET_ACCESS_KEY` | — | Credencial S3/R2. |
  * | `BACKUP_R2_PREFIX` | `backups` | Prefixo (pasta) das chaves no bucket. |
  * | `BACKUP_INTERVAL_SECONDS` | `86400` | Intervalo do `--loop`. |
+ * | `BACKUP_NETWORK_TIMEOUT_MS` | `30000` | Timeout de rede (ms) do upload R2 e do ping. |
  */
 import { DatabaseSync, backup } from 'node:sqlite';
 import { createCipheriv, createDecipheriv, createHash, createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
@@ -53,12 +54,12 @@ import {
   createWriteStream,
   existsSync,
   mkdirSync,
-  readFileSync,
   readdirSync,
   renameSync,
   rmSync,
   statSync,
 } from 'node:fs';
+import { Readable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -83,6 +84,13 @@ const IV_LEN = 12;
 const TAG_LEN = 16;
 
 const LEVEL_WEIGHT = { debug: 10, info: 20, warn: 30, error: 40 };
+
+/**
+ * Timeout (ms) default das chamadas de rede best-effort (upload R2 + ping do
+ * monitor). Sem ele, um endpoint pendurado trava o processo inteiro (B4).
+ * Sobrescrevível por `BACKUP_NETWORK_TIMEOUT_MS`.
+ */
+export const DEFAULT_NETWORK_TIMEOUT_MS = 30_000;
 
 // ---------------------------------------------------------------------------
 // Logger estruturado (uma linha JSON por evento) — mesma forma do logger da API
@@ -404,6 +412,30 @@ function sha256Hex(buf) {
   return createHash('sha256').update(buf).digest('hex');
 }
 
+/** SHA-256 hex do corpo vazio (payload das requisições `HEAD`/`GET` sem body). */
+export const EMPTY_SHA256 = sha256Hex(Buffer.alloc(0));
+
+/**
+ * Calcula `sha256`, `md5` e o tamanho de um arquivo **em streaming**, lendo-o
+ * em blocos (nunca carrega o arquivo inteiro em memória). É o que permite
+ * assinar e verificar o upload de um snapshot de centenas de MB sem pico de
+ * RSS no container.
+ *
+ * @param {string} filePath
+ * @returns {Promise<{ sha256: string, md5: string, sizeBytes: number }>}
+ */
+export async function hashFile(filePath) {
+  const sha = createHash('sha256');
+  const md5 = createHash('md5');
+  let sizeBytes = 0;
+  for await (const chunk of createReadStream(filePath)) {
+    sizeBytes += chunk.length;
+    sha.update(chunk);
+    md5.update(chunk);
+  }
+  return { sha256: sha.digest('hex'), md5: md5.digest('hex'), sizeBytes };
+}
+
 /** HMAC-SHA256 (buffer). */
 function hmac(key, data) {
   return createHmac('sha256', key).update(data).digest();
@@ -470,17 +502,40 @@ export function computeSigV4(p) {
 }
 
 /**
+ * Monta o `canonicalUri` *path-style* (`/<bucket>/<key>`), codificando cada
+ * segmento. Reutilizado por `PUT`/`HEAD`/`GET` para que a assinatura seja
+ * idêntica entre as chamadas do mesmo objeto.
+ *
+ * @param {string} endpoint
+ * @param {string} bucket
+ * @param {string} key
+ * @returns {string}
+ */
+function canonicalUriFor(endpoint, bucket, key) {
+  const url = new URL(endpoint);
+  return `${url.pathname.replace(/\/$/, '')}/${bucket}/${key}`
+    .split('/')
+    .map((seg) => encodeURIComponent(seg))
+    .join('/');
+}
+
+/**
  * Assina um `PUT` de objeto S3 (SigV4) — suficiente para Cloudflare R2.
  *
  * Sem dependência de SDK: monta a *canonical request*, o *string to sign* e a
  * assinatura com `node:crypto`. URL no estilo *path-style*
  * (`<endpoint>/<bucket>/<key>`) para funcionar com qualquer endpoint R2.
  *
+ * Aceita `body` (Buffer) **ou** `payloadHash` pré-computado — o segundo permite
+ * enviar o corpo por *stream* (o hash foi obtido em streaming por `hashFile`)
+ * sem carregar o arquivo em memória. Exatamente um dos dois deve ser passado.
+ *
  * @param {object} p
  * @param {string} p.endpoint Ex.: `https://<acct>.r2.cloudflarestorage.com`.
  * @param {string} p.bucket
  * @param {string} p.key Chave do objeto.
- * @param {Buffer} p.body
+ * @param {Buffer} [p.body] Corpo do PUT (alternativa a `payloadHash`).
+ * @param {string} [p.payloadHash] SHA-256 hex do corpo (alternativa a `body`).
  * @param {string} p.accessKeyId
  * @param {string} p.secretAccessKey
  * @param {string} [p.region] Default `auto` (R2).
@@ -489,13 +544,13 @@ export function computeSigV4(p) {
  */
 export function buildS3PutRequest(p) {
   const region = p.region ?? 'auto';
-  const payloadHash = sha256Hex(p.body);
+  if (p.payloadHash === undefined && p.body === undefined) {
+    throw new Error('buildS3PutRequest: informe `body` (Buffer) ou `payloadHash` (sha256 hex)');
+  }
+  const payloadHash = p.payloadHash ?? sha256Hex(p.body);
 
   const url = new URL(p.endpoint);
-  const canonicalUri = `${url.pathname.replace(/\/$/, '')}/${p.bucket}/${p.key}`
-    .split('/')
-    .map((seg) => encodeURIComponent(seg))
-    .join('/');
+  const canonicalUri = canonicalUriFor(p.endpoint, p.bucket, p.key);
 
   const signed = computeSigV4({
     method: 'PUT',
@@ -521,9 +576,98 @@ export function buildS3PutRequest(p) {
   };
 }
 
+/**
+ * Assina um `HEAD` de objeto S3 (SigV4, payload vazio) — usado para a
+ * **verificação pós-PUT** (B7): confere `Content-Length`/`ETag` do objeto no
+ * bucket contra o artefato local antes de considerar o upload bem-sucedido.
+ *
+ * @param {object} p
+ * @param {string} p.endpoint
+ * @param {string} p.bucket
+ * @param {string} p.key
+ * @param {string} p.accessKeyId
+ * @param {string} p.secretAccessKey
+ * @param {string} [p.region] Default `auto` (R2).
+ * @param {Date} [p.now]
+ * @returns {{ url: string, headers: Record<string,string> }}
+ */
+export function buildS3HeadRequest(p) {
+  const region = p.region ?? 'auto';
+  const url = new URL(p.endpoint);
+  const canonicalUri = canonicalUriFor(p.endpoint, p.bucket, p.key);
+
+  const signed = computeSigV4({
+    method: 'HEAD',
+    host: url.host,
+    canonicalUri,
+    payloadHash: EMPTY_SHA256,
+    includeContentSha: true,
+    accessKeyId: p.accessKeyId,
+    secretAccessKey: p.secretAccessKey,
+    region,
+    service: 's3',
+    amzDate: (p.now ?? new Date()).toISOString().replace(/[-:]/g, '').replace(/\.\d{3}Z$/, 'Z'),
+  });
+
+  return {
+    url: `${url.origin}${canonicalUri}`,
+    headers: {
+      Authorization: signed.authorization,
+      'x-amz-content-sha256': EMPTY_SHA256,
+      'x-amz-date': signed.amzDate,
+    },
+  };
+}
+
 // ---------------------------------------------------------------------------
 // Configuração
 // ---------------------------------------------------------------------------
+
+/** Converte um env inteiro não-negativo; ausente/inválido cai no `fallback`. */
+const toInt = (raw, fallback) => {
+  const n = Number.parseInt((raw ?? '').trim(), 10);
+  return Number.isFinite(n) && n >= 0 ? n : fallback;
+};
+
+/** Envs `BACKUP_R2_*` — qualquer uma definida sinaliza intenção de usar o offsite. */
+const R2_ENV_KEYS = [
+  'BACKUP_R2_ENDPOINT',
+  'BACKUP_R2_BUCKET',
+  'BACKUP_R2_ACCESS_KEY_ID',
+  'BACKUP_R2_SECRET_ACCESS_KEY',
+  'BACKUP_R2_PREFIX',
+];
+
+/** Alguma `BACKUP_R2_*` está definida (não-vazia) no ambiente? */
+function hasAnyR2Env(env) {
+  return R2_ENV_KEYS.some((name) => (env[name] ?? '').trim() !== '');
+}
+
+/** R2 configurado? (endpoint + bucket + as duas credenciais). */
+function isR2Configured(r2) {
+  if (!r2) return false;
+  return Boolean(r2.endpoint && r2.bucket && r2.accessKeyId && r2.secretAccessKey);
+}
+
+/**
+ * Lê o bloco `BACKUP_R2_*` do ambiente e diz se há R2 completo **ou parcial**
+ * (alguma `BACKUP_R2_*` definida, inclusive só `PREFIX`, sem as quatro ⇒ o ciclo
+ * fica degradado).
+ *
+ * @param {Record<string,string|undefined>} env
+ * @returns {{ r2: {endpoint:string, bucket:string, accessKeyId:string, secretAccessKey:string, prefix:string}, r2Partial: boolean }}
+ */
+function resolveR2Config(env) {
+  const r2 = {
+    endpoint: (env.BACKUP_R2_ENDPOINT ?? '').trim(),
+    bucket: (env.BACKUP_R2_BUCKET ?? '').trim(),
+    accessKeyId: (env.BACKUP_R2_ACCESS_KEY_ID ?? '').trim(),
+    secretAccessKey: (env.BACKUP_R2_SECRET_ACCESS_KEY ?? '').trim(),
+    prefix: (env.BACKUP_R2_PREFIX ?? 'backups').trim().replace(/^\/+|\/+$/g, ''),
+  };
+  const r2Partial = hasAnyR2Env(env) && !isR2Configured(r2);
+  return { r2, r2Partial };
+}
 
 /**
  * Resolve a configuração a partir de env + args de linha de comando.
@@ -537,10 +681,6 @@ export function buildS3PutRequest(p) {
  * resolveConfig({ BACKUP_RETENTION_DAILY: '0', BACKUP_RETENTION_WEEKLY: '0' }); // lança config_invalid
  */
 export function resolveConfig(env, args = {}) {
-  const toInt = (raw, fallback) => {
-    const n = Number.parseInt((raw ?? '').trim(), 10);
-    return Number.isFinite(n) && n >= 0 ? n : fallback;
-  };
   const dailyKeep = toInt(env.BACKUP_RETENTION_DAILY, 14);
   const weeklyKeep = toInt(env.BACKUP_RETENTION_WEEKLY, 4);
   // 0 + 0 = política que apagaria TODO snapshot: o recém-criado sobreviveria só
@@ -554,6 +694,13 @@ export function resolveConfig(env, args = {}) {
     err.code = 'config_invalid';
     throw err;
   }
+  // Timeout de rede (B4): default 30 s; 0/negativo cai no default (nunca abrir
+  // mão do timeout — sem ele uma chamada pendurada travaria o ciclo).
+  const netTimeout = toInt(env.BACKUP_NETWORK_TIMEOUT_MS, DEFAULT_NETWORK_TIMEOUT_MS);
+  // R2 parcial: alguma `BACKUP_R2_*` definida sem as quatro obrigatórias é erro de
+  // configuração humano e silencioso — o ciclo marca `degraded:true` e o ping vai
+  // para `<url>/fail` (sem isso o operador acha que tem offsite e o monitor concorda).
+  const { r2, r2Partial } = resolveR2Config(env);
   return {
     dbPath: args.db ?? env.DATABASE_PATH ?? '/data/cms.db',
     backupDir: args.out ?? env.BACKUP_DIR ?? '/backups',
@@ -561,14 +708,10 @@ export function resolveConfig(env, args = {}) {
     weeklyKeep,
     encryptionKey: resolveEncryptionKey(env.BACKUP_ENCRYPTION_KEY),
     healthchecksUrl: (env.BACKUP_HEALTHCHECKS_URL ?? '').trim() || null,
-    r2: {
-      endpoint: (env.BACKUP_R2_ENDPOINT ?? '').trim(),
-      bucket: (env.BACKUP_R2_BUCKET ?? '').trim(),
-      accessKeyId: (env.BACKUP_R2_ACCESS_KEY_ID ?? '').trim(),
-      secretAccessKey: (env.BACKUP_R2_SECRET_ACCESS_KEY ?? '').trim(),
-      prefix: (env.BACKUP_R2_PREFIX ?? 'backups').trim().replace(/^\/+|\/+$/g, ''),
-    },
+    r2,
+    r2Partial,
     intervalSeconds: toInt(env.BACKUP_INTERVAL_SECONDS, 86_400),
+    networkTimeoutMs: netTimeout > 0 ? netTimeout : DEFAULT_NETWORK_TIMEOUT_MS,
     loop: Boolean(args.loop),
   };
 }
@@ -577,14 +720,70 @@ export function resolveConfig(env, args = {}) {
 // Orquestração
 // ---------------------------------------------------------------------------
 
-/** POST/GET best-effort (nunca lança). */
-async function fetchQuiet(fetchFn, url, init) {
+/**
+ * Requisição HTTP best-effort (**nunca lança**) com **timeout obrigatório**.
+ *
+ * Sem `AbortSignal`, um R2/Healthchecks pendurado trava o processo inteiro: o
+ * job agendado não termina, a próxima execução não começa e o dead-man só
+ * dispara pelo período do check (B4). O timeout é injetável (default 30 s).
+ * O retorno diz se a falha foi **timeout** (`AbortError`/`TimeoutError`) — para
+ * o chamador logar um evento distinto de uma falha de rede/HTTP comum.
+ *
+ * @param {typeof fetch} fetchFn
+ * @param {string} url
+ * @param {RequestInit} [init]
+ * @param {number} [timeoutMs]
+ * @returns {Promise<{ res: Response|null, timedOut: boolean }>}
+ */
+async function fetchQuiet(fetchFn, url, init = {}, timeoutMs = DEFAULT_NETWORK_TIMEOUT_MS) {
+  const signal = init.signal ?? AbortSignal.timeout(timeoutMs);
   try {
-    const res = await fetchFn(url, init);
-    return res;
-  } catch {
-    return null;
+    const res = await fetchFn(url, { ...init, signal });
+    return { res, timedOut: false };
+  } catch (err) {
+    const name = typeof err?.name === 'string' ? err.name : '';
+    return { res: null, timedOut: name === 'TimeoutError' || name === 'AbortError' };
   }
+}
+
+/**
+ * R2 **parcial** pelos campos do config: algum dos quatro obrigatórios está
+ * preenchido, mas não todos. (`resolveConfig` detecta o caso mais amplo —
+ * qualquer `BACKUP_R2_*`, inclusive `PREFIX`, definido sozinho — em `r2Partial`.)
+ */
+function isR2Partial(r2) {
+  if (!r2 || isR2Configured(r2)) return false;
+  return Boolean(r2.endpoint || r2.bucket || r2.accessKeyId || r2.secretAccessKey);
+}
+
+/** Nomes das `BACKUP_R2_*` obrigatórias em falta (só nomes — nunca valores). */
+function missingR2Vars(r2) {
+  return [
+    ['BACKUP_R2_ENDPOINT', r2.endpoint],
+    ['BACKUP_R2_BUCKET', r2.bucket],
+    ['BACKUP_R2_ACCESS_KEY_ID', r2.accessKeyId],
+    ['BACKUP_R2_SECRET_ACCESS_KEY', r2.secretAccessKey],
+  ]
+    .filter(([, value]) => !value)
+    .map(([name]) => name);
+}
+
+/**
+ * Pinga o dead-man's switch (best-effort, com timeout). O monitor recebe
+ * `<url>/fail` quando o ciclo falha (`ok:false`) **ou** fica degradado — offsite
+ * ausente por R2 parcial, R2 sem chave de cifra ou upload/verificação que falhou
+ * (B1 + residuais R1/R2) — e `<url>` só quando o ciclo terminou **saudável**.
+ * Sem URL, é no-op.
+ */
+async function pingHealthchecks(healthchecksUrl, { ok, degraded, timeoutMs, fetchFn, logger }) {
+  if (!healthchecksUrl) return;
+  const base = healthchecksUrl.replace(/\/+$/, '');
+  const url = ok && !degraded ? base : `${base}/fail`;
+  const { res, timedOut } = await fetchQuiet(fetchFn, url, { method: 'GET' }, timeoutMs);
+  logger(res ? 'info' : 'warn', timedOut ? 'backup.healthcheck_timeout' : 'backup.healthcheck_ping', {
+    ok,
+    degraded,
+  });
 }
 
 /**
@@ -674,17 +873,79 @@ function removeStaleTemps(backupDir, names, logger) {
 }
 
 /**
+ * Verifica o objeto recém-enviado no bucket (B7): `HEAD` assinado e compara
+ * `Content-Length` (obrigatório) e `ETag` (quando for um MD5 hex de 32 chars)
+ * com o artefato local. Um objeto truncado no bucket deixa de passar silencioso
+ * e vira `warn` antes de logar `backup.uploaded`. O `HEAD` usa o mesmo timeout
+ * de rede do `PUT` (B4) — um bucket pendurado não trava o ciclo.
+ *
+ * @param {object} r2
+ * @param {object} p
+ * @param {string} p.keyObject Chave do objeto no bucket.
+ * @param {number} p.sizeBytes Tamanho local (bytes).
+ * @param {string} p.md5 MD5 hex do artefato local.
+ * @param {typeof fetch} p.fetchFn
+ * @param {() => Date} p.now
+ * @param {number} [p.timeoutMs] Timeout (ms) do HEAD; default `DEFAULT_NETWORK_TIMEOUT_MS`.
+ * @returns {Promise<{ ok: boolean, reason?: string, remote?: unknown, local?: unknown }>}
+ */
+async function verifyRemoteObject(r2, { keyObject, sizeBytes, md5, fetchFn, now, timeoutMs }) {
+  const head = buildS3HeadRequest({
+    endpoint: r2.endpoint,
+    bucket: r2.bucket,
+    key: keyObject,
+    accessKeyId: r2.accessKeyId,
+    secretAccessKey: r2.secretAccessKey,
+    now: now(),
+  });
+  const { res, timedOut } = await fetchQuiet(fetchFn, head.url, { method: 'HEAD', headers: head.headers }, timeoutMs);
+  if (!res || !res.ok) {
+    return {
+      ok: false,
+      reason: 'head_failed',
+      remote: res ? res.status : timedOut ? 'timeout' : 'network',
+    };
+  }
+  const rawLen = res.headers?.get?.('content-length');
+  const len = rawLen == null ? Number.NaN : Number(rawLen);
+  if (!Number.isFinite(len)) return { ok: false, reason: 'content_length_missing' };
+  if (len !== sizeBytes) return { ok: false, reason: 'size_mismatch', remote: len, local: sizeBytes };
+  const etag = (res.headers?.get?.('etag') ?? '').replace(/"/g, '').toLowerCase();
+  // Só compara o ETag quando ele é um MD5 hex (R2/S3 de PUT único); um ETag de
+  // multipart (`...-N`) não é comparável com o MD5 local e é ignorado.
+  if (/^[0-9a-f]{32}$/.test(etag) && etag !== md5) {
+    return { ok: false, reason: 'etag_mismatch', remote: etag, local: md5 };
+  }
+  return { ok: true };
+}
+
+/**
  * Envia o artefato para o R2 (best-effort). Nunca lança:
  * - sem `BACKUP_R2_*` → `warn` (no-op);
+ * - com `BACKUP_R2_*` **parcial** → `warn backup.upload_config_partial` (o
+ *   offsite não existe; o ciclo marca `degraded` e pinga `<url>/fail`);
  * - com R2 mas sem chave de cifra → `warn` e **não envia** (nunca subir em claro);
- * - falha de rede/HTTP → `warn`.
+ * - falha de rede/HTTP → `warn`;
+ * - rede pendurada além do timeout → `warn backup.upload_timeout` (nunca trava);
+ * - objeto ausente/truncado no bucket na verificação pós-PUT (B7) → `warn`
+ *   (`backup.upload_verify_failed`) e **não** loga `backup.uploaded`.
  *
- * @returns {Promise<boolean>} `true` só quando o PUT foi aceito.
+ * O corpo é enviado por **stream** (B6) e o hash/tamanho são calculados lendo o
+ * arquivo em blocos — nada de `readFileSync`, então o pico de memória é O(1)
+ * mesmo com um snapshot de centenas de MB.
+ *
+ * @returns {Promise<boolean>} `true` só quando o PUT foi aceito **e** verificado.
  */
-async function uploadOffsite(r2, { finalPath, fileName, encrypted, fetchFn, logger, now }) {
-  const configured = Boolean(r2.endpoint && r2.bucket && r2.accessKeyId && r2.secretAccessKey);
-  if (!configured) {
-    logger('warn', 'backup.upload_disabled', { reason: 'BACKUP_R2_* ausente (no-op)' });
+async function uploadOffsite(r2, { finalPath, fileName, encrypted, fetchFn, logger, now, timeoutMs }) {
+  if (!isR2Configured(r2)) {
+    if (isR2Partial(r2)) {
+      logger('warn', 'backup.upload_config_partial', {
+        missing: missingR2Vars(r2),
+        hint: 'BACKUP_R2_* incompleta — defina as quatro ou remova todas (ciclo degradado)',
+      });
+    } else {
+      logger('warn', 'backup.upload_disabled', { reason: 'BACKUP_R2_* ausente (no-op)' });
+    }
     return false;
   }
   if (!encrypted) {
@@ -694,32 +955,102 @@ async function uploadOffsite(r2, { finalPath, fileName, encrypted, fetchFn, logg
     return false;
   }
   try {
-    const body = readFileSync(finalPath);
+    const { sha256, md5, sizeBytes } = await hashFile(finalPath);
     const keyObject = r2.prefix ? `${r2.prefix}/${fileName}` : fileName;
     const signed = buildS3PutRequest({
       endpoint: r2.endpoint,
       bucket: r2.bucket,
       key: keyObject,
-      body,
+      payloadHash: sha256,
       accessKeyId: r2.accessKeyId,
       secretAccessKey: r2.secretAccessKey,
       now: now(),
     });
-    const res = await fetchQuiet(fetchFn, signed.url, {
-      method: 'PUT',
-      headers: signed.headers,
-      body,
-    });
-    if (res && res.ok) {
-      logger('info', 'backup.uploaded', { bucket: r2.bucket, key: keyObject, sizeBytes: body.length });
-      return true;
+    const bodyStream = createReadStream(finalPath);
+    let put;
+    try {
+      put = await fetchQuiet(
+        fetchFn,
+        signed.url,
+        {
+          method: 'PUT',
+          headers: { ...signed.headers, 'Content-Length': String(sizeBytes) },
+          body: Readable.toWeb(bodyStream),
+          duplex: 'half',
+        },
+        timeoutMs,
+      );
+    } finally {
+      // Fecha o fd mesmo se o fetch injetado não consumir o corpo (testes).
+      bodyStream.destroy();
     }
-    logger('warn', 'backup.upload_failed', { status: res ? res.status : 'network' });
-    return false;
+    const { res, timedOut } = put;
+    if (!res || !res.ok) {
+      logger('warn', timedOut ? 'backup.upload_timeout' : 'backup.upload_failed', {
+        status: res ? res.status : 'network',
+      });
+      return false;
+    }
+
+    const verification = await verifyRemoteObject(r2, { keyObject, sizeBytes, md5, fetchFn, now, timeoutMs });
+    if (!verification.ok) {
+      logger('warn', 'backup.upload_verify_failed', {
+        bucket: r2.bucket,
+        key: keyObject,
+        reason: verification.reason,
+        remote: verification.remote,
+        local: verification.local,
+      });
+      return false;
+    }
+
+    logger('info', 'backup.uploaded', { bucket: r2.bucket, key: keyObject, sizeBytes, verified: true });
+    return true;
   } catch (err) {
     logger('warn', 'backup.upload_failed', { error: err instanceof Error ? err.name : 'unknown' });
     return false;
   }
+}
+
+/**
+ * Ciclo **degradado**: o snapshot local está ok (`ok:true`), mas o offsite não
+ * existe de fato — R2 parcial, R2 completo sem chave de cifra, ou upload /
+ * verificação pós-PUT que não terminou em `uploaded:true`. Sem nenhuma
+ * `BACKUP_R2_*` (`r2Configured` e `r2Partial` falsos) o no-op é saudável.
+ *
+ * @param {{ ok: boolean, r2Configured: boolean, r2Partial: boolean, encrypted: boolean, uploaded?: boolean }} p
+ * @returns {boolean}
+ */
+function isDegradedCycle({ ok, r2Configured, r2Partial, encrypted, uploaded }) {
+  if (!ok) return false;
+  if (r2Partial) return true;
+  if (!r2Configured) return false;
+  if (!encrypted) return true;
+  return uploaded !== true;
+}
+
+/**
+ * Resolve dependências e estado derivado do ciclo (`deps` injetáveis + R2/
+ * cifra/timeout da config), para manter `runBackup` enxuta.
+ *
+ * @param {object} config Saída de `resolveConfig`.
+ * @param {object} deps
+ * @returns {object}
+ */
+function resolveBackupDeps(config, deps) {
+  const r2 = config.r2 ?? {};
+  return {
+    logger: deps.logger ?? createLogger(),
+    fetchFn: deps.fetchFn ?? fetch,
+    now: deps.now ?? (() => new Date()),
+    networkTimeoutMs: config.networkTimeoutMs ?? DEFAULT_NETWORK_TIMEOUT_MS,
+    encrypted: config.encryptionKey !== null && config.encryptionKey !== undefined,
+    r2,
+    r2Configured: isR2Configured(r2),
+    // `r2Partial` vem de `resolveConfig` (detecta até `BACKUP_R2_PREFIX` definido
+    // sozinho); para configs montadas à mão (testes), deriva dos quatro campos.
+    r2Partial: config.r2Partial ?? isR2Partial(r2),
+  };
 }
 
 /**
@@ -734,21 +1065,35 @@ async function uploadOffsite(r2, { finalPath, fileName, encrypted, fetchFn, logg
  * @param {(level:string,msg:string,fields?:object)=>void} [deps.logger]
  * @param {typeof fetch} [deps.fetchFn]
  * @param {() => Date} [deps.now]
- * @returns {Promise<{ok:boolean, code?:string, file?:string, sizeBytes?:number, encrypted?:boolean, uploaded?:boolean, pruned?:string[]}>}
+ * @returns {Promise<{ok:boolean, code?:string, file?:string, sizeBytes?:number, encrypted?:boolean, uploaded?:boolean, pruned?:string[], degraded?:boolean}>}
  */
 export async function runBackup(config, deps = {}) {
-  const logger = deps.logger ?? createLogger();
-  const fetchFn = deps.fetchFn ?? fetch;
-  const now = deps.now ?? (() => new Date());
+  const { logger, fetchFn, now, networkTimeoutMs, encrypted, r2, r2Configured, r2Partial } =
+    resolveBackupDeps(config, deps);
 
   const finish = async (result) => {
-    if (config.healthchecksUrl) {
-      const base = config.healthchecksUrl.replace(/\/+$/, '');
-      const url = result.ok ? base : `${base}/fail`;
-      const res = await fetchQuiet(fetchFn, url, { method: 'GET' });
-      logger(res ? 'info' : 'warn', 'backup.healthcheck_ping', { ok: result.ok });
-    }
-    return result;
+    // Offsite ausente/doente com o snapshot local ok ⇒ ciclo **degradado** (nunca
+    // silencioso): o ping vai para `<url>/fail` em vez de verde.
+    //  - R2 parcial (alguma BACKUP_R2_* sem as quatro) → não há offsite (R2);
+    //  - R2 completo sem chave de cifra → upload recusado (nunca subir em claro, B1);
+    //  - R2 completo + chave + upload falhou (rede/HTTP/timeout, R1) ou a
+    //    verificação pós-PUT falhou (`uploaded:false`, B7) → objeto fora do bucket.
+    // Sem nenhuma BACKUP_R2_* o no-op intencional segue verde (sem `degraded`).
+    const degraded = isDegradedCycle({
+      ok: Boolean(result.ok),
+      r2Configured,
+      r2Partial,
+      encrypted,
+      uploaded: result.uploaded,
+    });
+    await pingHealthchecks(config.healthchecksUrl, {
+      ok: Boolean(result.ok),
+      degraded,
+      timeoutMs: networkTimeoutMs,
+      fetchFn,
+      logger,
+    });
+    return degraded ? { ...result, degraded: true } : result;
   };
 
   if (!existsSync(config.dbPath)) {
@@ -757,7 +1102,6 @@ export async function runBackup(config, deps = {}) {
   }
 
   mkdirSync(config.backupDir, { recursive: true });
-  const encrypted = config.encryptionKey !== null;
   const fileName = backupFileName(now(), encrypted);
   const plainPath = path.join(config.backupDir, `${fileName}.plain`);
   const finalPath = path.join(config.backupDir, fileName);
@@ -810,13 +1154,14 @@ export async function runBackup(config, deps = {}) {
   if (deleted.length > 0) logger('info', 'backup.retention_applied', { deleted });
 
   // 5) Upload offsite (R2) — best-effort.
-  const uploaded = await uploadOffsite(config.r2, {
+  const uploaded = await uploadOffsite(r2, {
     finalPath,
     fileName,
     encrypted,
     fetchFn,
     logger,
     now,
+    timeoutMs: networkTimeoutMs,
   });
 
   return finish({ ok: true, file: fileName, sizeBytes, encrypted, uploaded, pruned: deleted });
@@ -861,6 +1206,7 @@ Camadas opcionais por env (ausentes → no-op com warn):
   BACKUP_ENCRYPTION_KEY   cifra AES-256-GCM (base64 32B ou hex 64)
   BACKUP_R2_*             upload offsite (Cloudflare R2, S3 SigV4)
   BACKUP_HEALTHCHECKS_URL dead-man's switch (Healthchecks.io)
+  BACKUP_NETWORK_TIMEOUT_MS  timeout (ms) das chamadas de rede (default 30000)
 `;
 
 async function main() {
