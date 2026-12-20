@@ -16,7 +16,10 @@ checks:
   semgrep: N/A
   trivy: N/A
   gitleaks: N/A
-fechados: []
+fechados:
+  - achado: L3
+    commit: 14fa5c7
+    teste: "N/A (docs-only) — prova documental: ADR-0013 §8.2/§8.5 + docs/runbooks/retencao-e-descarte-lgpd.md §2/§5, com dry-run real no §9 do runbook; markdownlint-cli2 0 issues"
 ---
 
 # Review — lgpd-dados-pessoais (users, audit_logs, logs, fixtures e banco dev)
@@ -68,11 +71,11 @@ Executados no worktree `t_eec2c625`, branch `docs/reviews-retro3-t_eec2c625`, cu
 
 ## Fechados
 
-**Vazio por construção.** Retro-review: nenhum achado desta rodada foi corrigido ainda. O mapa passa a ser preenchido quando cada card fechar (commit + teste que prova). Não há `[BLOQUEANTE]`/`[ALTO]` neste domínio.
+**Um achado fechado** (`L3`), por **política escrita** — não havia código a corrigir. O mapa de contadores do frontmatter (`findings.sugestao: 2`) permanece como **histórico da rodada 1**; a situação atual do achado é a desta seção.
 
 | Achado | Commit | Teste |
 | :--- | :--- | :--- |
-| — *(nenhum ainda; retro-review sem fix)* | | |
+| `L3` (`[SUGESTÃO]`) — retenção, descarte e direitos do titular de `users`/`audit_logs` sem política escrita | `14fa5c7` (ADR-0013 §8 + runbook de retenção, PR #125) | **N/A como teste** (docs-only). Prova: `docs/adr/adr-0013-autenticacao-jwks-rbac.md` §8.2 (finalidade, base legal art. 7º V/VI/IX, prazo de 3 anos, D5-b minimização, D5-c retenção indefinida só do evento pseudonimizado) e §8.5 (procedimento); `docs/runbooks/retencao-e-descarte-lgpd.md` §5 tem o SQL literal e o **§9 o dry-run real** (conta antiga anonimizada, conta recente intacta, 0 e-mail real antes do cutoff, `UPDATE`/`DELETE` ainda abortando, nenhuma linha apagada). Verificação: `markdownlint-cli2@0.24.2` → 0 issues |
 
 ## Pendências
 
@@ -80,7 +83,8 @@ Executados no worktree `t_eec2c625`, branch `docs/reviews-retro3-t_eec2c625`, cu
 | :--- | :--- | :--- | :--- | :--- |
 | P1 | `[MÉDIO]` | `audit-logs` entrega e-mail de ator e metadata de `user.created` a `revisor`; sem escopo obrigatório por entidade | `t_d4e07626` | @dev |
 | P2 | `[SUGESTÃO]` | `apps/api/data/cms-dev.db` com e-mail real; decisão D11 pede fixture `.test` | `t_c75451c5` | @dev |
-| P3 | `[SUGESTÃO]` | Retenção/descarte/direitos do titular de `users`/`audit_logs` sem política escrita | `t_259fafaa` | @arq |
+
+**P3 fechada** (L3 → política de retenção/descarte): ADR-0013 §8 + runbook `retencao-e-descarte-lgpd.md`, commit `14fa5c7` — ver §Fechados.
 
 > Os três cards foram abertos pelo review de auth (`t_a6e611fd`, achados A3/A6/A7, mesmo range). Este review **reusa** os ids e não cria duplicata; o comentário de escopo adicional foi anexado a `t_d4e07626`.
 
@@ -88,12 +92,12 @@ Executados no worktree `t_eec2c625`, branch `docs/reviews-retro3-t_eec2c625`, cu
 
 | # | Item | Resultado | Evidência / motivo do N/A |
 | :--- | :--- | :--- | :--- |
-| 1 | Base legal e finalidade | `OK` | Finalidade documentável no código e na spec de auth/ADR-0013: identidade do colaborador para autenticação, RBAC e atribuição editorial. `users` = e-mail/nome/papel/estado; `audit_logs` = responsabilização por ação. A base legal formal (execução de contrato/legítimo interesse) ainda não está escrita no repositório — pendência P3. |
-| 2 | Minimização | `OK` | `users` guarda só `email`, `name`, `role_code`, `is_active` e timestamps (`db/schema.ts:36-48`); não há senha, telefone, CPF, endereço, foto ou data de nascimento. `audit_logs` guarda o e-mail como chave de identidade imutável (`:51-60`) — necessário para atribuição após desativação; o `metadata` de `draft.updated` grava só nomes de campo, não o conteúdo. |
+| 1 | Base legal e finalidade | `OK` | Finalidade documentável no código e na spec de auth/ADR-0013: identidade do colaborador para autenticação, RBAC e atribuição editorial. `users` = e-mail/nome/papel/estado; `audit_logs` = responsabilização por ação. **A base legal formal passou a estar escrita** no ADR-0013 §8.2 (art. 7º, V para o vínculo com o prestador; VI para o exercício regular de direitos na trilha; IX para a segurança do acervo), com a ressalva explícita de premissa de engenharia a ratificar pelo PO — L3/P3 fechados. |
+| 2 | Minimização | `OK` | `users` guarda só `email`, `name`, `role_code`, `is_active` e timestamps (`db/schema.ts:36-48`); não há senha, telefone, CPF, endereço, foto ou data de nascimento. `audit_logs` guarda o e-mail como chave de identidade imutável (`:51-60`) — necessário para atribuição após desativação; o `metadata` de `draft.updated` grava só nomes de campo, não o conteúdo. O e-mail da trilha e o `metadata` de `user.*` agora têm prazo e minimização (ADR-0013 §8.2 D5-b). |
 | 3 | PII em logs/URLs | `OK` | Logger mascara e-mail (`observability/logger.ts:57-61`), o erro de boundary loga `maskEmail` (`errors.ts:220`) e o `path` é sempre pathname, sem query (`observability/middleware.ts:71-72`). Teste HTTP prova que `?email=` e corpo com e-mail não entram na linha (`tests/observability.test.ts:169-190`). Em produção, `5xx` não devolve `detail`/`stack` (`errors.ts:245-248`). Nenhum endpoint usa e-mail em path/query. |
 | 4 | Dado de menor | `N/A` | **Fora do mecanismo.** O ecossistema não coleta dado de criança/adolescente: `users` são colaboradores adultos sem campo de nascimento; o site público não tem cadastro/login e guarda progresso apenas no navegador (`src/pages/privacidade/index.astro:31-40`); `authors.birth_year` é metadado histórico de autores, não de usuário. Qualquer mudança que passe a coletar dado de menor exige consentimento de responsável registrado e nova triagem — **escalar ao PO antes de liberar**. |
-| 5 | Retenção e descarte | `PARCIAL` | Backups têm retenção definida (14 diários + 4 semanais, `scripts/backup-sqlite.mjs:38-39`); `users`/`audit_logs` não têm prazo/descarte escrito (L3/P3). |
-| 6 | Direitos do titular | `PARCIAL` | Acesso/correção: `GET/PATCH /api/users` (webmaster). Eliminação: só `active:false`; não há hard delete nem anonimização documentada; a trilha é imutável por design (L3/P3). |
+| 5 | Retenção e descarte | `OK` | Backups têm retenção definida (14 diários + 4 semanais, `scripts/backup-sqlite.mjs:38-39`). `users`/`audit_logs`: **3 anos** com anonimização/pseudonimização, processo executável e auditoria da própria eliminação (`retention.*`) — ADR-0013 §8.2/§8.5 e `docs/runbooks/retencao-e-descarte-lgpd.md` §2/§5. O runbook §8 explicita a **janela real de erradicação** (até 4 semanas em snapshot) e a lacuna do bucket R2 (risco R7, ação do dono). L3/P3 fechados. |
+| 6 | Direitos do titular | `OK` | Acesso/correção: `GET/PATCH /api/users` (webmaster). Eliminação: `PATCH active:false` corta o acesso na hora e a **anonimização** in loco é o processo de eliminação do dado — antecipável a pedido do titular (runbook §3, gatilho 2), com `deleted_at`/`deleted_by` preenchidos e registro na trilha. A trilha é imutável por design, mas a PII dela é minimizada em 3 anos. Não há hard delete — por escolha documentada (preserva a atribuição de conteúdo publicado). |
 | 7 | Fixtures e ambientes não-produção | `PARCIAL` | Suite e E2E usam exclusivamente `@estudemarxismo.test` (210+ ocorrências; teste `factories.test.ts:63-70` impede o domínio real) e DB próprio (`e2e/paths.ts:15`). Desvio: banco **dev** local com e-mail real (L2/P2). |
 
 **Acesso e terceiros (itens do gate @sec, complementares):** `users` é `webmaster`-only (`users.ts:25`); `audit-logs` é o desvio L1; `draft history` é escopado por autor para `escritor` (`drafts.ts:644-681`). O CMS de produção fica atrás de Cloudflare Access (JWT) e o boot recusa `DEV_AUTH_EMAIL`/`E2E_MOCK_GITHUB` em produção (`boot-guard.ts:54-71`). Dados de colaborador não são enviados ao site público: o serializer só publica o frontmatter do schema de conteúdo e o site não tem campo de usuário (`grep -rn copyrightReviewed site` → 0; ver review de copyright). Cloudflare Access e GitHub atuam como processadores/terceiros; o e-mail do colaborador aparece nos logs do Access (fora do controle do repositório) — registrar no contrato/DPA quando houver.

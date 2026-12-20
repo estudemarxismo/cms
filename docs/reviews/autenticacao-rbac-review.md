@@ -16,7 +16,10 @@ checks:
   semgrep: N/A
   trivy: N/A
   gitleaks: N/A
-fechados: []
+fechados:
+  - achado: A6
+    commit: 14fa5c7
+    teste: "N/A (docs-only) — prova documental: ADR-0013 §8.2/§8.5 + docs/runbooks/retencao-e-descarte-lgpd.md §5, com dry-run real registrado no §9 do runbook; markdownlint-cli2 0 issues"
 ---
 
 # Review — autenticacao-e-rbac (Cloudflare Access JWT/JWKS + RBAC de 3 papéis)
@@ -73,11 +76,11 @@ Executados no worktree `t_a6e611fd`, branch `docs/reviews-onda2-auth-webmaster-t
 
 ## Fechados
 
-**Vazio por construção.** Retro-review: nenhum achado desta rodada foi corrigido ainda; o mapa passa a ser preenchido quando cada card fechar (commit + teste que prova). Não há `[BLOQUEANTE]`/`[ALTO]` nesta feature para justificar fechamento imediato.
+**Um achado fechado** (`A6`), por **política escrita** — não havia código a corrigir, então não há teste a exibir: a prova é documental. O contador `findings.sugestao: 3` do frontmatter permanece como **histórico da rodada 1** (retro-review); a situação atual do achado é a desta seção.
 
 | Achado | Commit | Teste |
 | :--- | :--- | :--- |
-| — *(nenhum ainda; retro-review sem fix)* | | |
+| `A6` (`[SUGESTÃO]`) — retenção/descarte de `users`/`audit_logs` não documentados | `14fa5c7` (ADR-0013 §8 + runbook de retenção, PR #125) | **N/A como teste** (docs-only). Prova: `docs/adr/adr-0013-autenticacao-jwks-rbac.md` §8.2 fixa finalidade/base legal/prazo (3 anos) e §8.5 o procedimento; `docs/runbooks/retencao-e-descarte-lgpd.md` §5 traz o SQL literal, e o **§9 registra um dry-run real** em cópia do banco (1 conta anonimizada, conta recente intacta, 0 e-mail real antes do cutoff, 2 triggers repostas, `UPDATE`/`DELETE` ainda abortando, nenhuma linha de `audit_logs` apagada). Verificação: `markdownlint-cli2@0.24.2` → 0 issues |
 
 ## Pendências
 
@@ -88,19 +91,20 @@ Executados no worktree `t_a6e611fd`, branch `docs/reviews-onda2-auth-webmaster-t
 | P3 | `[MÉDIO]` | `audit-logs` com PII (e-mail de ator) legível por `revisor` | `t_d4e07626` (auth hardening) | @dev |
 | P4 | `[MÉDIO]` | Cobertura não prova `503 AUTH_MISCONFIGURED`, codes de erro nem `onAuthFailure` (R9) | `t_d3da9789` (QA auth) | @dev |
 | P5 | `[SUGESTÃO]` | `/api/health` público expõe `checks.repo.path` | `t_6f88eba1` (auth hardening) | @dev |
-| P6 | `[SUGESTÃO]` | LGPD: retenção/descarte de `users`/`audit_logs` não documentados | `t_259fafaa` (LGPD docs) | @arq |
 | P7 | `[SUGESTÃO]` | LGPD: `apps/api/data/cms-dev.db` com e-mail real (fixture `.test` exigida) | `t_c75451c5` (fixtures dev) | @dev |
+
+**P6 fechada** (A6 → política de retenção): decisão no ADR-0013 §8, procedimento no runbook `retencao-e-descarte-lgpd.md`, commit `14fa5c7` — ver §Fechados.
 
 ## LGPD
 
 | # | Item | Resultado | Evidência / motivo do N/A |
 | :--- | :--- | :--- | :--- |
-| 1 | Base legal e finalidade | `OK` | Finalidade fixada na spec §1/ADR-0013: identidade do colaborador para autoria e RBAC do CMS; provisionamento é ato administrativo (spec P2). Dado tratado: e-mail, nome, papel, `active`. |
-| 2 | Minimização | `OK` | `users` guarda só `email`, `name`, `role_code`, `is_active` (`db/schema.ts:36-48`); não há senha/MFA/telefone (ADR-0013: o Access é o IdP). `User` exposto não inclui token. |
+| 1 | Base legal e finalidade | `OK` | Finalidade fixada na spec §1/ADR-0013: identidade do colaborador para autoria e RBAC do CMS; provisionamento é ato administrativo (spec P2). Dado tratado: e-mail, nome, papel, `active`. **Base legal formal agora escrita** (ADR-0013 §8.2: art. 7º, V/VI/IX, com a ressalva de que é premissa de engenharia a ratificar pelo PO). |
+| 2 | Minimização | `OK` | `users` guarda só `email`, `name`, `role_code`, `is_active` (`db/schema.ts:36-48`); não há senha/MFA/telefone (ADR-0013: o Access é o IdP). `User` exposto não inclui token. O e-mail da trilha ganhou prazo e minimização (ADR-0013 §8.2 D5-b). |
 | 3 | PII em logs/URLs | `OK` | Logger mascara e-mail (`observability/logger.ts:15-20`), loga `pathname` sem query (`:57-61`) e o boundary só adiciona `actorEmail: maskEmail(...)` (`errors.ts:220`); mensagens de `401/403` não ecoam token/e-mail (`middleware.ts:95-135`). `auth/config` em produção não lista usuários (`app.ts:159-164`). Ressalva A3 (trilha interna) e A5 (path de infra, não PII). |
 | 4 | Dado de menor | `N/A` | Sem dado de menor no ecossistema: colaboradores adultos; nenhuma coleção editorial coleta dado de criança/adolescente. |
-| 5 | Retenção e descarte | `PARCIAL` | Backups: 14 diários + 4 semanais (`scripts/backup-sqlite.mjs:38-39`). `users`/`audit_logs`: sem prazo formal (A6) — pendência P6. |
-| 6 | Direitos do titular | `PARCIAL` | Eliminação de acesso = `PATCH active:false` (soft state) e exclusão de rascunho é soft delete com trilha; não há hard delete de conta (A6/P6 documenta o processo). |
+| 5 | Retenção e descarte | `OK` | Backups: 14 diários + 4 semanais (`scripts/backup-sqlite.mjs:38-39`). `users`/`audit_logs`: **3 anos** com anonimização/pseudonimização documentada (ADR-0013 §8.2; `docs/runbooks/retencao-e-descarte-lgpd.md` §2 e §5), auditoria da própria eliminação (`retention.*`) e janela de propagação em backup explicitada (§8 do runbook). A6/P6 fechados. |
+| 6 | Direitos do titular | `OK` | Eliminação de acesso = `PATCH active:false`; a **eliminação de dado** passou a ter processo: anonimização in loco, antecipável a pedido do titular (runbook §3, gatilho 2), com `deleted_at`/`deleted_by` preenchidos e registro em `audit_logs`. Continua **não havendo** hard delete — por escolha (preserva a atribuição de conteúdo publicado), e agora está escrito. |
 | 7 | Fixtures e ambientes não-produção | `PARCIAL` | Testes usam TLD `.test` e DB próprio (`docs/arquitetura-cms.md:522`; `e2e/paths.ts:13`) — OK. Desvio: banco **dev** local com e-mail real (A7/P7). |
 
 ## STRIDE
