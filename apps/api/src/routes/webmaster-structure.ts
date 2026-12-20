@@ -1263,6 +1263,17 @@ export function createWebmasterStructureRouter(db: CmsDatabase) {
       const freshLock = freshRevisionLock(c, fresh);
       if (freshLock) return freshLock;
 
+      // W6: `archived` é o estado terminal de `site_settings` (ADR-0012 §2.1.5) — o PUT
+      // não sobrescreve a linha arquivada; a volta é explícita (`archived → draft` pela
+      // rota de status), simétrica ao `409 SETTING_ALREADY_ARCHIVED` do DELETE.
+      if (fresh?.workflowStatus === 'archived') {
+        return conflict(
+          c,
+          'SETTING_ARCHIVED',
+          'Esta configuração está arquivada: restaure-a (status "draft") antes de alterar o valor.',
+        );
+      }
+
       if (existing) {
         await db
           .update(siteSettings)

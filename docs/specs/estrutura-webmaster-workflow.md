@@ -101,6 +101,7 @@ Formato do corpo: `{ "error": "<CODE>", "message": "<pt-BR amigável>", "details
 | 409 | `FAQ_GROUP_ALREADY_EXISTS` · `FAQ_GROUP_IN_USE` | slug repetido / grupo com perguntas (`:742`, `:836`) | mensagem específica |
 | 409 | `SETTING_MANAGED_ELSEWHERE` | `site_settings` do grupo `maintenance` (`:1083`, `:1145`, `:1183`) | use o toggle de manutenção |
 | 409 | `SETTING_ALREADY_ARCHIVED` | `DELETE` de configuração já arquivada (`:1152`) | já está arquivada |
+| 409 | `SETTING_ARCHIVED` | `PUT /settings/:key` de configuração arquivada (`:1269`) | restaure (status "draft") antes de alterar o valor |
 | 409 | `PUBLISH_BRANCH_CONFLICT` | branch editorial divergente no remoto (`apps/api/src/routes/webmaster-navigation.ts:92`) | retry acionável |
 | 422 | `ASTRO_CHECK_FAILED` | `astro check` falhou no worktree antes do push (`webmaster-navigation.ts:84`) | erro de conteúdo, não de servidor |
 | 502 | `PUBLISH_GIT_PUSH_FAILED` | SHA remoto indisponível / push recusado (`webmaster-navigation.ts:92`) | aborta sem sobrescrever |
@@ -131,6 +132,7 @@ Formato do corpo: `{ "error": "<CODE>", "message": "<pt-BR amigável>", "details
 | R15 | O toggle de manutenção lê o estado **real** da Cloudflare e persiste apenas o espelho local + auditoria. | a fonte de verdade não é o CMS. | `apps/api/src/routes/webmaster.ts:127-139`, `:159-174` |
 | R16 | Linha estrutural em `pr_open`/`published` é **somente-leitura**: `PATCH`/`DELETE` (navegação, FAQ) e `PUT` (`site_settings`, quando a chave já existe) recusam com `409 REVISION_LOCKED_STRUCTURE` sem escrever nem auditar, e o estado é revalidado **dentro** da transação de escrita. `DELETE /settings/:key` (arquivar) é a exceção — é a transição para `archived`. | impede CMS ≠ arquivo versionado (o PR ficaria com o valor antigo e o site o receberia no merge); mesmo princípio do `REVISION_LOCKED` dos drafts. | `apps/api/src/services/structure-workflow.ts` (`canEditStructureRow`); `apps/api/src/routes/webmaster-structure.ts` (`revisionLocked`); teste `apps/api/tests/structure-revision-lock.test.ts` |
 | R17 | `archived` é **fora do acervo** (ADR-0012 §2.1.1; §2.1.5 para `site_settings`): a publicação estrutural **não serializa** a linha e **não sobrescreve** o `archived` com `pr_open` — o arquivado continua arquivado e o arquivo do site não o recebe. O publish recusa com `400` do escopo (`path: 'archivedParent'`) quando um filho **ativo** ficaria órfão de um pai arquivado, porque a árvore içaria o órfão para o topo (navegação) ou o descartaria em silêncio (rodapé/FAQ). | não publicar o que foi retirado do acervo nem mentir o status; nunca perder conteúdo sem intenção explícita. | política em `apps/api/src/services/structure-publication.ts` (`selectPublishableStructureRows`, `findArchivedParentViolations`); testes `apps/api/tests/webmaster-publish-archived.test.ts` |
+| R18 | `PUT /settings/:key` em linha `archived` recusa com `409 SETTING_ARCHIVED` sem escrever nem auditar, com o estado relido **dentro** da transação de escrita; a volta é explícita (`archived → draft` por `POST /settings/:key/status`), simétrica ao `DELETE` (`SETTING_ALREADY_ARCHIVED`). | `archived` é o estado terminal de `site_settings` (R5; ADR-0012 §2.1.5): sobrescrever o valor mantendo o estado arquivado é editar por um caminho que o `DELETE` já proíbe e deixa o CMS inconsistente. | `apps/api/src/routes/webmaster-structure.ts:1269`; teste `apps/api/tests/setting-archived-put.test.ts` |
 
 ### 3.2 Performance
 
@@ -166,6 +168,7 @@ Formato do corpo: `{ "error": "<CODE>", "message": "<pt-BR amigável>", "details
 | B19 | Publicar navegação/rodapé/FAQ com itens `archived` | itens `archived` ficam **fora** do arquivo (`navigation.ts`/`footer.ts`/`faq.ts`) e **mantêm** `workflow_status = 'archived'`; só os publicáveis viram `pr_open` (o publish anterior marcava **todos** os não deletados, levando o arquivado ao site e apagando o `archived`) | R17; `apps/api/src/services/structure-publication.ts`; `apps/api/tests/webmaster-publish-archived.test.ts` |
 | B20 | Editar/remover linha estrutural em `pr_open`/`published` | `409 REVISION_LOCKED_STRUCTURE` (sem escrita nem auditoria); reabrir pela rota de status (`changes_requested`/`archived → draft`) e republicar atualiza o PR | `apps/api/tests/structure-revision-lock.test.ts`; R16 |
 | B21 | Filho ativo de linha `archived` (item de navegação, link de coluna, pergunta de grupo) | `400` do escopo com `path: 'archivedParent'` nomeando filho e pai ("restaure X ou arquive Y"), **sem** push/PR e sem escrita de status | R17; teste `apps/api/tests/webmaster-publish-archived.test.ts` |
+| B22 | `PUT /settings/:key` em configuração `archived` | `409 SETTING_ARCHIVED` (sem escrita nem auditoria; valor e estado intactos); `archived → draft` pela rota de status libera o `PUT` (200) | R18; teste `apps/api/tests/setting-archived-put.test.ts` |
 
 ## 5. Modelagem de ameaças (STRIDE)
 
@@ -253,7 +256,7 @@ sequenceDiagram
 - [ ] `pr_open`/`published` pela rota de status ⇒ `403 FORBIDDEN_TRANSITION` com motivo (ADR-0012 §2.1.2).
 - [ ] Linha estrutural em `pr_open`/`published` recusa `PATCH`/`DELETE`/`PUT` com `409 REVISION_LOCKED_STRUCTURE` (sem escrever); `draft`/`in_review`/`changes_requested` continuam editáveis e reabrir + republicar atualiza o PR (`apps/api/tests/structure-revision-lock.test.ts`).
 - [ ] Migração `0010` adiciona `workflow_status` com default `draft`, remove `faq_items.is_published` e é idempotente (`apps/api/tests/webmaster-structure.test.ts:82-120`).
-- [ ] Settings: upsert 201/200, validação por tipo, grupo `maintenance` bloqueado e `DELETE` arquiva (`apps/api/tests/webmaster-structure.test.ts:390-505`).
+- [ ] Settings: upsert 201/200, validação por tipo, grupo `maintenance` bloqueado, `DELETE` arquiva e `PUT` em `archived` ⇒ `409 SETTING_ARCHIVED`, com `archived → draft` liberando a edição (`apps/api/tests/webmaster-structure.test.ts:390-505`, `apps/api/tests/setting-archived-put.test.ts`).
 - [ ] Navegação: publica `navigation.ts`, abre PR, grava `publish_requests` e marca itens `pr_open` (`apps/api/tests/webmaster-navigation-publish.test.ts:115`).
 - [ ] Rodapé: publica `footer.ts`, exige textos e ignora `isVisible=false` (`apps/api/tests/webmaster-footer-publish.test.ts:123`, `:305`).
 - [ ] FAQ: publica `faq.ts`, recusa link interno inválido e exige `webmaster` (`apps/api/tests/webmaster-faq-publish.test.ts:108`, `:158`, `:179`).
@@ -283,3 +286,4 @@ sequenceDiagram
 | 20/12/2026 | implementado | Retro-spec criada pelo `@arq` (Onda 2, lote 2) a partir do código em produção; `risco_efetivo: alto` (auth + PII em auditoria + contrato com o site + rebuild de `faq_items`), ADRs 0012/0004/0002 | `t_f751524f` |
 | 20/12/2026 | implementado | `archived` sai da publicação estrutural — não é serializado nem vira `pr_open`, e filho ativo de linha arquivada recusa com `400` (achado W4 do review `webmaster-endpoints-review.md`); R17, B19, B21, D2 e §6 | `t_3fb93341` |
 | 20/12/2026 | implementado | Lock de edição estrutural em `pr_open`/`published` — `409 REVISION_LOCKED_STRUCTURE` com revalidação dentro da transação (achado W2 do review `webmaster-endpoints-review.md`); R16, B20, §2.1/§2.3/§6/§8 | `t_1177ad88` |
+| 20/12/2026 | implementado | `PUT /settings/:key` não sobrescreve configuração `archived` — `409 SETTING_ARCHIVED` com revalidação dentro da transação e volta explícita `archived → draft` (achado W6 do review `webmaster-endpoints-review.md`); R18, B22, §2.3/§4/§8 | `t_b0a15fee` |

@@ -765,6 +765,10 @@ anônimo → `401`).
   terminal** (o `DELETE` arquiva; a linha permanece para auditoria e some da listagem
   default). O grupo `maintenance` é **gerido pelo toggle** (`/api/webmaster/maintenance/toggle`)
   — tentar criá-lo/alterá-lo por aqui devolve `409 SETTING_MANAGED_ELSEWHERE`.
+- **`site_settings` — `archived` é terminal também no `PUT` (achado W6).** O `PUT /settings/:key`
+  de uma chave arquivada devolve **`409 SETTING_ARCHIVED`** sem gravar valor nem auditoria (o
+  estado é relido dentro da transação); a volta é explícita, `archived → draft` pela rota de
+  status, e então o upsert volta a valer — simétrico ao `409 SETTING_ALREADY_ARCHIVED` do `DELETE`.
 - **`faq_items.is_published` removida** pela migração `0010` (era fonte duplicada de
   verdade): `workflow_status` é a fonte única do ciclo de vida.
 - **Serialização para o site / publish via PR** (escrever `navigation.ts`,
@@ -793,7 +797,8 @@ anônimo → `401`).
   `webmaster.*.pr_opened` ganharam `archivedExcluded` (quantos itens ficaram fora do arquivo).
 - **Contrato de erro:** `400 VALIDATION_ERROR` (Zod inline, `{ issues }`), `403`
   (`FORBIDDEN_ROLE` / `FORBIDDEN_TRANSITION`), `404` (`*_NOT_FOUND`), `409`
-  (`*_ALREADY_EXISTS` / `*_IN_USE` / `SETTING_MANAGED_ELSEWHERE` / `SETTING_ALREADY_ARCHIVED`).
+  (`*_ALREADY_EXISTS` / `*_IN_USE` / `SETTING_MANAGED_ELSEWHERE` / `SETTING_ALREADY_ARCHIVED` /
+  `SETTING_ARCHIVED`).
 - **Testes:** `apps/api/tests/webmaster-structure.test.ts` (migração, RBAC, CRUD,
   workflow + audit, validação de `site_settings`).
 
