@@ -25,8 +25,8 @@ A solução entregue nas Fases 1.1/1.2 (`#3`, `#4`) e endurecida em `#34`/`#35` 
 | E-mail não provisionado ou usuário inativo → `403`; token ausente/inválido → `401`; Access não configurado no servidor → `503` (`AUTH_MISCONFIGURED`) | `apps/api/src/auth/middleware.ts:85` (comentário de contrato e respostas) |
 | `users.role_code` é FK para `roles.code` — o papel é dado do usuário, não do token | `apps/api/src/db/schema.ts:36` |
 | Os papéis canônicos são exatamente **`escritor` · `revisor` · `webmaster`** | `estudemarxismo/schemas` — `src/roles.ts:9` (`USER_ROLES`) |
-| As permissões de cada papel são uma constante do pacote compartilhado, resolvida em runtime (a tabela `role_permissions` foi removida) | `estudemarxismo/schemas` — `src/roles.ts:92` (`ROLE_PERMISSIONS`); `apps/api/src/db/migrations/0005_drop_role_permissions.ts:15`; `apps/api/src/app.ts:259` |
-| O login de desenvolvimento grava cookie `HttpOnly` **apenas** no ramo `NODE_ENV=development`; há guard de boot para `NODE_ENV`/`DEV_AUTH_EMAIL` | `apps/api/src/app.ts:252`; commit `69efaf5` (`closes #46`) |
+| As permissões de cada papel são uma constante do pacote compartilhado, resolvida em runtime (a tabela `role_permissions` foi removida) | `estudemarxismo/schemas` — `src/roles.ts:92` (`ROLE_PERMISSIONS`); `apps/api/src/db/migrations/0005_drop_role_permissions.ts:15`; `apps/api/src/app.ts:253`, `:294` (`permissions: ROLE_PERMISSIONS[user.role]`) |
+| O login de desenvolvimento grava cookie `HttpOnly` **apenas** no ramo `NODE_ENV=development`; há guard de boot para `NODE_ENV`/`DEV_AUTH_EMAIL` | `apps/api/src/app.ts:155-156` (ramo dev), `:247-250` (cookie `HttpOnly`); `apps/api/src/config/boot-guard.ts:51-61`; commit `69efaf5` (`closes #46`) |
 | As rotas públicas na aplicação (`/api/health`, `/api/webhooks/github`) exigem política de **Bypass** no Cloudflare Access — sem ela o GitHub recebe a tela de login | `apps/api/src/routes/webhooks.ts:20-30`; `docs/runbooks/github-app.md` §1.2 |
 
 ### 1.2. O que está em jogo

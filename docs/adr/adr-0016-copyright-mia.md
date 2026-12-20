@@ -24,8 +24,8 @@ A `#52` fechou o achado. Este ADR registra a decisão — que hoje existe apenas
 
 | Fato | Evidência |
 | :--- | :--- |
-| A migração `0011` acrescenta a `content_revisions`: `fonte_origem` com `CHECK IN ('mia','autoral','outro')`, `obra_terceiros` (`NOT NULL DEFAULT 0`), `copyright_reviewed_by` (FK `users`) e `copyright_reviewed_at` | `apps/api/src/db/migrations/0011_copyright_audit.ts:1-24` |
-| O schema Drizzle declara as mesmas colunas (origem, obra de terceiros, responsável e data da revisão) | `apps/api/src/db/schema.ts:277-287` |
+| A migração `0011` acrescenta a `content_revisions`: `fonte_origem` com `CHECK IN ('mia','autoral','outro')`, `obra_terceiros` (`NOT NULL DEFAULT 0`), `copyright_reviewed_by` (FK `users`) e `copyright_reviewed_at` | `apps/api/src/db/migrations/0011_copyright_audit.ts:21-32` |
+| O schema Drizzle declara as mesmas colunas (origem, obra de terceiros, responsável e data da revisão) | `apps/api/src/db/schema.ts:279-286` |
 | O `POST`/`PATCH /api/drafts` grava `fonte_origem`, `obra_terceiros` e, na transição `false → true` da revisão, o **responsável + data** (preservados em reconfirmações, limpos ao desmarcar) | `apps/api/src/routes/drafts.ts:70` (`resolveCopyrightAuditFields`) |
 | A transição de revisão gera auditoria `draft.copyright_reviewed` em `audit_logs` | `docs/arquitetura-cms.md:801-805` |
 | O enum `FONTES_ORIGEM` e as regras (`MIA + CC BY-SA 4.0` exige tradutores/transcritores; `obra_terceiros: true → tipo: 'guia'`) vivem no `@estudemarxismo/shared` | `estudemarxismo/schemas` — `src/content-schemas.ts`; `docs/arquitetura-cms.md:806-815` |
