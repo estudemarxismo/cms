@@ -66,7 +66,7 @@
 
 | Feature | Veredito | Rodadas | Range | Data |
 | :--- | :--- | :--- | :--- | :--- |
-| — *(nenhum review ainda)* | | | | |
+| webmaster-reorganizacao (#153) | REPROVADO | 1 | e9261624..277df93 | 20/12/2026 |
 
 ## Referências
 
