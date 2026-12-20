@@ -325,6 +325,10 @@ sudo -n docker exec $C node -e "const{DatabaseSync}=require('node:sqlite');\
 - O tier semanal preserva o snapshot mais recente de cada semana ISO **além** da janela
   diária, então na prática ficam ~14–18 arquivos. Deletados são logados em
   `backup.retention_applied`.
+- **Retenção de dado pessoal dentro do snapshot é outra política.** O que expira aqui é a
+  **cópia**; o prazo do e-mail/nome de colaborador e do `actor_email_snapshot` da trilha é
+  o de `docs/runbooks/retencao-e-descarte-lgpd.md` — e ele explica por que o snapshot mais
+  antigo (até 4 semanas) é a janela real de erradicação de um dado minimizado.
 
 ---
 
