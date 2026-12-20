@@ -70,6 +70,8 @@
 | [`backup-restore-r2`](./backup-restore-r2-review.md) | `APROVADO` (5 médios) | 1 | `187daf0..f930896` | 20/12/2026 |
 | [`autenticacao-e-rbac`](./autenticacao-rbac-review.md) | `APROVADO` (4 médios) | 1 | `574ed7a..f930896` | 20/12/2026 |
 | [`estrutura-webmaster-workflow`](./webmaster-endpoints-review.md) | `APROVADO` (5 médios) | 1 | `41c8f96..f930896` | 20/12/2026 |
+| [`lgpd-dados-pessoais`](./lgpd-dados-pessoais-review.md) | `APROVADO` (1 médio) | 1 | `574ed7a..f930896` | 20/12/2026 |
+| [`copyright-mia`](./copyright-mia-review.md) | `APROVADO` (1 médio) | 1 | `d39f7f7..f930896` | 20/12/2026 |
 
 ## Referências
 
