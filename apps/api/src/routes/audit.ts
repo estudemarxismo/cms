@@ -28,7 +28,13 @@ function mapAuditRow(row: AuditLogRow): AuditLog {
 }
 
 /**
- * Router de auditoria montado em `/api/audit-logs` (autenticado; `revisor`/`webmaster`).
+ * Router de auditoria montado em `/api/audit-logs` (autenticado; **somente**
+ * `webmaster` — menor privilégio, ver achado A3 do review de auth e R11 da spec
+ * `autenticacao-e-rbac`).
+ *
+ * A trilha carrega `actor_email_snapshot` e `metadata` de mutações
+ * (`user.created` inclusive): é PII de colegas e responsabilização
+ * administrativa, não insumo de revisão de texto.
  *
  * @param db Banco do CMS.
  * @returns Hono router que expõe a leitura da trilha de auditoria.
@@ -36,12 +42,13 @@ function mapAuditRow(row: AuditLogRow): AuditLog {
  * ```http
  * GET /api/audit-logs?entityType=draft&entityId=<id>&limit=50
  * 200 → { "logs": [ { "id": "…", "action": "draft.updated", "createdAt": "…" } ] }
+ * 403 → { "error": "FORBIDDEN_ROLE", "message": "…" }   (revisor/escritor)
  * ```
  */
 export function createAuditRouter(db: CmsDatabase) {
   const router = new Hono<AppEnv>();
 
-  router.use('*', requireRole('revisor', 'webmaster'));
+  router.use('*', requireRole('webmaster'));
 
   router.get('/', async (c) => {
     const entityType = c.req.query('entityType');

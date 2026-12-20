@@ -45,7 +45,16 @@ flowchart LR
 | :--- | :--- |
 | **`escritor`** | Cria e edita rascunhos próprios no SQLite; envia conteúdo para revisão. |
 | **`revisor`** | Revisa fila editorial, solicita ajustes com notas, aprova e publica (abre/faz merge do PR no GitHub). |
-| **`webmaster`** | Tudo acima + edição da estrutura do site (cabeçalho, rodapé, menus, categorias, FAQ e páginas institucionais) + gestão de usuários/papéis. |
+| **`webmaster`** | Tudo acima + edição da estrutura do site (cabeçalho, rodapé, menus, categorias, FAQ e páginas institucionais) + gestão de usuários/papéis + leitura da trilha de auditoria. |
+
+A **trilha de auditoria** (`GET /api/audit-logs`) é **exclusiva do `webmaster`**: a resposta carrega
+`actor_email_snapshot` e `metadata` de mutações administrativas (`user.created` inclusive), que são
+PII de colegas e responsabilização administrativa — não insumo de revisão de texto. `revisor` e
+`escritor` recebem `403 FORBIDDEN_ROLE`; para revisar, o `revisor` usa o rascunho, o diff e o
+histórico do próprio rascunho. Nesse histórico (`/api/drafts/:id/history`, `/api/pages/:id/history`)
+o `actorEmail` só é preenchido para o `webmaster` — os demais papéis recebem o campo vazio e a linha
+do tempo intacta (`apps/api/src/auth/actor-visibility.ts`, `resolveHistoryActor`). Achado A3/L1 dos
+reviews de auth e LGPD (card `t_d4e07626`).
 
 ### Ciclo de vida de um conteúdo
 
