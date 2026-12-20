@@ -88,7 +88,7 @@ Nenhum erro novo é introduzido pela UI. Os erros exibidos continuam vindo do ba
 
 | Métrica | Alvo | Como medir |
 | :--- | :--- | :--- |
-| Custo de abrir a seção `webmaster` | Montar **1/5** dos painéis na primeira pintura (vs. 5 hoje); os demais via `lazy` sob demanda | `apps/web/tests/lazy-code-splitting.test.tsx` (regressão) + inspeção de bundle |
+| Custo de abrir a seção `webmaster` | Montar **1/5** dos painéis na primeira pintura (vs. 5 hoje); os demais via `lazy` sob demanda | Prova por contagem de GET em `apps/web/tests/webmaster-tabs.test.tsx` (a abertura só consulta `/api/webmaster/maintenance`; nenhum GET de editor nem de `/api/catalog/categories`) + inspeção de bundle (`npm run check:bundle`) |
 | Tempo até a aba ativa interativa | Não regredir em relação ao painel equivalente hoje (sem testes de perf numéricos; baseline é estrutural) | Loading skeleton / DeferredBoundary existente + smoke manual |
 | TTFB/network | Inalterado (nenhuma chamada de API nova; os painéis já buscam sob demanda ao montar) | Contratos §2 intactos |
 
