@@ -22,6 +22,16 @@ jobs:
       packages: read
     env:
       NODE_AUTH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      # Card t_9fe1208b (follow-up do review do PR #157) — determinismo do gate
+      # de testes. Sob o paralelismo default do Vitest (~1 worker por vCPU) a
+      # suíte disputa CPU e o caso pesado de
+      # `apps/web/tests/editor-and-preview.test.tsx:109` (Estúdio Modular, 1,6 s
+      # isolado) cruza o `testTimeout` de 15 s: flake de ambiente, não regressão.
+      # Fixar em 4 workers torna o gate reprodutível, independente do tamanho do
+      # runner. Validado em 3 execuções consecutivas de `npm run test:coverage`.
+      # Fundamentação e números em `docs/arquitetura-cms.md`
+      # (§ Determinismo do gate de testes no CI).
+      VITEST_MAX_WORKERS: '4'
     steps:
       # Actions pinadas por SHA (mesmas do repo `site`), com a versão em comentário.
       - name: Checkout

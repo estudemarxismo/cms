@@ -1,6 +1,6 @@
 ---
 feature: webmaster-reorganizacao
-status: draft
+status: aprovado
 area: frontend
 risco_provisorio: baixo
 risco_efetivo: null
@@ -78,7 +78,7 @@ Nenhum erro novo é introduzido pela UI. Os erros exibidos continuam vindo do ba
 | :--- | :--- | :--- | :--- |
 | R1 | A seção `webmaster` apresenta os 5 módulos em **abas**; somente a aba ativa monta o painel na primeira pintura | Reduzir carga visual e de bundle; foco em uma tarefa por vez | suíte nova `webmaster-tabs.test.tsx` (a criar) |
 | R2 | Deep-link `?wm=<slug>` seleciona a aba; valor ausente/desconhecido cai em `maintenance` (determinístico, sem erro) | Bookmark/compartilhamento de sub-área; resiliência a URL mal-formada | caso B1; teste de tab default + URL inválida |
-| R3 | O gate `activeSection === 'webmaster' && permissions.canManageWebmaster` é avaliado **antes** do parse de `?wm=`; sem permissão, a seção inteira não renderiza | Deep-link **não** concede acesso; menor privilégio na UI (defesa em profundidade — o backend segue autoritativo) | `apps/api/src/app.ts:293` (authMiddleware) + regressão em `apps/web/tests/app.test.tsx` (RBAC) |
+| R3 | O gate `activeSection === 'webmaster' && permissions.canManageWebmaster` é avaliado **antes** do parse de `?wm=`; sem permissão, a seção inteira não renderiza | Deep-link **não** concede acesso; menor privilégio na UI (defesa em profundidade — o backend é autoritativo nas **escritas**: `requireRole('webmaster')`; nas **leituras** de `/api/webmaster/*` vale a sessão autenticada de qualquer papel — ver §5.1) | `apps/api/src/app.ts:293` (authMiddleware) + regressão em `apps/web/tests/app.test.tsx` (RBAC) |
 | R4 | **Nenhuma capacidade é removida**: há paridade 1:1 entre os 5 painéis atuais e as 5 abas (manutenção, cabeçalho/menus, rodapé, categorias, FAQ) | Guardrail §5.6 — "nada pode ser removido" | inventário §1 + suítes dos painéis |
 | R5 | Ordem das abas segue a frequência de uso: `maintenance` (Operação) → `header` → `footer` → `categories` → `faq` (Conteúdo do site), com separação visual entre os dois grupos | Toggle de manutenção é consulta/operação curta e frequente; os 4 editores formam unidade de "conteúdo do site" | teste de ordem/agrupamento |
 | R6 | Trocar de aba **não** descarta edição em andamento: painéis já visitados permanecem montados (keep-alive) ou o estado é preservado/descartado com `InlineConfirm` | Os editores de estrutura persistem `onBlur` (CRUD imediato), mas um campo em foco sem blur perderia o valor se desmontado | caso B5; decisão de mecanismo em §9 (D2) |
@@ -117,6 +117,12 @@ Nenhum erro novo é introduzido pela UI. Os erros exibidos continuam vindo do ba
 | **I** — Vazamento de dados | Aba revelar PII, segredo ou valor de env | Reorganização não adiciona fluxo de dado novo; o painel de manutenção exibe **nomes** de env (não valores) e instrução | `apps/web/src/components/WebmasterMaintenancePanel.tsx:30` (ENV_HINT com nomes apenas) |
 | **D** — Negação de serviço | Montar os 5 painéis pesados de uma vez degradar a tela | Aba ativa única + `React.lazy`/`DeferredBoundary` (o reorg **reduz** o trabalho de abertura); limites de tamanho persistem no backend | `apps/web/src/App.tsx:1312` (DeferredBoundary do editor de cabeçalho) |
 | **E** — Elevação de privilégio | Deep-link `?wm=` burlar o RBAC para alcançar módulo de webmaster | Escritas exigem `requireRole('webmaster')` no servidor; o param `?wm=` é lido **só** dentro da seção já gateada | `apps/api/src/routes/webmaster-structure.ts:472` (webmasterOnly) e `apps/api/src/routes/webmaster.ts:141` (requireRole no toggle) |
+
+### 5.1 Escopo de leitura de `/api/webmaster/*` (achado O1 do review `t_5e1ebecf`)
+
+**Decisão vigente, ratificada pelo PO em 19/12/2026:** escrita `webmaster`, leitura autenticada (`docs/adr/adr-0012-workflow-status-por-linha-itens-estruturais.md` §2.1.3 e §7; `docs/adr/adr-0013-autenticacao-jwks-rbac.md` §2.5; formalizada em `docs/specs/estrutura-webmaster-workflow.md` R14 e `docs/arquitetura-cms.md` § API webmaster).
+
+As leituras de `/api/webmaster/*` **não** têm `requireRole`: `GET /maintenance`, `GET /navigation/menus`, `GET /navigation/items`, `GET /faq/groups`, `GET /faq/items`, `GET /settings` e `GET /settings/:key` respondem **200** a `escritor`, `revisor` e `webmaster` e **401** sem sessão. O gate `canManageWebmaster` desta feature é, portanto, defesa em profundidade da UI — a autoridade do backend sobre a área cobre as **escritas** (`requireRole('webmaster')` ⇒ `403 FORBIDDEN_ROLE` a escritor/revisor) e o `401` para anônimo em todas as leituras. `/api/catalog/categories` fica **fora** desta lista (leitura usada no fluxo de rascunhos). Matriz travada por `apps/api/tests/webmaster-read-scope.test.ts`.
 
 ## 6. Fluxos e máquina de estados
 
@@ -172,3 +178,4 @@ stateDiagram-v2
 | Data | Status | Evento | Ref |
 | :--- | :--- | :--- | :--- |
 | 20/12/2026 | draft | Spec criada pelo `@arq` | `t_de6b54c5` |
+| 20/12/2026 | aprovado | GATE 1 aprovado pelo PO — D1 ?wm= query string · D2 keep-alive · D3 barra única com divisor · P1 lista dobrada no tablist · U6 empty states fora do escopo | GATE 1 |
