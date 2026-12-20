@@ -85,8 +85,6 @@ const BRANCH = 'editorial/textos-retry';
 const BASE = {
   branchName: BRANCH,
   relativePath: 'src/content/textos/pt-br/retry.mdx',
-  authorName: 'Pedro Revisor',
-  authorEmail: 'revisor@estudemarxismo.test',
   runAstroCheck: false,
 };
 

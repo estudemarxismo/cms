@@ -39,6 +39,39 @@ export const DEFAULT_SITE_DEPS_INSTALL_TIMEOUT_MS = 600_000;
 /** Prefixo canônico das branches editoriais criadas pelo CMS. */
 export const EDITORIAL_BRANCH_PREFIX = 'editorial/';
 
+/** Slug público do GitHub App que opera o CMS (`github.com/apps/estudemarxismo-cms`). */
+const BOT_COMMIT_SLUG = 'estudemarxismo-cms[bot]';
+
+/**
+ * Identidade técnica (GitHub App, zero PII) usada como autor **e** committer de
+ * todo commit que o CMS cria no repositório do site.
+ *
+ * O formato `<appId>+<slug>@users.noreply.github.com` é o noreply canônico do
+ * GitHub para Apps: identifica a automação, não uma pessoa física, e nunca vira
+ * caixa postal real. Sem `appId` (env ausente/vazia) o e-mail cai no fallback do
+ * bot — evita o literal `undefined+…` no commit.
+ *
+ * Decisão D2 do ADR-0014 (§8.2/§8.5): commits do CMS não expõem nome ou e-mail
+ * do ator humano, porque o histórico do Git é imutável.
+ *
+ * @param appId `GITHUB_APP_ID` (aceita espaços nas pontas; vazio ⇒ fallback).
+ * @returns Nome e e-mail canônicos do bot (`{ name, email }`).
+ * @example
+ * ```ts
+ * botCommitIdentity('369241951');
+ * // → { name: 'estudemarxismo-cms[bot]',
+ * //     email: '369241951+estudemarxismo-cms[bot]@users.noreply.github.com' }
+ * botCommitIdentity(undefined);
+ * // → { name: 'estudemarxismo-cms[bot]',
+ * //     email: 'estudemarxismo-cms[bot]@users.noreply.github.com' }
+ * ```
+ */
+export function botCommitIdentity(appId?: string): { name: string; email: string } {
+  const trimmed = appId?.trim();
+  const localPart = trimmed ? `${trimmed}+${BOT_COMMIT_SLUG}` : BOT_COMMIT_SLUG;
+  return { name: BOT_COMMIT_SLUG, email: `${localPart}@users.noreply.github.com` };
+}
+
 /** resolve o timeout do `astro check`, ignorando valores inválidos (<= 0 / não numéricos). */
 export function resolveAstroCheckTimeoutMs(
   raw: string | undefined = process.env.ASTRO_CHECK_TIMEOUT_MS,
@@ -591,7 +624,7 @@ export interface SiteRepoOptions {
    * hint do PAT). O caminho suportado é `NODE_AUTH_TOKEN` (PAT classic, `read:packages`).
    */
   registryTokenProvider?: () => Promise<string>;
-  /** Ambiente de onde ler `NODE_AUTH_TOKEN`; default `process.env` (injetável em testes). */
+  /** Ambiente de onde ler `NODE_AUTH_TOKEN` e `GITHUB_APP_ID`; default `process.env` (injetável em testes). */
   authEnv?: NodeJS.ProcessEnv;
   /** Logger estruturado (opcional): distingue install vs check nas falhas. */
   logger?: Logger;
@@ -601,7 +634,14 @@ export interface SiteRepoOptions {
   commandRunner?: SiteRepoCommandRunner;
 }
 
-/** Parâmetros de `commitAndPushBranch`. */
+/**
+ * Parâmetros de `commitAndPushBranch`.
+ *
+ * **Sem identidade do ator** (ADR-0014 §8.5/D2-c): o autor do commit é sempre o
+ * GitHub App, resolvido dentro do serviço. Não existe opção substituta de
+ * propósito — um parâmetro de identidade humana reintroduziria a PII que a
+ * emenda proíbe no histórico imutável do repositório do site.
+ */
 export interface CommitBranchOptions {
   /** Branch editorial a criar/atualizar (ex.: `editorial/<slug>`). */
   branchName: string;
@@ -611,10 +651,6 @@ export interface CommitBranchOptions {
   fileContent: string;
   /** Mensagem de commit. */
   commitMessage: string;
-  /** Autor do commit (name). */
-  authorName: string;
-  /** Autor do commit (email). */
-  authorEmail: string;
   /** Executa `astro check` no worktree antes do commit. */
   runAstroCheck?: boolean;
   /**
@@ -1081,12 +1117,18 @@ export class SiteRepoService {
 
         await measureStage(this.logger, 'git_commit', async () => {
           await this.runGit(['add', '--', ...pathsToAdd], worktreeDir);
+          // ADR-0014 §8.5/D2-a: autor e committer são a identidade do GitHub App,
+          // resolvida aqui dentro (nunca recebida por opção). `authEnv` é `process.env`
+          // por default; a injetável só existe para os testes. A decisão A2 (token
+          // fora do argv) vale para o `http.extraHeader` — nome/e-mail do bot não são
+          // segredo, então seguem no argv via `-c`.
+          const identity = botCommitIdentity(this.authEnv.GITHUB_APP_ID);
           await this.runGit(
             [
               '-c',
-              `user.name=${options.authorName}`,
+              `user.name=${identity.name}`,
               '-c',
-              `user.email=${options.authorEmail}`,
+              `user.email=${identity.email}`,
               'commit',
               '-m',
               options.commitMessage,

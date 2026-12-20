@@ -8,6 +8,7 @@ import type { Draft } from '@estudemarxismo/shared';
 import { createApp } from '../src/app.js';
 import { createDatabase } from '../src/db/client.js';
 import { createGitHubAppClient, type GitHubPublisherClient } from '../src/git/github-app.js';
+import { PUBLISH_ATTRIBUTION_LINE } from '../src/git/publish-attribution.js';
 import { SiteRepoService } from '../src/git/site-repo.js';
 import { TEST_EMAILS, makeUser, testEmail, resetFactories } from './factories/index.js';
 
@@ -102,6 +103,9 @@ describe('Fase 1.3 & 1.4 — Clone Git local, validação Zod, GitHub App e aber
     const siteRepo = new SiteRepoService({
       repoPath: fixture.cloneDir,
       remoteUrl: fixture.bareDir,
+      // Identidade do App no commit (ADR-0014 §8.5): o publish editorial também
+      // não pode gravar nome/e-mail do ator humano no histórico do site.
+      authEnv: { GITHUB_APP_ID: '369241951' },
     });
 
     const app = createApp({
@@ -250,6 +254,28 @@ describe('Fase 1.3 & 1.4 — Clone Git local, validação Zod, GitHub App e aber
       );
       expect(pushedFile).toContain('termo: Mais-valia');
       expect(pushedFile).toContain('A mais-valia expressa a diferença');
+
+      // ADR-0014 §8.6/D2 — o fluxo editorial de publish não expõe o ator humano:
+      // corpo do PR sem e-mail e commit assinado pelo App (não pelo webmaster).
+      const prInput = createPullRequest.mock.calls[0][0] as { body: string };
+      expect(prInput.body).not.toContain(TEST_EMAILS.webmaster);
+      expect(prInput.body).not.toMatch(/[\w.+-]+@[\w.-]+\.[A-Za-z]{2,}/);
+      expect(prInput.body).toContain(PUBLISH_ATTRIBUTION_LINE);
+      const pushedAuthor = execFileSync(
+        'git',
+        [
+          '--git-dir',
+          fixture.bareDir,
+          'log',
+          '-1',
+          '--format=%an|%ae',
+          'refs/heads/editorial/glossario-mais-valia',
+        ],
+        { encoding: 'utf-8' },
+      ).trim();
+      expect(pushedAuthor).toBe(
+        'estudemarxismo-cms[bot]|369241951+estudemarxismo-cms[bot]@users.noreply.github.com',
+      );
 
       // 6. Sync de PR mergeado muda o rascunho automaticamente para published
       const syncPrRes = await req(
