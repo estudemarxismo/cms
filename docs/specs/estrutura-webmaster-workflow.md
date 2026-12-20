@@ -222,7 +222,7 @@ sequenceDiagram
 | GitHub App | produtor | branch `editorial/*`, commit, PR | `—` | installation token em memória | lease explícito; falha classificada |
 | Cloudflare Rulesets API | consumidor | toggle do modo manutenção | `—` | token runtime-only | `503 MAINTENANCE_NOT_CONFIGURED` / `502 CLOUDFLARE_API_ERROR` |
 
-- **Envs novas:** `CLOUDFLARE_API_TOKEN`, `CLOUDFLARE_ZONE_ID`, `CLOUDFLARE_MAINTENANCE_RULE_ID` (runtime-only, Coolify) para o toggle; `SITE_REPO_*`/GitHub App já existentes. `—` para o CRUD.
+- **Envs novas:** nenhuma. O toggle usa envs já existentes (`CLOUDFLARE_API_TOKEN`, `CLOUDFLARE_ZONE_ID`, `CLOUDFLARE_MAINTENANCE_RULE_ID`, runtime-only no Coolify); o restante usa o GitHub App/clone já configurados.
 - **Migrações:** `apps/api/src/db/migrations/0010_structure_workflow_status.ts` — **destrutiva parcial** (rebuild de `faq_items` para remover `is_published`, com cópia de dados); ledger `schema_migrations` guarda o `sha256` do SQL executado.
 - **Contrato cross-repo:** `nenhum` novo. O contrato com o site é o formato dos módulos TS acima, validado por `astro check` no PR (não há semver de pacote para ele).
 
