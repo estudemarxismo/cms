@@ -19,7 +19,7 @@ checks:
 fechados:
   - achado: C1
     commit: 7f5bbca
-    teste: "apps/api/tests/copyright-audit.test.ts — bloco 'Issue #52 / D1' (5 testes HTTP por papel: escritor 403 em POST/PATCH, escritor salvando desmarcado, revisor atestando, carimbo preservado)"
+    teste: "apps/api/tests/copyright-audit.test.ts — bloco 'Issue #52 / D1' (5 testes HTTP por papel: escritor 403 em POST/PATCH, escritor salvando desmarcado, revisor atestando, carimbo preservado) + e2e/editorial-flow.spec.ts (fluxo completo com a revisora atestando antes do publish)"
 ---
 
 # Review — copyright-mia (proveniência canônica, créditos MIA+CC e revisão de direitos)
