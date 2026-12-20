@@ -1,0 +1,104 @@
+# Estude Marxismo — CMS · Trivy da IMAGEM de produção (nightly/dispatch)
+#
+# A imagem do CMS é buildada pelo **Coolify** (fora do CI), a partir do
+# `Dockerfile` deste repo (`FROM node:24-alpine`). Como o CI não builda essa
+# imagem, escaneamos aqui a **imagem-base `node:24-alpine` como PROXY** — ela é
+# exatamente a camada de SO do runtime de produção e a fonte dos pacotes de SO
+# (busybox, ssl_client, …) e do `npm` embutido (tar, glob, minimatch) que a
+# imagem final herda. O que NÃO é coberto pelo proxy é o app em si, e isso já é
+# coberto pelo `trivy fs` (lockfile) no workflow `security.yml`.
+#
+# Política de falha (decisão do card t_f0e171f1, alinhada ao risco "ruído de
+# gates novos / warnings graduados" do plano v2):
+#   • CRITICAL → BLOQUEIA (exit 1). Não há CRITICAL tolerável.
+#   • HIGH     → é REPORTADO (artifact + summary) mas NÃO bloqueia. Motivo: o
+#                proxy `node:24-alpine` carrega CVEs HIGH da própria base
+#                (upstream: busybox/tar/glob/minimatch), que não são corrigíveis
+#                neste repo — um gate que nasce vermelho por base-image vira
+#                ruído e é ignorado. Essas CVEs são escaladas para bump de base
+#                por @dev/@infra. Se a base estiver limpa, o job fica verde.
+#   • MEDIUM/LOW → informativos.
+#
+# Baseline do primeiro run (card t_f0e171f1, `node:24-alpine` em 20/12/2026):
+#   0 CRITICAL · 25 HIGH · 12 MEDIUM · 3 LOW (ver sbom-image.cdx.json anexado).
+#
+# Determinismo: binário pinado por VERSÃO + CHECKSUM SHA-256 do tarball.
+
+name: Security — Trivy imagem (nightly)
+
+on:
+  schedule:
+    # 06:00 UTC (03:00 em America/Sao_Paulo) — defasagem de até 24h aceita (D11).
+    - cron: '0 6 * * *'
+  workflow_dispatch: {}
+
+permissions:
+  contents: read
+
+jobs:
+  image:
+    name: Trivy (imagem — proxy node:24-alpine)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Instalar Trivy v0.77.0 (pin por versão + checksum SHA-256)
+        run: |
+          set -euo pipefail
+          VER="0.77.0"
+          SHA="c9504e6ff8184b91e8e7266c84ad8538f76347f1e5488e07cb083855883cd9a6"
+          curl -sSfL -o trivy.tgz \
+            "https://github.com/aquasecurity/trivy/releases/download/v${VER}/trivy_${VER}_Linux-64bit.tar.gz"
+          echo "${SHA}  trivy.tgz" | sha256sum -c -
+          tar -xzf trivy.tgz trivy
+          sudo install -m 0755 trivy /usr/local/bin/trivy
+          trivy --version
+
+      - name: Scan da imagem (vuln,secret) — relatório completo
+        run: |
+          set -euo pipefail
+          trivy image --scanners vuln,secret \
+            --format json --output trivy-image-report.json node:24-alpine
+
+      - name: Gate — falha em CVE CRITICAL; HIGH apenas reportado
+        run: |
+          set -euo pipefail
+          crit="$(jq '[.Results[]?.Vulnerabilities[]? | select(.Severity=="CRITICAL")] | length' trivy-image-report.json)"
+          high="$(jq '[.Results[]?.Vulnerabilities[]? | select(.Severity=="HIGH")] | length' trivy-image-report.json)"
+          med="$(jq '[.Results[]?.Vulnerabilities[]? | select(.Severity=="MEDIUM")] | length' trivy-image-report.json)"
+          {
+            echo "### Trivy — imagem (proxy node:24-alpine)"
+            echo ""
+            echo "| Severidade | Contagem |"
+            echo "| :--- | ---: |"
+            echo "| CRITICAL | ${crit} |"
+            echo "| HIGH | ${high} |"
+            echo "| MEDIUM | ${med} |"
+          } >> "$GITHUB_STEP_SUMMARY"
+          jq -r '.Results[]?.Vulnerabilities[]? | select(.Severity=="CRITICAL" or .Severity=="HIGH")
+                 | "  \(.Severity) \(.VulnerabilityID) — \(.PkgName) \(.InstalledVersion) → \(.FixedVersion // "sem fix")"' \
+            trivy-image-report.json || true
+          if [ "${crit}" -gt 0 ]; then
+            echo "::error::${crit} CVE CRITICAL na imagem — gate bloqueado."
+            exit 1
+          fi
+          if [ "${high}" -gt 0 ]; then
+            echo "::warning::${high} CVE HIGH na base da imagem (reportadas, não bloqueiam — ver comentário do workflow)."
+          fi
+
+      - name: SBOM da imagem (CycloneDX)
+        if: always()
+        run: trivy image --format cyclonedx --output sbom-image.cdx.json node:24-alpine
+
+      - name: Publicar relatório + SBOM (sempre)
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: trivy-image-report
+          path: |
+            trivy-image-report.json
+            sbom-image.cdx.json
+          if-no-files-found: warn
+          retention-days: 30

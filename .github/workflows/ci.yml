@@ -46,6 +46,11 @@ jobs:
       - name: Supply-chain audit (high/critical)
         run: npm audit --audit-level=high
 
+      # Metodologia v2 (Onda 3) — verifica as assinaturas do registry npm das
+      # dependências (integridade do lockfile). Alinhado ao repo `site`.
+      - name: Verify npm registry signatures
+        run: npm audit signatures
+
       - name: Lint
         run: npm run lint
 

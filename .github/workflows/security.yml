@@ -1,22 +1,35 @@
-# Estude Marxismo — CMS · Secret scan determinístico (Gitleaks)
+# Estude Marxismo — CMS · Scans determinísticos de segurança (Gitleaks · Semgrep · Trivy)
 #
-# Gate do review do @sec (metodologia v2, Onda 0): segredo commitado é
-# [BLOQUEANTE]. Roda em todo push para `main` (histórico COMPLETO = baseline)
-# e em todo PR (apenas o diff `base..head`), sempre com `--redact` para nunca
-# imprimir o valor do segredo nos logs.
+# Gate do review do @sec (metodologia v2 — Ondas 0 e 3). Três jobs independentes:
 #
-# Determinismo: o binário é pinado por VERSÃO + CHECKSUM SHA-256 do tarball.
-# Nada de `latest` nem de action de terceiro não auditada.
+#   gitleaks  — segredo commitado é [BLOQUEANTE]. Histórico COMPLETO em push para
+#               `main` (= baseline) e diff `base..head` em PR, sempre com `--redact`.
 #
-# Comando equivalente para reproduzir localmente (ver card t_aa477665):
-#   gitleaks detect --source . --config .gitleaks.toml --redact \
-#     --report-format json --report-path gitleaks-report.json
+#   semgrep   — SAST: `p/default` + `p/secrets` + `p/owasp-top-ten` + `p/typescript`.
+#               Fail-on ERROR (mapeamento ERROR→[ALTO], WARNING→[MÉDIO],
+#               INFO→[SUGESTÃO]). O scan é INCREMENTAL por commit-base: achados que
+#               já existiam no baseline não bloqueiam; só achados NOVOS contam (é um
+#               burndown, não uma anistia). O baseline de achados deste repo está
+#               anexado ao card t_f0e171f1 — 1 achado ERROR pré-existente
+#               (`javascript.node-crypto.security.gcm-no-tag-length` em
+#               `scripts/backup-sqlite.mjs`, mapeado [ALTO]) fica fora do gate até
+#               o arquivo ser tocado; qualquer achado NOVO em ERROR bloqueia o PR.
 #
-# Nota: `detect` é o nome estável do subcomando nesta série 8.x; a partir do
-# v8.19 o Gitleaks expõe o equivalente moderno `gitleaks git`. `detect` e
-# `protect --staged` continuam funcionando no v8.30.1 (validado no baseline).
+#   trivy-fs  — `fs --scanners vuln,secret,misconfig` por PR; falha CRITICAL/HIGH.
+#               SBOM CycloneDX publicado como artefato. A imagem de produção
+#               (buildada pelo Coolify, fora do CI) é escaneada à parte em
+#               nightly/dispatch (workflow `trivy-image.yml`).
+#
+# Determinismo: binários pinados por VERSÃO + CHECKSUM SHA-256 do tarball. Nada de
+# `latest` nem de action de terceiro não auditada (foi justamente um compromisso
+# do `trivy-action`/`kics-github-action` que motivou instalar o binário à mão).
+#
+# Comandos equivalentes para reproduzir localmente (ver card t_f0e171f1):
+#   semgrep scan --config p/default --config p/secrets --config p/owasp-top-ten \
+#     --config p/typescript --json --output semgrep-report.json
+#   trivy fs --scanners vuln,secret,misconfig --severity CRITICAL,HIGH --exit-code 1 .
 
-name: Security — Secret scan (gitleaks)
+name: Security — Scans determinísticos (gitleaks · semgrep · trivy)
 
 on:
   push:
@@ -25,7 +38,7 @@ on:
     branches: [main]
 
 concurrency:
-  group: secret-scan-${{ github.ref }}
+  group: security-${{ github.ref }}
   cancel-in-progress: true
 
 permissions:
@@ -76,5 +89,112 @@ jobs:
         with:
           name: gitleaks-report
           path: gitleaks-report.json
+          if-no-files-found: warn
+          retention-days: 30
+
+  semgrep:
+    name: Semgrep (SAST — fail-on ERROR)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Checkout (histórico completo — baseline por commit)
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+
+      - name: Instalar Semgrep 1.190.0 (pin por versão, venv isolado)
+        run: |
+          set -euo pipefail
+          python3 -m venv .semgrep-venv
+          .semgrep-venv/bin/python -m pip install --upgrade pip
+          .semgrep-venv/bin/python -m pip install "semgrep==1.190.0"
+          .semgrep-venv/bin/semgrep --version
+
+      - name: Definir baseline (PR = base.sha · push = event.before · fallback HEAD^)
+        id: base
+        env:
+          EVENT: ${{ github.event_name }}
+          PR_BASE: ${{ github.event.pull_request.base.sha }}
+          PUSH_BEFORE: ${{ github.event.before }}
+        run: |
+          set -euo pipefail
+          base=""
+          if [ "$EVENT" = "pull_request" ]; then base="$PR_BASE"; else base="$PUSH_BEFORE"; fi
+          if [ -z "$base" ] || [ "$base" = "0000000000000000000000000000000000000000" ]; then
+            base="$(git rev-parse HEAD^ 2>/dev/null || echo '')"
+          fi
+          echo "baseline=${base}" >> "$GITHUB_OUTPUT"
+          echo "Baseline do scan incremental: ${base:-<nenhum — scan completo>}"
+
+      - name: Scan Semgrep (incremental desde o baseline)
+        env:
+          BASELINE: ${{ steps.base.outputs.baseline }}
+        run: |
+          set -euo pipefail
+          args=(scan --json --output semgrep-report.json --metrics=off
+                --config p/default --config p/secrets --config p/owasp-top-ten
+                --config p/typescript)
+          if [ -n "${BASELINE:-}" ]; then args+=(--baseline-commit "$BASELINE"); fi
+          .semgrep-venv/bin/semgrep "${args[@]}"
+
+      - name: Gate — falha em achado ERROR ([ALTO])
+        run: |
+          set -euo pipefail
+          errors="$(jq '[.results[] | select(.extra.severity=="ERROR")] | length' semgrep-report.json)"
+          echo "Achados ERROR (mapeados [ALTO]): ${errors}"
+          jq -r '.results[] | select(.extra.severity=="ERROR") | "  ERROR \(.check_id) — \(.path):\(.start.line)"' semgrep-report.json || true
+          if [ "${errors}" -gt 0 ]; then
+            echo "::error::${errors} achado(s) Semgrep ERROR (mapeados [ALTO]) — gate bloqueado."
+            exit 1
+          fi
+
+      - name: Publicar relatório Semgrep (sempre)
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: semgrep-report
+          path: semgrep-report.json
+          if-no-files-found: warn
+          retention-days: 30
+
+  trivy-fs:
+    name: Trivy (fs — vuln,secret,misconfig · fail CRITICAL/HIGH)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Instalar Trivy v0.77.0 (pin por versão + checksum SHA-256)
+        run: |
+          set -euo pipefail
+          VER="0.77.0"
+          SHA="c9504e6ff8184b91e8e7266c84ad8538f76347f1e5488e07cb083855883cd9a6"
+          curl -sSfL -o trivy.tgz \
+            "https://github.com/aquasecurity/trivy/releases/download/v${VER}/trivy_${VER}_Linux-64bit.tar.gz"
+          echo "${SHA}  trivy.tgz" | sha256sum -c -
+          tar -xzf trivy.tgz trivy
+          sudo install -m 0755 trivy /usr/local/bin/trivy
+          trivy --version
+
+      - name: Scan fs (vuln,secret,misconfig) — falha CRITICAL/HIGH
+        run: |
+          set -euo pipefail
+          trivy fs --scanners vuln,secret,misconfig \
+            --severity CRITICAL,HIGH --exit-code 1 \
+            --format json --output trivy-fs-report.json .
+
+      - name: SBOM CycloneDX (sempre)
+        if: always()
+        run: trivy fs --format cyclonedx --output sbom.cdx.json .
+
+      - name: Publicar relatório + SBOM (sempre)
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: trivy-fs-report
+          path: |
+            trivy-fs-report.json
+            sbom.cdx.json
           if-no-files-found: warn
           retention-days: 30
