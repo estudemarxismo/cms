@@ -10,7 +10,7 @@
  */
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { DatabaseSync } from 'node:sqlite';
-import { mkdtempSync, rmSync, existsSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, rmSync, existsSync, readdirSync, readFileSync, writeFileSync, mkdirSync, utimesSync, writeSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import {
@@ -18,6 +18,7 @@ import {
   buildS3PutRequest,
   sanitizeTimestamp,
   selectBackupsToPrune,
+  resolveConfig,
   resolveEncryptionKey,
   encryptBuffer,
   decryptBuffer,
@@ -193,6 +194,33 @@ describe('selectBackupsToPrune', () => {
   });
 });
 
+// ── Configuração da retenção (B2 do review backup-restore-r2) ───────────────
+
+describe('resolveConfig — retenção (B2)', () => {
+  const caught = (fn: () => unknown): (Error & { code?: string }) | null => {
+    try {
+      fn();
+      return null;
+    } catch (err) {
+      return err as Error & { code?: string };
+    }
+  };
+
+  it('rejeita dailyKeep + weeklyKeep === 0 (apagaria o snapshot recém-criado) com code config_invalid', () => {
+    const err = caught(() => resolveConfig({ BACKUP_RETENTION_DAILY: '0', BACKUP_RETENTION_WEEKLY: '0' }));
+    expect(err).not.toBeNull();
+    expect(err?.code).toBe('config_invalid');
+  });
+
+  it('aceita 0 diários desde que o tier semanal exista', () => {
+    const config = resolveConfig({ BACKUP_RETENTION_DAILY: '0', BACKUP_RETENTION_WEEKLY: '1' }) as {
+      dailyKeep: number;
+      weeklyKeep: number;
+    };
+    expect(config).toMatchObject({ dailyKeep: 0, weeklyKeep: 1 });
+  });
+});
+
 // ── Cifra ──────────────────────────────────────────────────────────────────
 
 describe('cifra AES-256-GCM', () => {
@@ -289,6 +317,8 @@ describe('backup → restore (banco descartável em tmp)', () => {
       r2: { endpoint: '', bucket: '', accessKeyId: '', secretAccessKey: '', prefix: 'backups' },
     });
     expect(result.encrypted).toBe(true);
+    // Nenhum `.plain`/`.ct`/`.tmp` sobrando ao lado do artefato (B5).
+    expect(readdirSync(out)).toEqual([result.file]);
 
     const artifact = path.join(out, result.file!);
     expect(isEncrypted(readFileSync(artifact))).toBe(true);
@@ -340,6 +370,76 @@ describe('backup → restore (banco descartável em tmp)', () => {
     expect(res.ok).toBe(false);
     expect(res.code).toBe('SOURCE_MISSING');
   });
+
+  it('falha no meio da escrita não cria destino parcial nem deixa .tmp (B3)', () => {
+    const artifact = path.join(dir, 'art-atomic.db');
+    writeFileSync(artifact, readFileSync(dbPath));
+    const dest = path.join(dir, 'restored-atomic', 'cms.db');
+    const res = restoreArtifact({
+      inPath: artifact,
+      outPath: dest,
+      key: null,
+      force: true,
+      // Injeção determinística de disco cheio: grava 16 bytes no `.tmp` e falha.
+      writeDeps: {
+        write: (fd: number, buf: Buffer) => {
+          writeSync(fd, buf.subarray(0, 16));
+          throw new Error('ENOSPC: no space left on device');
+        },
+      },
+    });
+    expect(res.ok).toBe(false);
+    expect(res.code).toBe('WRITE_FAILED');
+    expect(existsSync(dest)).toBe(false);
+    // Nada de `<dest>.tmp` órfão no diretório do destino.
+    expect(readdirSync(path.dirname(dest))).toEqual([]);
+  });
+
+  it('falha na escrita com destino pré-existente preserva o banco anterior, sem truncar (B3)', () => {
+    const artifact = path.join(dir, 'art-atomic2.db');
+    writeFileSync(artifact, readFileSync(dbPath));
+    const dest = path.join(dir, 'current.db');
+    writeFileSync(dest, 'banco-anterior-intacto');
+    const res = restoreArtifact({
+      inPath: artifact,
+      outPath: dest,
+      key: null,
+      force: true,
+      writeDeps: {
+        write: () => {
+          throw new Error('EIO: i/o error');
+        },
+      },
+    });
+    expect(res.ok).toBe(false);
+    expect(res.code).toBe('WRITE_FAILED');
+    // O caminho de recuperação nunca pode deixar `/data/cms.db` truncado.
+    expect(readFileSync(dest, 'utf8')).toBe('banco-anterior-intacto');
+  });
+
+  it('falha ao cifrar não deixa `.ct`/`.tmp`/`.plain` órfãos nem destino parcial (B5)', async () => {
+    const out = path.join(dir, 'backups-encrypt-fail');
+    // Colisão injetada: o nome final já existe como DIRETÓRIO ⇒ o `rename` atômico
+    // do fim falha (equivalente a ENOSPC/EACCES no fecho do artefato).
+    const finalPath = path.join(out, 'cms-backup-20260101T030000Z.db.enc');
+    mkdirSync(finalPath, { recursive: true });
+    const result = await runBackup(
+      {
+        dbPath,
+        backupDir: out,
+        dailyKeep: 14,
+        weeklyKeep: 4,
+        encryptionKey: Buffer.alloc(32, 4),
+        healthchecksUrl: null,
+        r2: { endpoint: '', bucket: '', accessKeyId: '', secretAccessKey: '', prefix: 'backups' },
+      },
+      { now: () => new Date('2026-01-01T03:00:00Z'), logger: () => {} },
+    );
+    expect(result.ok).toBe(false);
+    expect(result.code).toBe('ENCRYPT_FAILED');
+    const leftovers = readdirSync(out).filter((f) => /\.(ct|tmp|plain)$/.test(f));
+    expect(leftovers).toEqual([]);
+  });
 });
 
 // ── Camadas best-effort: R2 e Healthchecks (fetch injetado) ────────────────
@@ -378,6 +478,43 @@ describe('runBackup — camadas opcionais', () => {
     });
     expect(result.ok).toBe(true);
     expect(warn).toHaveBeenCalledWith('backup.upload_disabled', expect.anything());
+  });
+
+  it('a retenção nunca apaga o snapshot recém-criado (protect na produção) (B2)', async () => {
+    const backupDir = path.join(dir, 'backups');
+    mkdirSync(backupDir, { recursive: true });
+    // Snapshots existentes MAIS RECENTES que o `now` injetado: sem `protect`, a
+    // política (1 diário, 0 semanais) podaria justamente o arquivo recém-gerado.
+    for (const stamp of ['20261220T030000Z', '20261219T030000Z']) {
+      writeFileSync(path.join(backupDir, `cms-backup-${stamp}.db`), 'antigo');
+    }
+    const result = await runBackup(baseConfig({ dailyKeep: 1, weeklyKeep: 0 }), {
+      now: () => new Date('2026-01-01T03:00:00Z'),
+      fetchFn: vi.fn() as unknown as typeof fetch,
+      logger: () => {},
+    });
+    expect(result.ok).toBe(true);
+    expect(result.pruned).not.toContain(result.file);
+    expect(readdirSync(backupDir)).toContain(result.file);
+    expect(result.pruned).toContain('cms-backup-20261219T030000Z.db');
+  });
+
+  it('a retenção limpa temporários órfãos antigos e preserva os do ciclo corrente (B5)', async () => {
+    const backupDir = path.join(dir, 'backups');
+    mkdirSync(backupDir, { recursive: true });
+    const stale = path.join(backupDir, 'cms-backup-20261201T030000Z.db.enc.ct');
+    const fresh = path.join(backupDir, 'cms-backup-20261220T030000Z.db.enc.tmp');
+    writeFileSync(stale, 'orfao');
+    writeFileSync(fresh, 'em uso');
+    const twoHoursAgo = new Date(Date.now() - 2 * 60 * 60 * 1000);
+    utimesSync(stale, twoHoursAgo, twoHoursAgo);
+    const result = await runBackup(baseConfig(), {
+      fetchFn: vi.fn() as unknown as typeof fetch,
+      logger: () => {},
+    });
+    expect(result.ok).toBe(true);
+    expect(existsSync(stale)).toBe(false);
+    expect(existsSync(fresh)).toBe(true);
   });
 
   it('faz upload assinado quando R2 + chave estão configurados', async () => {
