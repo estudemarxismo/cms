@@ -125,8 +125,6 @@ function commitOptions(branchName: string, relativePath: string) {
     relativePath,
     fileContent: '---\ntermo: Teste\n---\n\nCorpo do verbete.\n',
     commitMessage: 'content(glossario): teste',
-    authorName: 'Pedro Webmaster',
-    authorEmail: 'pedro@estudemarxismo.test',
     runAstroCheck: true,
   };
 }

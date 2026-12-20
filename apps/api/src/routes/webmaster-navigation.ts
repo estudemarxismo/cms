@@ -5,7 +5,7 @@ import { recordAuditLog, withTransaction, type CmsDatabase } from '../db/client.
 import { navigationItems, navigationMenus, publishRequests } from '../db/schema.js';
 import { generateUuidV7 } from '../db/uuid.js';
 import type { GitHubPublisherClient, PullRequestResult } from '../git/github-app.js';
-import { approvalTraceLine, PUBLISH_COMMIT_IDENTITY } from '../git/publish-identity.js';
+import { PUBLISH_ATTRIBUTION_LINE } from '../git/publish-attribution.js';
 import {
   AstroCheckError,
   GitPushError,
@@ -181,8 +181,6 @@ export function createWebmasterNavigationRouter(options: WebmasterNavigationRout
         relativePath: NAVIGATION_MODULE_PATH,
         fileContent,
         commitMessage: `feat(site): atualiza cabecalho/menus via CMS (refs estudemarxismo/cms#12)`,
-        authorName: PUBLISH_COMMIT_IDENTITY.name,
-        authorEmail: PUBLISH_COMMIT_IDENTITY.email,
         runAstroCheck: options.runAstroCheck ?? true,
       }));
     } catch (error) {
@@ -201,7 +199,7 @@ export function createWebmasterNavigationRouter(options: WebmasterNavigationRout
         `- **Menu:** \`${menu.code}\``,
         `- **Arquivo:** \`${NAVIGATION_MODULE_PATH}\``,
         `- **Commit:** \`${commitSha.slice(0, 7)}\``,
-        approvalTraceLine('webmaster.navigation.pr_opened'),
+        PUBLISH_ATTRIBUTION_LINE,
         '',
         'Revise o preview do cabeçalho no CMS antes do merge.',
       ].join('\n'),
