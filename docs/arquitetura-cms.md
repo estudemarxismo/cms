@@ -803,6 +803,15 @@ apenas *cita* o MIA era classificável como acervo MIA).
   **responsável + data** (preservados em reconfirmações; limpos ao desmarcar), com
   `audit_logs` na ação `draft.copyright_reviewed`. Helpers puros:
   `resolveCopyrightAuditFields` e `normalizeFonteOrigemCms`.
+- **Atestação por papel (decisão D1 — `adr-0016` §7.1).** O carimbo
+  `copyright_reviewed_by` é ato do **papel de publicação**: `POST`/`PATCH /api/drafts`
+  respondem **`403 FORBIDDEN_COPYRIGHT_REVIEW`** quando um `escritor` tenta levar
+  `revisao_direitos_autorais` de `false` para `true` (`canAttestCopyrightReview` em
+  `routes/drafts.ts`). O `escritor` continua declarando origem/créditos e salvando o
+  rascunho; um rascunho **já atestado** por revisor/webmaster segue editável sem
+  sobrescrever o carimbo (B12). Na UI, o checkbox fica somente leitura para o autor,
+  com o aviso de que a confirmação é de revisor/webmaster. Testes:
+  `apps/api/tests/copyright-audit.test.ts` (matriz por papel).
 - **Regras de schema (pacote `@estudemarxismo/shared`).** O enum `FONTES_ORIGEM`, o
   campo `fonte_origem`, a exigência de créditos (tradutores/transcritores) quando
   **MIA + CC BY-SA 4.0** e a regra **`obra_terceiros: true → tipo: 'guia'`** vivem no

@@ -180,12 +180,28 @@ describe('Fase 1.3 & 1.4 — Clone Git local, validação Zod, GitHub App e aber
           status: 'publicado',
           licenca: 'CC BY-SA 4.0',
           fonte_nome: 'Redação Estude Marxismo',
-          revisao_direitos_autorais: true,
+          // D1 (ADR-0016 §7.1): o escritor não atesta direitos; o webmaster
+          // carimba a revisão antes do publish (PATCH abaixo).
+          revisao_direitos_autorais: false,
         },
         bodyMdx: 'A mais-valia expressa a diferença entre o valor produzido e o valor da força de trabalho.',
       });
       expect(createDraftRes.status).toBe(201);
       const { draft } = (await createDraftRes.json()) as { draft: Draft };
+
+      // 4.1. Webmaster atesta a revisão de direitos autorais (D1 — ADR-0016 §7.1)
+      const attestRes = await req(`/api/drafts/${draft.id}`, TEST_EMAILS.webmaster, 'PATCH', {
+        payload: {
+          termo: 'Mais-valia',
+          definicao_curta: 'Valor excedente produzido pela força de trabalho e apropriado pelo capital.',
+          categoria_principal: 'economia-politica',
+          status: 'publicado',
+          licenca: 'CC BY-SA 4.0',
+          fonte_nome: 'Redação Estude Marxismo',
+          revisao_direitos_autorais: true,
+        },
+      });
+      expect(attestRes.status).toBe(200);
 
       // Escritor não pode publicar PR (403)
       expect(
@@ -208,7 +224,7 @@ describe('Fase 1.3 & 1.4 — Clone Git local, validação Zod, GitHub App e aber
         `/api/drafts/${draft.id}/publish`,
         TEST_EMAILS.webmaster,
         'POST',
-        { expectedVersion: 1 },
+        { expectedVersion: 2 },
       );
       expect(pubRes.status).toBe(200);
       const pubJson = (await pubRes.json()) as {

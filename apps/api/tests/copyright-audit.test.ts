@@ -467,3 +467,207 @@ describe('Issue #52 — regras de contrato aplicadas no publish (serializeConten
     expect(validated.obra_terceiros).toBe(true);
   });
 });
+
+describe('Issue #52 / D1 — atestação da revisão de direitos por papel (ADR-0016 §7.1)', () => {
+  const ESCRITOR = 'escritor@estudemarxismo.test';
+  const REVISOR = 'revisor@estudemarxismo.test';
+
+  /** Cria os atores não-webmaster do cenário (a rota exige webmaster). */
+  async function seedActors(req: ReturnType<typeof setupApp>['req']): Promise<void> {
+    for (const body of [
+      { email: ESCRITOR, name: 'Escritor Um', role: 'escritor' },
+      { email: REVISOR, name: 'Revisor Chefe', role: 'revisor' },
+    ]) {
+      const res = await req('/api/users', { method: 'POST', body });
+      expect(res.status).toBe(201);
+    }
+  }
+
+  /** `POST /api/drafts` de um glossário mínimo, assinado por `as`. */
+  async function postGlossario(
+    req: ReturnType<typeof setupApp>['req'],
+    as: string,
+    payload: Record<string, unknown>,
+  ): Promise<Response> {
+    return req('/api/drafts', {
+      method: 'POST',
+      as,
+      body: {
+        targetType: 'glossario',
+        slug: 'mais-valia',
+        title: 'Mais-valia',
+        bodyMdx: '## Definição\nValor excedente apropriado pelo capital.',
+        payload: {
+          categoria_principal: 'economia-politica',
+          licenca: 'CC BY-SA 4.0',
+          fonte_nome: 'Autoral — Estude Marxismo',
+          fonte_origem: 'autoral',
+          ...payload,
+        },
+      },
+    });
+  }
+
+  it('escritor não cria rascunho já atestado (403) e nada é persistido', async () => {
+    const { db, close, req } = setupApp();
+    try {
+      await seedActors(req);
+      const res = await postGlossario(req, ESCRITOR, { revisao_direitos_autorais: true });
+      expect(res.status).toBe(403);
+      expect(((await res.json()) as { error: string }).error).toBe('FORBIDDEN_COPYRIGHT_REVIEW');
+
+      const revisions = await db.select().from(contentRevisions).all();
+      expect(revisions).toHaveLength(0);
+    } finally {
+      close();
+    }
+  });
+
+  it('escritor não transiciona false→true no próprio rascunho (403) e o carimbo fica nulo', async () => {
+    const { db, close, req } = setupApp();
+    try {
+      await seedActors(req);
+      const created = await postGlossario(req, ESCRITOR, { revisao_direitos_autorais: false });
+      expect(created.status).toBe(201);
+      const { draft } = (await created.json()) as { draft: Draft };
+
+      const patch = await req(`/api/drafts/${draft.id}`, {
+        method: 'PATCH',
+        as: ESCRITOR,
+        body: {
+          payload: {
+            licenca: 'CC BY-SA 4.0',
+            fonte_nome: 'Autoral — Estude Marxismo',
+            fonte_origem: 'autoral',
+            revisao_direitos_autorais: true,
+          },
+        },
+      });
+      expect(patch.status).toBe(403);
+      expect(((await patch.json()) as { error: string }).error).toBe('FORBIDDEN_COPYRIGHT_REVIEW');
+
+      const row = (
+        await db.select().from(contentRevisions).where(eq(contentRevisions.id, draft.id)).get()
+      )!;
+      expect(row.copyrightReviewed).toBe(false);
+      expect(row.copyrightReviewedBy).toBeNull();
+      expect(row.copyrightReviewedAt).toBeNull();
+
+      const logs = await db
+        .select()
+        .from(auditLogs)
+        .where(and(eq(auditLogs.entityId, draft.id), eq(auditLogs.action, COPYRIGHT_REVIEWED_ACTION)))
+        .all();
+      expect(logs).toHaveLength(0);
+    } finally {
+      close();
+    }
+  });
+
+  it('escritor continua salvando o rascunho com o campo desmarcado (fluxo do autor intacto)', async () => {
+    const { close, req } = setupApp();
+    try {
+      await seedActors(req);
+      const created = await postGlossario(req, ESCRITOR, { revisao_direitos_autorais: false });
+      expect(created.status).toBe(201);
+      const { draft } = (await created.json()) as { draft: Draft };
+
+      const patch = await req(`/api/drafts/${draft.id}`, {
+        method: 'PATCH',
+        as: ESCRITOR,
+        body: {
+          payload: {
+            licenca: 'CC BY-SA 4.0',
+            fonte_nome: 'Autoral — Estude Marxismo',
+            fonte_origem: 'autoral',
+            revisao_direitos_autorais: false,
+          },
+        },
+      });
+      expect(patch.status).toBe(200);
+    } finally {
+      close();
+    }
+  });
+
+  it('revisor atesta a transição false→true e o carimbo é o dele', async () => {
+    const { db, close, req } = setupApp();
+    try {
+      await seedActors(req);
+      const created = await postGlossario(req, ESCRITOR, { revisao_direitos_autorais: false });
+      expect(created.status).toBe(201);
+      const { draft } = (await created.json()) as { draft: Draft };
+
+      const patch = await req(`/api/drafts/${draft.id}`, {
+        method: 'PATCH',
+        as: REVISOR,
+        body: {
+          payload: {
+            licenca: 'CC BY-SA 4.0',
+            fonte_nome: 'Autoral — Estude Marxismo',
+            fonte_origem: 'autoral',
+            revisao_direitos_autorais: true,
+          },
+        },
+      });
+      expect(patch.status).toBe(200);
+
+      const revisor = (await db.select().from(users).where(eq(users.email, REVISOR)).get())!;
+      const row = (
+        await db.select().from(contentRevisions).where(eq(contentRevisions.id, draft.id)).get()
+      )!;
+      expect(row.copyrightReviewed).toBe(true);
+      expect(row.copyrightReviewedBy).toBe(revisor.id);
+      expect(row.copyrightReviewedAt).toBeTruthy();
+    } finally {
+      close();
+    }
+  });
+
+  it('escritor salva rascunho já atestado por revisor sem sobrescrever o carimbo (B12)', async () => {
+    const { db, close, req } = setupApp();
+    try {
+      await seedActors(req);
+      const created = await postGlossario(req, ESCRITOR, { revisao_direitos_autorais: false });
+      expect(created.status).toBe(201);
+      const { draft } = (await created.json()) as { draft: Draft };
+
+      const atestado = await req(`/api/drafts/${draft.id}`, {
+        method: 'PATCH',
+        as: REVISOR,
+        body: {
+          payload: {
+            licenca: 'CC BY-SA 4.0',
+            fonte_nome: 'Autoral — Estude Marxismo',
+            fonte_origem: 'autoral',
+            revisao_direitos_autorais: true,
+          },
+        },
+      });
+      expect(atestado.status).toBe(200);
+      const revisor = (await db.select().from(users).where(eq(users.email, REVISOR)).get())!;
+
+      const patch = await req(`/api/drafts/${draft.id}`, {
+        method: 'PATCH',
+        as: ESCRITOR,
+        body: {
+          payload: {
+            licenca: 'CC BY-SA 4.0',
+            fonte_nome: 'Autoral — Estude Marxismo',
+            fonte_origem: 'autoral',
+            revisao_direitos_autorais: true,
+          },
+        },
+      });
+      expect(patch.status).toBe(200);
+
+      const row = (
+        await db.select().from(contentRevisions).where(eq(contentRevisions.id, draft.id)).get()
+      )!;
+      expect(row.copyrightReviewed).toBe(true);
+      expect(row.copyrightReviewedBy).toBe(revisor.id);
+    } finally {
+      close();
+    }
+  });
+});

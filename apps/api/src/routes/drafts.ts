@@ -13,6 +13,7 @@ import {
   type DraftHistoryEvent,
   type EditorialStatus,
   type ReviewComment,
+  type UserRole,
 } from '@estudemarxismo/shared';
 import { recordAuditLog, withTransaction, type CmsDatabase } from '../db/client.js';
 import {
@@ -54,6 +55,29 @@ const OPEN_WORKFLOW_STATUSES = ['draft', 'in_review', 'changes_requested', 'pr_o
 
 /** Ação de auditoria registrada quando a revisão de direitos autorais é confirmada (Issue #52). */
 export const COPYRIGHT_REVIEWED_ACTION = 'draft.copyright_reviewed';
+
+/**
+ * Papéis que podem **atestar** a revisão de direitos autorais (Issue #52 / D1 —
+ * ADR-0016 §7.1). O `escritor` declara a proveniência (`fonte_origem`, créditos,
+ * `obra_terceiros`), mas não carimba `copyright_reviewed_by` com o próprio nome:
+ * a atestação é ato de quem revisa e publica (`revisor`/`webmaster` — ver
+ * `publish.ts`, `requireRole('revisor', 'webmaster')`). Sem isso, o autor
+ * assinaria a revisão da própria obra e o campo atestaria a si mesmo.
+ *
+ * @param role Papel do usuário autenticado (`USER_ROLES`).
+ * @returns `true` quando o papel pode carimbar a revisão de direitos.
+ * @example
+ * canAttestCopyrightReview('webmaster'); // true
+ * canAttestCopyrightReview('escritor'); // false
+ */
+export function canAttestCopyrightReview(role: UserRole): boolean {
+  return role === 'revisor' || role === 'webmaster';
+}
+
+/** Motivo padrão do 403 de atestação de direitos (contrato estável para a UI). */
+const COPYRIGHT_REVIEW_FORBIDDEN_MESSAGE =
+  'A revisão de direitos autorais só pode ser confirmada por revisor ou webmaster. ' +
+  'Deixe o campo desmarcado: quem revisa o rascunho confirma os direitos antes da publicação.';
 
 /**
  * Calcula os campos auditáveis da revisão de direitos autorais a partir do payload
@@ -263,6 +287,16 @@ export function createDraftsRouter(db: CmsDatabase) {
 
     const now = new Date().toISOString();
     const payload = parsed.data.payload;
+
+    // Issue #52 / D1 (ADR-0016 §7.1) — o carimbo de revisão de direitos nasce com
+    // o papel de publicação. `escritor` pode declarar a origem/créditos, mas não
+    // atestar a revisão em nome próprio (auto-declaração sem segundo revisor).
+    if (payload.revisao_direitos_autorais === true && !canAttestCopyrightReview(user.role)) {
+      return c.json(
+        { error: 'FORBIDDEN_COPYRIGHT_REVIEW', message: COPYRIGHT_REVIEW_FORBIDDEN_MESSAGE },
+        403,
+      );
+    }
 
     if (isContentType(parsed.data.targetType)) {
       const contentType: ContentType = parsed.data.targetType;
@@ -800,6 +834,21 @@ export function createDraftsRouter(db: CmsDatabase) {
       const mergedPayload = parsed.data.payload ?? current.payload;
       const nextBodyMdx = parsed.data.bodyMdx ?? record.revision.bodyMdx;
       const nextTitle = parsed.data.title ?? record.revision.title;
+
+      // Issue #52 / D1 (ADR-0016 §7.1) — guarda de papel na TRANSIÇÃO
+      // `false → true` do carimbo de direitos. Um `escritor` continua podendo
+      // salvar um rascunho já atestado por revisor/webmaster (o carimbo é
+      // preservado — B12), mas não pode criar a atestação em nome próprio.
+      if (
+        mergedPayload.revisao_direitos_autorais === true &&
+        !record.revision.copyrightReviewed &&
+        !canAttestCopyrightReview(user.role)
+      ) {
+        return c.json(
+          { error: 'FORBIDDEN_COPYRIGHT_REVIEW', message: COPYRIGHT_REVIEW_FORBIDDEN_MESSAGE },
+          403,
+        );
+      }
 
       // Etapa 0.3 (#38) — validações SOMENTE-LEITURA (slug em conflito, template
       // incompatível) acontecem ANTES do BEGIN para que um 4xx não deixe escrita
