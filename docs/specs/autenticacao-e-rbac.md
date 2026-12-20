@@ -60,6 +60,8 @@ data: 20/12/2026
 | `GET /api/me` — `MeResponse` | `{ user: User, permissions: RolePermissions }` | `user.role`, `user.active`, `permissions.can*` | `permissions` = `ROLE_PERMISSIONS[user.role]` (`apps/api/src/app.ts:251-253`); nunca devolve token nem dado de outro usuário |
 | `GET /api/auth/config` — `AuthConfigResponse` | `{ mode: 'cloudflare' \| 'development', logoutUrl: string, devUsers?: [...] }` | `mode`, `logoutUrl` | em produção **não** lista colaboradores (`apps/api/src/app.ts:159-164`) |
 | Cookie `cms_dev_email` | `Set-Cookie: cms_dev_email=<email>; Path=/; HttpOnly; SameSite=Lax` | — | **só** no ramo `development` (`apps/api/src/app.ts:247-250`) |
+| `GET /api/audit-logs` — `AuditLog[]` | `{ logs: AuditLog[] }` (`AuditLogSchema` do `@estudemarxismo/shared` 1.3.0) | `id`, `actorId`, `actorEmail`, `action`, `entityType`, `entityId`, `metadata`, `createdAt` | **exclusivamente `webmaster`** (R11); `revisor`/`escritor` ⇒ `403 FORBIDDEN_ROLE` (`apps/api/src/routes/audit.ts:44`) |
+| `GET /api/drafts/:id/history` e `GET /api/pages/:id/history` — `DraftHistoryEvent[]` | `{ draft, events }` / `{ page, events }` | `actorId`, `actorName`, `actorEmail`, `kind`, `action`, `createdAt` | `actorEmail` só é preenchido para `webmaster`; nos demais papéis vem `""` e a linha do tempo fica intacta (R12 — `apps/api/src/auth/actor-visibility.ts`) |
 | Contexto `c.set('user', ...)` | `User` do contrato compartilhado (`mapUserRow`) | `id`, `email`, `role`, `active` | consumido por handlers e `requireRole` (`apps/api/src/auth/middleware.ts:164,176-190`) |
 
 ### 2.3 Erros padronizados
@@ -92,7 +94,8 @@ Formato do corpo: `{ "error": "<CODE>", "message": "<pt-BR amigável>" }` (o `@s
 | R8 | O login dev só existe com `NODE_ENV=development` **e** `DEV_AUTH_EMAIL`; produção com `DEV_AUTH_EMAIL` ou `E2E_MOCK_GITHUB=1` **não sobe** (`exit(1)`). | impede backdoor de autenticação e stub de GitHub em produção. | `apps/api/src/app.ts:155-156`; `apps/api/src/config/boot-guard.ts:51-71,91-103`; `apps/api/src/index.ts:55` |
 | R9 | No front, `401` ou `403` com `USER_INACTIVE`/`USER_NOT_PROVISIONED` limpam a sessão e redirecionam para `/login`; `403 FORBIDDEN_ROLE` **não** derruba a sessão. | sessão inválida ≠ falta de permissão pontual. | `apps/web/src/lib/api.ts:131-160,180`; `apps/web/src/App.tsx:302-315` |
 | R10 | Sem sessão válida o painel não renderiza conteúdo interno (só a tela de login). | requisito do `#35` (nenhum conteúdo sem sessão). | `apps/web/src/App.tsx:778-782` |
-| R11 | Toda ação administrativa grava `audit_logs`, que é append-only por trigger no banco. | responsabilização (R do STRIDE). | `apps/api/src/db/migrations/0006_immutable_audit_tables.ts:28-49` |
+| R11 | Toda ação administrativa grava `audit_logs`, que é append-only por trigger no banco. **A leitura da trilha (`GET /api/audit-logs`) é exclusiva do `webmaster`** — `revisor` e `escritor` recebem `403 FORBIDDEN_ROLE`. | responsabilização (R do STRIDE) **sem** expor PII de colegas a papel de conteúdo: a trilha não é insumo de revisão de texto (menor privilégio). | `apps/api/src/db/migrations/0006_immutable_audit_tables.ts:28-49`; `apps/api/src/routes/audit.ts:44`; teste `apps/api/tests/audit-pii-scope.test.ts` |
+| R12 | As respostas de histórico (`/api/drafts/:id/history`, `/api/pages/:id/history`) devolvem o **e-mail do ator apenas ao `webmaster`**; para `revisor`/`escritor` o campo vem vazio (`""`) e `actorName`/`kind`/`action`/`createdAt` permanecem idênticos. | minimização (LGPD art. 6º, III): o e-mail é excedente para quem revisa o texto; o nome basta para atribuir a ação. | `apps/api/src/auth/actor-visibility.ts` (`resolveHistoryActor`); `apps/api/src/routes/drafts.ts` e `pages.ts` (rota `:id/history`); teste `apps/api/tests/audit-pii-scope.test.ts` |
 
 ### 3.2 Performance
 
@@ -188,6 +191,7 @@ sequenceDiagram
 - [ ] Sem sessão válida, o painel renderiza apenas a tela de login — nenhum conteúdo interno (R10).
 - [ ] Log de erro autenticado não contém e-mail em claro (usar `maskEmail`) e o `path` não carrega query string (I).
 - [ ] `audit_logs` rejeita `UPDATE`/`DELETE` por trigger (R).
+- [ ] `GET /api/audit-logs`: `200` para `webmaster` e `403 FORBIDDEN_ROLE` para `revisor`/`escritor`; histórico de rascunho/página mantém a linha do tempo e só devolve `actorEmail` ao `webmaster` (R11/R12).
 
 ## 9. Premissas, ambiguidades e decisões abertas
 
@@ -199,6 +203,7 @@ sequenceDiagram
 | D1 | Aberta | **Sem rate limiting na aplicação**: a contenção de força bruta/DoS depende do edge. Vale um limite por IP/rota no CMS? | PO — GATE 1 da próxima feature de hardening |
 | D2 | Aberta | **2FA da org GitHub desligada** e org sem branch protection (plano `free`): a conta do dono é a fronteira real do repo. | `@infra` (plano v2, Onda 3/4 — achado C9) |
 | D3 | Aberta | O cookie de dev não é `Secure` (correto em `http://localhost`, inválido se algum dia rodar em HTTPS com `NODE_ENV=development`). | `@arq` — aceito; o guard de boot cobre produção. |
+| D4 | Decidida | **Quem lê a trilha de auditoria?** O código liberava `revisor` na trilha completa (com `actor_email_snapshot` e `metadata` de `user.*`) — PII de colegas para um papel de conteúdo; a alternativa era manter o acesso e filtrar o payload por papel. | **`webmaster`-only** (R11), por menor privilégio: nenhum consumidor na UI (`apps/web` não chama `/api/audit-logs`), o `revisor` revisa pelo rascunho/diff e um payload condicional por papel seria superfície nova sem demanda. Registro nesta spec (o ADR-0013 trata de autenticação/RBAC, não de auditoria) — `t_d4e07626`. |
 | O1 | Observação | Em `cloudflare-access.ts:79-82` os dois ramos do ternário chamam `jwtVerify` de forma idêntica (a distinção `keySource` função × chave é resolvida pelo próprio `jose`). Não muda comportamento; simplificável na próxima passagem pelo arquivo. | `@dev` — cosmético |
 
 ## 10. Histórico
@@ -206,3 +211,4 @@ sequenceDiagram
 | Data | Status | Evento | Ref |
 | :--- | :--- | :--- | :--- |
 | 20/12/2026 | implementado | Retro-spec criada pelo `@arq` (Onda 2, lote 1) a partir do código em produção; `risco_efetivo: alto` inferido da triagem (`auth: true`, `pii_menor: true`) e do ADR-0013 | `t_ed1af117` |
+| 20/12/2026 | implementado | **A3/L1 (reviews de auth e LGPD):** `GET /api/audit-logs` restrito a `webmaster`; histórico de rascunho/página deixa de devolver `actorEmail` a papéis de conteúdo (R11/R12, D4) | `t_d4e07626` |

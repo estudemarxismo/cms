@@ -56,6 +56,7 @@ CMS estiver em beta — ver
 ### Security
 
 <!-- Correções de vulnerabilidade / endurecimento. -->
+- **PII de ator fora do alcance de papéis de conteúdo — trilha de auditoria `webmaster`-only e histórico sem e-mail (achado A3/L1 dos reviews de auth e LGPD, `t_d4e07626`):** `GET /api/audit-logs` passou a exigir `webmaster` (`revisor`/`escritor` ⇒ `403 FORBIDDEN_ROLE`); antes, um `revisor` lia a trilha completa com `actor_email_snapshot` e `metadata` de mutações (`user.created` inclusive). `GET /api/drafts/:id/history` e `GET /api/pages/:id/history` deixam de devolver `actorEmail` a papéis de conteúdo (`resolveHistoryActor` em `apps/api/src/auth/actor-visibility.ts`): o campo vem `""` e a linha do tempo (`actorName`/`kind`/`action`/`createdAt`) fica intacta. Decisão registrada na spec `autenticacao-e-rbac` (R11/R12, D4) e em `docs/arquitetura-cms.md`. Testes: `apps/api/tests/audit-pii-scope.test.ts`.
 
 ---
 
