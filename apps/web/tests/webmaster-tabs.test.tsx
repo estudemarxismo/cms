@@ -162,10 +162,14 @@ describe('Issue #153 — Área do Webmaster em abas', () => {
       fireEvent.click(screen.getByRole('tab', { name: 'Rodapé' }));
       expect(footerTabpanel.hidden).toBe(false);
       const retry = within(footerTabpanel).getByRole('button', { name: 'Tentar de novo' });
+      retry.focus();
+      expect(retry).toHaveFocus();
       failFooterChunk = false;
       fireEvent.click(retry);
       await within(footerTabpanel).findByTestId('webmaster-footer-panel', {}, { timeout: 5000 });
       expect(within(footerTabpanel).queryByRole('alert')).not.toBeInTheDocument();
+      // R2-1: o botão sai do DOM no retry; o foco não pode cair em body — vai para o tabpanel.
+      expect(footerTabpanel).toHaveFocus();
     } finally {
       // Mesmo se o caso falhar, os demais testes do arquivo voltam a carregar o painel real.
       failFooterChunk = false;
