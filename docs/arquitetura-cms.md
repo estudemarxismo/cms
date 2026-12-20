@@ -659,10 +659,11 @@ continua reprovando a mesma asserção, apenas após 5 s.
 ### Base da imagem de produção e CVEs de infraestrutura (card `t_7a1b3ad3`)
 
 A imagem de produção é `FROM node:24-alpine` (buildada pelo Coolify, fora do CI). O
-scan de imagem (`trivy image`, workflow `trivy-image.yml` que entra com o PR #143)
+scan de imagem (`trivy image`, workflow `trivy-image.yml`, na `main` desde o PR #143)
 **bloqueia em CRITICAL** e apenas **reporta** HIGH. Estado medido em 20/12/2026 na tag
-vigente (`node:24-alpine`, publicada pelo upstream em 16/12/2026): **0 CRITICAL ·
-25 HIGH · 12 MEDIUM · 3 LOW**.
+vigente (`node:24-alpine`, publicada pelo upstream em 16/12/2026, digest
+`sha256:deb5d667…`): **0 CRITICAL · 25 HIGH · 12 MEDIUM · 3 LOW** — reproduzido de forma
+independente pelo dispatch do próprio gate (card `t_ff7aa920`, run `50630036549`).
 
 | Grupo | Pacote (versão) | Correção | Ação |
 | :--- | :--- | :--- | :--- |
@@ -675,7 +676,13 @@ Na imagem **buildada com esta configuração** (20/12/2026: `docker build` do re
 8.0.0, 1 em 8.0.2 e só 1 em 7.5.24) vivem no npm que a imagem do Node embute. Tanto o
 npm **11.21.3** (o da imagem) quanto o **12.2.3** (último) declaram `tar: ^7.5.22`, então
 o conserto depende de o npm adotar `tar` 8 — a única que cabe no range (7.5.24) volta
-quando o npm republicar com a árvore de dependências atualizada. **Remover o npm do runtime não é
+quando o npm republicar com a árvore de dependências atualizada. **Medido no card
+`t_ff7aa920`: subir o npm não fecha nenhuma CVE** — `npm install -g npm@12.2.3` sobre a
+base deixa o `tar` vendorizado em `7.5.22` e o scan em **22 HIGH** (o npm embute a
+própria árvore — `bundledDependencies` — e não re-resolve o range; numa resolução fresca
+`tar@^7.5.22` daria `7.5.24`). Forçar o `tar` para `7.5.24` dentro do npm fecharia apenas
+`CVE-2026-140242` (22 → 21 HIGH) e **não se aplica**: mexe no interior do pacote
+vendorizado e quebra a cada rebuild da base. **Remover o npm do runtime não é
 opção**: o motor de publicação roda `npm ci` e `astro check` **dentro do container** no
 cache de deps do site (`apps/api/src/git/site-repo.ts`). Risco residual limitado: o
 `npm ci` instala a partir do `package-lock.json` do site (versões + `integrity`
@@ -683,9 +690,23 @@ fixados) e o processo roda como usuário não-root `node`.
 
 **Quando reavaliar.** (a) Reconstrução upstream da `node:24-alpine`: o `apk upgrade`
 vira no-op e pode ser removido. (b) npm adotando `tar` 8: os HIGH de imagem vão a 0.
-(c) Dispatch manual do `trivy-image.yml` depois do merge do PR #143 (o workflow ainda
-não está na `main`). Até lá o gate noturno reporta HIGH sem bloquear, por decisão
-registrada neste parágrafo. Os dois follow-ups nasceram deste card: `t_ff7aa920` (@infra — dispatch do workflow, rebuild no Coolify, monitorar `tar`/npm e `node:26-alpine`) e `t_7cedacd1` (@dev — bump major do `@hono/node-server`).
+(c) Gate noturno: o dispatch manual foi feito no card `t_ff7aa920` (run
+[`50630036549`](https://github.com/estudemarxismo/cms/actions/runs/50630036549), verde,
+Trivy 0.77.0) e reportou **0 CRITICAL · 25 HIGH · 12 MEDIUM · 3 LOW** no proxy
+`node:24-alpine` — idêntico ao baseline acima, o que confirma o determinismo do scan e
+que a base publicada em 16/12/2026 segue vigente (`docker pull` não traz versão nova; o
+`apk upgrade` continua necessário). `node:26-alpine` foi medido como alternativa e tem o
+mesmo perfil (0/25/12/3 cru; 0/22/6/0 após `apk upgrade` + `git`), então não vale trocar
+de base por CVE. O gate (`cron 0 6 * * *`) segue **reportando** HIGH sem bloquear, por
+decisão registrada neste parágrafo. Os dois follow-ups nasceram deste card: `t_ff7aa920`
+(@infra — dispatch do workflow, rebuild no Coolify, monitorar `tar`/npm e
+`node:26-alpine`) e `t_7cedacd1` (@dev — bump major do `@hono/node-server`).
+
+**Estado em produção (20/12/2026).** A versão `0.12.0` (commit `43a1e23`, o mesmo que
+traz o `apk upgrade`) está implantada e o `GET /api/health` responde `version: 0.12.0`
+com todos os checks verdes. A leitura direta do `busybox` **dentro** do container de
+produção exige acesso ao host/Coolify (pendência do PO, card `t_ff7aa920`): enquanto ela
+não existir, o `apk upgrade` permanece como única garantia das correções r10–r13.
 
 ---
 
