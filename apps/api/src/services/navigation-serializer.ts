@@ -1,4 +1,4 @@
-import { isExternalHref, normalizeAndValidateInternal } from './site-routes.js';
+import { classifyHref, HREF_POLICY_MESSAGE, normalizeAndValidateInternal } from './site-routes.js';
 
 /**
  * Serializador **seguro** entre o modelo de navegação do CMS
@@ -73,7 +73,7 @@ export function buildNavigationTree(rows: readonly NavigationItemRow[]): Navigat
       kind: row.itemKind as 'link' | 'group' | 'cta',
       label: row.label.trim(),
       href: (row.href ?? '').trim(),
-      isExternal: row.isExternal || isExternalHref(row.href ?? ''),
+      isExternal: row.isExternal || classifyHref(row.href ?? '') === 'external',
       children: [],
     });
   }
@@ -102,7 +102,14 @@ function validateHref(node: NavNode, path: string): NavigationValidationError | 
   if (node.href === '') {
     return { path, message: `O item "${node.label || path}" não tem destino (href).` };
   }
-  if (isExternalHref(node.href)) return null;
+  const target = classifyHref(node.href);
+  if (target === null) {
+    return {
+      path,
+      message: `O destino "${node.href}" de "${node.label}" não é permitido. ${HREF_POLICY_MESSAGE}`,
+    };
+  }
+  if (target !== 'internal') return null;
   const normalized = normalizeAndValidateInternal(node.href);
   if (normalized === null) {
     return {
@@ -143,6 +150,8 @@ function validateNode(
  * Valida a árvore de navegação completa. Regras:
  *
  * - todo item tem rótulo e destino (`href`);
+ * - o destino respeita a allowlist de esquema (`https:`, `http:`, `mailto:`,
+ *   `tel:`, caminho interno `/…` e âncora `#…`);
  * - links internos (começam com `/`) resolvem para rotas do portal;
  * - o CTA principal existe e é único;
  * - no máximo **um nível** de submenu.

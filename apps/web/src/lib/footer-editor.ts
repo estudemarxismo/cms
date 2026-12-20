@@ -8,7 +8,13 @@
  * continua sendo a API + o PR do site). O registro de rotas internas é o mesmo
  * espelho usado pelo editor de cabeçalho (`navigation-editor.ts`).
  */
-import { isExternalHref, isValidInternalRoute, type NavigationItemDto } from './navigation-editor.js';
+import {
+  HREF_POLICY_MESSAGE,
+  classifyHref,
+  isExternalHref,
+  isValidInternalRoute,
+  type NavigationItemDto,
+} from './navigation-editor.js';
 
 /** Código do menu de colunas do rodapé semeado (`navigation_menus.code`). */
 export const FOOTER_MENU_CODE = 'footer_columns';
@@ -213,7 +219,15 @@ export function validateFooterPreview(preview: FooterPreview): FooterIssue[] {
         });
         return;
       }
-      if (!link.isExternal && !isValidInternalRoute(link.href)) {
+      const target = classifyHref(link.href);
+      if (target === null) {
+        issues.push({
+          path: `${linkPath}.href`,
+          message: `O destino "${link.href}" do link "${link.label}" não é permitido. ${HREF_POLICY_MESSAGE}`,
+        });
+        return;
+      }
+      if (target === 'internal' && !isValidInternalRoute(link.href)) {
         issues.push({
           path: `${linkPath}.href`,
           message: `O link interno "${link.href}" de "${link.label}" não corresponde a nenhuma rota do portal.`,

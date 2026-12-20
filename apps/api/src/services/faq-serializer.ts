@@ -1,4 +1,4 @@
-import { isExternalHref, normalizeAndValidateInternal } from './site-routes.js';
+import { classifyHref, HREF_POLICY_MESSAGE, normalizeAndValidateInternal } from './site-routes.js';
 
 /**
  * Serializador **seguro** entre o modelo do FAQ no CMS (`faq_groups`/`faq_items`)
@@ -8,8 +8,9 @@ import { isExternalHref, normalizeAndValidateInternal } from './site-routes.js';
  * - `buildFaqStructure` agrupa os itens visíveis de cada grupo (ordem por
  *   `position`) e descarta grupos vazios;
  * - `validateFaqStructure` valida títulos/eyebrows, a consistência dos itens
- *   (pergunta/resposta não vazias e o par rótulo↔destino) e os links internos
- *   (contra o registro de rotas do portal do `site`);
+ *   (pergunta/resposta não vazias e o par rótulo↔destino), o destino contra a
+ *   allowlist de esquema do portal e os links internos (contra o registro de
+ *   rotas do portal do `site`);
  * - `serializeFaqModule` gera o **texto do arquivo** de forma determinística,
  *   com um preâmbulo fixo (tipos) que reproduz o contrato consumido por
  *   `src/pages/estudantes/faq/index.astro`.
@@ -120,7 +121,11 @@ export function buildFaqStructure(
 
 /** Valida o href de um link de aprofundamento; devolve a mensagem ou `null`. */
 function validateHref(href: string, question: string): string | null {
-  if (isExternalHref(href)) return null;
+  const target = classifyHref(href);
+  if (target === null) {
+    return `O destino "${href}" da pergunta "${question}" não é permitido. ${HREF_POLICY_MESSAGE}`;
+  }
+  if (target !== 'internal') return null;
   if (normalizeAndValidateInternal(href) === null) {
     return `O link interno "${href}" da pergunta "${question}" não corresponde a nenhuma rota do portal.`;
   }

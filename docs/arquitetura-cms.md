@@ -630,6 +630,30 @@ Pular pontualmente com `git commit --no-verify` ou `HUSKY=0`. O hook gerado em `
 3. **Categorias e Metadados:** gestão de `CATEGORY_META`, descrições e cores/tokens semânticos.
 4. **FAQ e Páginas Institucionais:** editor estruturado para perguntas frequentes (`/estudantes/faq/`) e blocos editáveis de `/sobre/` e `/apoie/`.
 
+#### Allowlist de esquema dos hrefs da estrutura (achado W3 do review `webmaster-endpoints-review`)
+
+Cabeçalho, rodapé e FAQ publicam destinos que o portal renderiza **crus** em
+`<a href={item.href}>` (`SiteHeader.astro`, `SiteFooter.astro` e
+`pages/estudantes/faq/index.astro`). Um `javascript:`/`data:` publicado ali é
+**XSS armazenado clicável**, então o destino passa por uma allowlist fechada —
+`https://`, `http://`, `mailto:`, `tel:`, caminho interno (`/…`) e âncora (`#…`):
+
+| Camada | Onde | Efeito |
+| :--- | :--- | :--- |
+| Política | `classifyHref`/`isAllowedHref` (`apps/api/src/services/site-routes.ts`) | Classifica em `internal`/`anchor`/`external` e devolve `null` fora da allowlist — inclui URL protocol-relative (`//host`) e o bypass por TAB/CR/LF (`java\tscript:`). |
+| Borda | `HrefInputSchema` (`apps/api/src/routes/webmaster-structure.ts`) | `400 VALIDATION_ERROR` com `issues.href`/`issues.linkHref` no `POST`/`PATCH` (href ausente/`null`/`''` continua aceito: "tem destino" é regra do serializador). |
+| Serializador | `validateNavigationTree`/`validateFooterStructure`/`validateFaqStructure` | Recusa no **publish** (`NAVIGATION_VALIDATION_ERROR`/`FOOTER_VALIDATION_ERROR`/`FAQ_VALIDATION_ERROR`) — cobre item **já gravado** antes desta correção. |
+| Cliente | `classifyHref` em `apps/web/src/lib/navigation-editor.ts` (usado por `footer-editor.ts` e `faq-editor.ts`) | Mesmo veredito na pré-visualização/`ValidationSummary`, antes de salvar. |
+
+`isExternal` continua **derivado** (`classifyHref(href) === 'external'`) — não é
+mais uma decisão própria do registro de rotas, e um esquema proibido não conta
+como "externo válido". A allowlist vale para a **estrutura**; os links do corpo
+dos textos seguem a allowlist do editor rico (`https?://`, `/`, `#` —
+`apps/web/src/lib/mdx-preview.ts`). O espelho `site/src/lib/site-routes.ts`
+mantém a cópia permissiva de `isExternalHref`, usada só pelos testes do portal
+para pular externos: o portal não revalida os destinos — a garantia é do CMS na
+publicação.
+
 #### Modo manutenção — toggle via Cloudflare Rulesets API (Issue #30)
 
 O webmaster liga/desliga o **modo manutenção** do portal diretamente pelo CMS, sem

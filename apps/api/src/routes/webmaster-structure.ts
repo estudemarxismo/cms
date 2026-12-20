@@ -23,6 +23,7 @@ import {
   validateSiteSettingValue,
   type StructureEntityType,
 } from '../services/structure-workflow.js';
+import { HREF_POLICY_MESSAGE, isAllowedHref } from '../services/site-routes.js';
 import type { AppEnv } from '../types.js';
 
 /** Linha de `navigation_menus` (tipo inferido do schema Drizzle). */
@@ -44,6 +45,23 @@ type SiteSettingRow = typeof siteSettings.$inferSelect;
 /** Kinds válidos de item de navegação (espelha o `CHECK` da migração 0001). */
 export const NavigationItemKindSchema = z.enum(['link', 'group', 'cta']);
 
+/**
+ * `true` para href ausente (`null`/`undefined`/`''`) ou dentro da allowlist de
+ * esquema do portal (achado W3). O "tem destino" obrigatório continua sendo
+ * regra do serializador no publish — a borda não conhece o registro de rotas.
+ */
+function isAllowedHrefInput(value: string | null | undefined): boolean {
+  return value == null || value === '' || isAllowedHref(value);
+}
+
+/** Campo de destino (`href`/`linkHref`) com a allowlist de esquema aplicada. */
+const HrefInputSchema = z
+  .string()
+  .trim()
+  .max(1000)
+  .nullish()
+  .refine(isAllowedHrefInput, { message: `Destino não permitido. ${HREF_POLICY_MESSAGE}` });
+
 /** Corpo de `POST /api/webmaster/navigation/menus`. */
 export const CreateNavigationMenuInputSchema = z.object({
   code: z.string().trim().min(1).max(64),
@@ -60,7 +78,7 @@ export const CreateNavigationItemInputSchema = z.object({
   parentId: z.string().trim().min(1).nullish(),
   itemKind: NavigationItemKindSchema,
   label: z.string().trim().min(1).max(160),
-  href: z.string().trim().max(1000).nullish(),
+  href: HrefInputSchema,
   targetPageId: z.string().trim().min(1).nullish(),
   targetContentItemId: z.string().trim().min(1).nullish(),
   isExternal: z.boolean().optional(),
@@ -89,7 +107,7 @@ export const CreateFaqItemInputSchema = z.object({
   question: z.string().trim().min(1).max(300),
   answer: z.string().trim().min(1).max(4000),
   linkLabel: z.string().trim().max(160).nullish(),
-  linkHref: z.string().trim().max(1000).nullish(),
+  linkHref: HrefInputSchema,
   position: z.number().int().min(0).optional(),
 });
 

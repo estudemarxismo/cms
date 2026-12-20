@@ -119,3 +119,39 @@ describe('Issue #12 — espelho de rotas do site (anti-drift)', () => {
     expect(STATIC_SITE_ROUTES).toContain('/rss.xml');
   });
 });
+
+describe('achado W3 — allowlist de esquema nos hrefs do cabeçalho', () => {
+  it('recusa javascript: e data: no item, no subitem e no CTA', () => {
+    const tree = buildNavigationTree([
+      row({ id: 'a', label: 'Clique', href: 'javascript:alert(1)' }),
+      row({ id: 'g', label: 'Conteúdos', href: '/textos/', itemKind: 'group' }),
+      row({
+        id: 'g1',
+        label: 'Sub',
+        href: 'data:text/html,<script>alert(1)</script>',
+        parentId: 'g',
+      }),
+      row({ id: 'cta', label: 'Comece aqui', href: 'vbscript:msgbox(1)', itemKind: 'cta' }),
+    ]);
+
+    const errors = validateNavigationTree(tree);
+    const blocked = errors.filter((e) => e.message.includes('não é permitido'));
+    expect(blocked).toHaveLength(3);
+    expect(blocked.map((e) => e.path)).toEqual(['cta', '0', '1.0']);
+    expect(blocked[1].message).toContain('javascript:');
+    expect(blocked[2].message).toContain('data:text/html');
+  });
+
+  it('aceita https, mailto, tel, rota interna e âncora', () => {
+    const tree = buildNavigationTree([
+      row({ id: 'a', label: 'MIA', href: 'https://www.marxists.org/' }),
+      row({ id: 'b', label: 'E-mail', href: 'mailto:contato@estudemarxismo.com.br' }),
+      row({ id: 'c', label: 'Telefone', href: 'tel:+5511999999999' }),
+      row({ id: 'd', label: 'Sobre', href: '/sobre/' }),
+      row({ id: 'e', label: 'Atalho', href: '#conteudo' }),
+      row({ id: 'cta', label: 'Comece aqui', href: '/trilhas/', itemKind: 'cta' }),
+    ]);
+
+    expect(validateNavigationTree(tree)).toEqual([]);
+  });
+});

@@ -124,6 +124,53 @@ describe('validateFaqStructure', () => {
     );
     expect(validateFaqStructure(structure)).toEqual([]);
   });
+
+  it('achado W3 — recusa esquema não permitido no link de aprofundamento', () => {
+    const structure = buildFaqStructure(
+      [group({ id: 'g1', slug: 'g' })],
+      [
+        item({ id: 'i1', groupId: 'g1', linkLabel: 'Clique', linkHref: 'javascript:alert(1)' }),
+        item({
+          id: 'i2',
+          groupId: 'g1',
+          position: 1,
+          linkLabel: 'Dados',
+          linkHref: 'data:text/html,<script>alert(1)</script>',
+        }),
+      ],
+    );
+    const errors = validateFaqStructure(structure);
+    const blocked = errors.filter((e) => e.message.includes('não é permitido'));
+    expect(blocked).toHaveLength(2);
+    expect(blocked.map((e) => e.path)).toEqual(['groups.0.items.0.linkHref', 'groups.0.items.1.linkHref']);
+    expect(blocked[0].message).toContain('javascript:');
+  });
+
+  it('achado W3 — aceita https, mailto, tel, rota interna e âncora', () => {
+    const structure = buildFaqStructure(
+      [group({ id: 'g1', slug: 'g' })],
+      [
+        item({ id: 'i1', groupId: 'g1', linkLabel: 'MIA', linkHref: 'https://www.marxists.org/' }),
+        item({
+          id: 'i2',
+          groupId: 'g1',
+          position: 1,
+          linkLabel: 'E-mail',
+          linkHref: 'mailto:contato@estudemarxismo.com.br',
+        }),
+        item({
+          id: 'i3',
+          groupId: 'g1',
+          position: 2,
+          linkLabel: 'Telefone',
+          linkHref: 'tel:+5511999999999',
+        }),
+        item({ id: 'i4', groupId: 'g1', position: 3, linkLabel: 'Sobre', linkHref: '/sobre/' }),
+        item({ id: 'i5', groupId: 'g1', position: 4, linkLabel: 'Atalho', linkHref: '#conteudo' }),
+      ],
+    );
+    expect(validateFaqStructure(structure)).toEqual([]);
+  });
 });
 
 describe('serializeFaqModule', () => {
