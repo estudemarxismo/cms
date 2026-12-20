@@ -5,7 +5,8 @@
 // Cobre os critérios §7.1/§8: tablist com 5 abas agrupadas (Operação × Conteúdo do site),
 // montagem sob demanda 1/5 + keep-alive via `hidden`, deep-link `?wm=<slug>` com
 // `replaceState`, RBAC anterior ao parse, teclado (roving tabindex, ←/→/Home/End com
-// wrap), foco no h2 ao entrar, `Esc` de InlineConfirm em aba oculta (U2) e axe (U7).
+// wrap), foco no h2 ao entrar, `Esc` de InlineConfirm em aba oculta (U2), falha de chunk
+// isolada na aba (B3/A1) e axe (U7, WCAG 2.1 A/AA + `wcag22aa`).
 import '@testing-library/jest-dom/vitest';
 import { StrictMode } from 'react';
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
@@ -125,6 +126,8 @@ describe('Issue #153 — Área do Webmaster em abas', () => {
 
     // Cenário real (deploy novo com a aba aberta): o import() do chunk do Rodapé rejeita
     // na 1ª tentativa (ChunkLoadError) e volta a resolver quando o usuário tenta de novo.
+    // Precisa ser o 1º caso do arquivo que carrega o chunk do Rodapé: o vi.doMock tem de
+    // ser registrado ANTES do primeiro import(); depois o factory devolve o módulo real.
     let failFooterChunk = true;
     vi.doMock('../src/components/WebmasterFooterPanel.js', async () => {
       if (failFooterChunk) {
