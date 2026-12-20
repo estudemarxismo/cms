@@ -547,10 +547,14 @@ describe('Issue #153 — Área do Webmaster em abas', () => {
     expect(window.location.search).toBe('');
   });
 
-  it('U7 — axe (WCAG 2.1 A/AA + WCAG 2.2 AA/wcag22aa): abas + painel ativo sem violações críticas/sérias', async () => {
-    // A auditoria usa o WCAG_FILTER do helper (inclui a tag `wcag22aa`). Critérios sem
-    // regra automatizada em jsdom — 2.4.11 (foco não obscurecido) e a medição real de
-    // 2.5.8 (tamanho do alvo, que depende de layout) — são verificação manual/Playwright.
+  it('U7 — axe (WCAG 2.1 A/AA + tag wcag22aa) no jsdom: abas + painel ativo sem violações críticas/sérias (a tag 2.2 só tem poder de detecção em navegador real)', async () => {
+    // A auditoria usa o WCAG_FILTER do helper (inclui a tag `wcag22aa`), mas no jsdom a
+    // tag `wcag22aa` mapeia só `target-size` (2.5.8) e não há layout: o axe dá PASS até
+    // para um alvo de 4 px (falso negativo — R2-2). Este caso prova o que o jsdom mede
+    // (regras 2.1 e estrutura ARIA); a evidência real de WCAG 2.2 vem do navegador real
+    // — e2e `editorial-flow.spec.ts` (Área do Webmaster com `wcag22aa`) — e da
+    // verificação manual registrada em `docs/arquitetura-cms.md` (2.4.11, 2.5.7, 2.5.8,
+    // 3.2.6, 3.3.7 e 3.3.8).
     expect(WCAG_FILTER).toMatchObject({ values: expect.arrayContaining(['wcag22aa']) });
     const calls: ApiCall[] = [];
     stubApi(calls);
