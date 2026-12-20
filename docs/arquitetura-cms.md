@@ -656,6 +656,58 @@ para **5000 ms** em jsdom; os casos historicamente flaky ainda declaram `{ timeo
 inline (#71 e o flake `t_ee817419`). É **teto, não retry**: um elemento que não renderiza
 continua reprovando a mesma asserção, apenas após 5 s.
 
+### Determinismo do gate de testes no CI e avaliação do `min-release-age` (card `t_9fe1208b`)
+
+Follow-up do review independente do PR #157 (card `t_5e1ebecf`): dois achados **fora do
+range** do #153, que não bloqueavam aquele PR.
+
+**1. `VITEST_MAX_WORKERS=4` no job `quality` (flake de timeout).** `npm run test:coverage`
+sem a variável herdava o paralelismo default do Vitest (≈ nº de vCPUs) e o worker que
+executa `apps/web/tests/editor-and-preview.test.tsx:109` — um único caso que cobre o Estúdio
+50/50, abas, componentes MDX, Desktop/Mobile, 3 temas, XSS e validação Zod — cruzava o
+`testTimeout` de **15 s** (`vitest.config.ts`) por **escassez de CPU**, não por regressão: o
+mesmo caso termina em **1,6 s** isolado. Evidência desta rodada (20/12/2026, node v26.14.0,
+vitest 4.1.12, `main` em `579a4a5`):
+
+| Cenário | Resultado |
+| :--- | :--- |
+| `npm run test:coverage` sem a variável (paralelismo default) | **1 falha** em 753 — `editor-and-preview.test.tsx:109` estourou 15 s |
+| caso isolado (`vitest run apps/web/tests/editor-and-preview.test.tsx`) | **1,6 s** — sem regressão de código |
+| `VITEST_MAX_WORKERS=4 npm run test:coverage` × 3 execuções consecutivas | **753/753** em 96 arquivos nas três |
+
+Decisão: **fixar `VITEST_MAX_WORKERS: '4'`** no `env` do job `quality`
+(`.github/workflows/ci.yml`), em vez de afrouxar o `testTimeout` global — o teto de 15 s
+continua sendo o sinal de regressão real, e o paralelismo passa a ser o mesmo em qualquer
+runner. O Vitest 4 lê a variável nativamente (`resolved.maxWorkers`, sem mudança de config);
+localmente, use `VITEST_MAX_WORKERS=4 npm test` para reproduzir o CI.
+
+**2. `min-release-age` no `.npmrc`: avaliado e NÃO adotado.** O Semgrep 1.190.0 (`p/default`)
+aponta `npm-missing-minimum-release-age` (**MEDIUM**, não bloqueia o gate — o gate falha só em
+`ERROR`) em `.npmrc:1`. A chave **não existe no npm 11**, que é o npm do Node 24 do CI
+(`.node-version`; a branch `v24.x` empacota npm **11.21.3**):
+
+```text
+# npm 11.6.2 — a chave é desconhecida
+$ NPM_CONFIG_MIN_RELEASE_AGE=7 npm config get min-release-age
+npm warn Unknown env config "min-release-age". This will stop working in the next major version of npm.
+$ npm config list -l | grep release-age
+# (vazio)
+
+# npm 12.2.2 — a chave existe (com o par de exclusão)
+$ npm config list -l | grep release-age
+min-release-age = null
+min-release-age-exclude = []
+```
+
+Além disso, `min-release-age=7` colidiria com o fluxo de release do ecossistema: o pin exato do
+`@estudemarxismo/shared` é bumpado logo após a publicação no GitHub Packages, e uma carência de
+7 dias recusaria essa versão recém-publicada no `npm ci` dos consumidores **antes** dos testes
+— risco de quebrar a entrega muito maior que o ganho de higiene de supply-chain. **Decisão:
+manter o `.npmrc` como está** (justificativa também em comentário no próprio arquivo).
+Revisitar quando o baseline do CI migrar para Node 26/npm 12 (`engines` já aceita
+`^26.0.0`): aí `min-release-age` + `min-release-age-exclude` existem e o escopo publicado pela
+própria organização pode ser excluído da carência.
+
 ### Base da imagem de produção e CVEs de infraestrutura (card `t_7a1b3ad3`)
 
 A imagem de produção é `FROM node:24-alpine` (buildada pelo Coolify, fora do CI). O

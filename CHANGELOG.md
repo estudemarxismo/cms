@@ -32,6 +32,11 @@ CMS estiver em beta — ver
 
 ## [Unreleased]
 
+### Corrigido
+
+- **Gate de testes do CI determinístico: `VITEST_MAX_WORKERS=4` no job `quality` (card `t_9fe1208b`, follow-up do review do PR #157):** sob o paralelismo default do Vitest (≈ nº de vCPUs do runner) o caso pesado de `apps/web/tests/editor-and-preview.test.tsx:109` (Estúdio Modular; **1,6 s** isolado) cruzava o `testTimeout` de 15 s e o gate podia ficar vermelho de forma intermitente — reproduzido em `main` com 1 falha em 753. O `env` do job `quality` em `.github/workflows/ci.yml` passa a fixar **4 workers** (o Vitest 4 lê a variável nativamente, sem mudança de config); validado em **3 execuções consecutivas** de `npm run test:coverage` (753/753 em 96 arquivos). O `testTimeout` global **não** foi afrouxado — o teto continua sendo o sinal de regressão. Fundamento e números em `docs/arquitetura-cms.md` (§ Determinismo do gate de testes no CI).
+- **`min-release-age` avaliado e não adotado (cards `t_9fe1208b` / achado MEDIUM do Semgrep no `.npmrc`):** a chave não existe no **npm 11**, o npm do Node 24 do CI (`.node-version`; npm 11.21.3 na branch `v24.x`) — `npm config list -l` não a lista e `NPM_CONFIG_MIN_RELEASE_AGE` gera `Unknown env config`. Além disso, uma carência de 7 dias recusaria o pin recém-publicado do `@estudemarxismo/shared` no `npm ci` dos consumidores, quebrando o fluxo de release do ecossistema. Decisão: manter o `.npmrc` como está, com a justificativa registrada em comentário no arquivo e em `docs/arquitetura-cms.md`; revisitar quando o baseline migrar para Node 26/npm 12.
+
 ## [0.12.0] - 2026-12-20
 
 ### Added
