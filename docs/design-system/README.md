@@ -162,7 +162,7 @@ Passos usados na prática: `1` 4px · `2` 8px · `2.5` 10px · `3` 12px · `3.5`
 
 | Contexto | Valor | Ref |
 | :--- | :--- | :--- |
-| Padding interno de cartão (`.cms-card` + `p-4`/`p-5`) | 16–20px | `App.tsx:1518`, `index.css:109-114` |
+| Padding interno de cartão (`.cms-card`) | **16px (`p-4`, padrão — 10×) · 24px (`p-6`, conteúdo denso — 7×)**; `p-3`/`p-5`/`p-7`/`p-8` são casos isolados (dívida) | `TextAnalysisEditor.tsx:1758` (`p-4`), `StructureDraftEditor.tsx:603` (`p-5`), `index.css:109-114` |
 | Padding de lista (linha de rascunho) | `px-5 py-4` (20/16px) | `App.tsx:1557` |
 | Gaps de grade de formulário | `gap-4`/`gap-5` (16/20px) | `TextAnalysisEditor.tsx:2614` |
 | Separação entre seções de página | `space-y-5` (20px) | `App.tsx:1517` |
