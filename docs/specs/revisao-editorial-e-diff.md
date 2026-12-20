@@ -87,7 +87,7 @@ Formato do corpo: `{ "error": "<CODE>", "message": "<pt-BR amigável>", "details
 | R2 | Resposta só é aceita se o pai existe **no mesmo rascunho**. | thread intra-rascunho; impede referência cruzada/IDOR de comentário. | `apps/api/src/routes/drafts.ts:1508-1533` |
 | R3 | `fieldPath` é limitado a 200 caracteres e serve de âncora de campo. | evita payload livre e mantém o "por campo". | `apps/api/src/routes/drafts.ts:1500-1503` |
 | R4 | Resolver não apaga: grava `resolvedAt`/`resolvedBy` e preserva o comentário. | trilha de revisão preservada. | `apps/api/src/routes/drafts.ts:1635-1651` |
-| R5 | Resolver é **idempotente**: já resolvido ⇒ devolve o estado atual e não audita de novo. | reenvio/duplo clique não infla a trilha. | `apps/api/src/routes/drafts.ts:1630-1633` |
+| R5 | Resolver é **idempotente**: já resolvido ⇒ devolve o estado atual e não audita de novo. | reenvio/duplo clique não infla a trilha. | `apps/api/src/routes/drafts.ts:1679-1682` |
 | R6 | Quem resolve: `revisor`/`webmaster` qualquer comentário; autor apenas os do próprio rascunho. | menor privilégio, autonomia do autor. | `apps/api/src/routes/drafts.ts:1598-1608`; teste `apps/api/tests/editorial-review.test.ts:80` |
 | R7 | Criar comentário grava `revision_events` (`commented`) e `audit_logs` na mesma transação; resolver grava auditoria. | responsabilização e histórico editorial. | `apps/api/src/routes/drafts.ts:1536-1575`, `:1636-1651` |
 | R8 | O diff é **server-side e determinístico**: o cliente não recalcula. | dois revisores não podem ver coisas diferentes (ADR-0017 §2.3). | `apps/api/src/services/draft-diff.ts:312-348` |
@@ -116,7 +116,7 @@ Formato do corpo: `{ "error": "<CODE>", "message": "<pt-BR amigável>", "details
 | B1 | Comentário vazio ou > 4 000 chars | `400 VALIDATION_ERROR`, sem escrita | `apps/api/src/routes/drafts.ts:1482-1489` |
 | B2 | `parentCommentId` de outro rascunho | `400 INVALID_PARENT_COMMENT` | `apps/api/src/routes/drafts.ts:1524-1532` |
 | B3 | Escritor resolve comentário de rascunho alheio | `403 FORBIDDEN_COMMENT_RESOLVE` | `apps/api/src/routes/drafts.ts:1598-1607` |
-| B4 | Resolver duas vezes | 200 idempotente, sem auditoria duplicada | `apps/api/src/routes/drafts.ts:1630-1633` |
+| B4 | Resolver duas vezes | 200 idempotente, sem auditoria duplicada | `apps/api/src/routes/drafts.ts:1679-1682` |
 | B5 | Resolver comentário que não existe no rascunho | `404 COMMENT_NOT_FOUND` | `apps/api/src/routes/drafts.ts:1623-1628` |
 | B6 | Diff de obra nunca publicada | `hasBase=false`, `baseRevisionId=null`, todas as linhas `added` | teste `apps/api/tests/editorial-review.test.ts:186` |
 | B7 | `published_revision_id` aponta para o próprio rascunho | base cai na última revisão `published` diferente do rascunho | `apps/api/src/services/draft-diff.ts:252-283` |
