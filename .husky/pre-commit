@@ -15,8 +15,19 @@
 # temporários, que quebra sob essas variáveis herdadas:
 #   fatal: Unable to create '.../.git/index.lock': No such file or directory
 # Limpamos o ambiente git herdado antes de rodar as checagens.
+#
+# `GIT_AUTHOR_*`/`GIT_COMMITTER_*` (card t_ff7aa920): o Git exporta a identidade
+# resolvida para o hook de pre-commit. A suíte cria commits REAIS em fixtures
+# (`apps/api/tests/pii-commit-identity.test.ts` — `createBareSiteRepoFixture`) e
+# afirma que autor E committer são a identidade do GitHub App, que o código passa
+# por `git -c user.name=... -c user.email=...`. Com a identidade herdada, o autor
+# do fixture vinha do ambiente (`user.name` local) enquanto o committer vinha do
+# `-c` → o teste falhava só sob o hook, nunca em `npm test` direto. Limpar as seis
+# variáveis antes das checagens torna o gate determinístico.
 unset GIT_DIR GIT_INDEX_FILE GIT_WORK_TREE GIT_COMMON_DIR GIT_PREFIX \
-      GIT_OBJECT_DIRECTORY GIT_ALTERNATE_OBJECT_DIRECTORIES GIT_IMPLICIT_WORK_TREE
+      GIT_OBJECT_DIRECTORY GIT_ALTERNATE_OBJECT_DIRECTORIES GIT_IMPLICIT_WORK_TREE \
+      GIT_AUTHOR_NAME GIT_AUTHOR_EMAIL GIT_AUTHOR_DATE \
+      GIT_COMMITTER_NAME GIT_COMMITTER_EMAIL GIT_COMMITTER_DATE
 
 # ── Secret scan (Gitleaks) — metodologia v2, Onda 0 ─────────────────────────
 # Segredo commitado é [BLOQUEANTE]: verifica só o que está STAGED, antes do
