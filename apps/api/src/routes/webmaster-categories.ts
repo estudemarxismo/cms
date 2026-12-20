@@ -5,7 +5,7 @@ import { recordAuditLog, withTransaction, type CmsDatabase } from '../db/client.
 import { categories, contentRevisions, publishRequests } from '../db/schema.js';
 import { generateUuidV7 } from '../db/uuid.js';
 import type { GitHubPublisherClient, PullRequestResult } from '../git/github-app.js';
-import { approvalTraceLine, PUBLISH_COMMIT_IDENTITY } from '../git/publish-identity.js';
+import { PUBLISH_ATTRIBUTION_LINE } from '../git/publish-attribution.js';
 import {
   AstroCheckError,
   GitPushError,
@@ -160,8 +160,6 @@ export function createWebmasterCategoriesRouter(options: WebmasterCategoriesRout
         relativePath: CATEGORY_META_MODULE_PATH,
         fileContent,
         commitMessage: `feat(site): atualiza metadados de categoria via CMS (refs estudemarxismo/cms#14)`,
-        authorName: PUBLISH_COMMIT_IDENTITY.name,
-        authorEmail: PUBLISH_COMMIT_IDENTITY.email,
         runAstroCheck: options.runAstroCheck ?? true,
       }));
     } catch (error) {
@@ -180,7 +178,7 @@ export function createWebmasterCategoriesRouter(options: WebmasterCategoriesRout
         `- **Arquivo:** \`${CATEGORY_META_MODULE_PATH}\``,
         `- **Categorias:** ${structure.length}`,
         `- **Commit:** \`${commitSha.slice(0, 7)}\``,
-        approvalTraceLine('webmaster.categories.pr_opened'),
+        PUBLISH_ATTRIBUTION_LINE,
         '',
         'Validação cruzada com o acervo aplicada: nenhum slug em uso foi removido.',
       ].join('\n'),

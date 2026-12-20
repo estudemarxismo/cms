@@ -22,6 +22,7 @@ import {
 } from '../db/schema.js';
 import { generateUuidV7 } from '../db/uuid.js';
 import type { GitHubPublisherClient, PullRequestResult } from '../git/github-app.js';
+import { PUBLISH_ATTRIBUTION_LINE } from '../git/publish-attribution.js';
 import { ContentValidationError, applySiteLifecycleStatus, serializeContentEntry } from '../git/serializer.js';
 import {
   AstroCheckError,
@@ -994,8 +995,6 @@ export function createPublishRouter(options: PublishRouterOptions) {
           relativePath,
           fileContent: serialized.content,
           commitMessage: `content(${parsedType.data}): publica ${record.draft.slug}`,
-          authorName: actor.name,
-          authorEmail: actor.email,
           runAstroCheck,
           assets: [
             ...mediaToPublish.map((asset) => ({
@@ -1040,7 +1039,7 @@ export function createPublishRouter(options: PublishRouterOptions) {
             `- **Slug:** \`${record.draft.slug}\``,
             `- **Arquivo:** \`${relativePath}\``,
             `- **Commit:** \`${commitSha.slice(0, 7)}\``,
-            `- **Aprovado por:** ${actor.name} (\`${actor.email}\`)`,
+            PUBLISH_ATTRIBUTION_LINE,
           ].join('\n'),
         }),
       );
