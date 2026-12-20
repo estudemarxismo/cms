@@ -4,6 +4,8 @@ import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-li
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { ROLE_PERMISSIONS, type User } from '@estudemarxismo/shared';
 import { App } from '../src/App.js';
+import { ToastProvider } from '../src/components/ToastProvider.js';
+import { WebmasterMaintenancePanel } from '../src/components/WebmasterMaintenancePanel.js';
 
 afterEach(() => {
   cleanup();
@@ -299,5 +301,24 @@ describe('Issue #30 — Painel de modo manutenção na Área do Webmaster (RBAC,
     expect(notice).toHaveTextContent(/CLOUDFLARE_API_TOKEN/i);
     expect(within(panel).queryByTestId('maintenance-status')).not.toBeInTheDocument();
     expect(within(panel).queryByTestId('maintenance-toggle')).not.toBeInTheDocument();
+  });
+
+  it('N-2: sem a prop canManage não renderiza nada (default fail-closed) e não dispara GET', () => {
+    const calls: string[] = [];
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (url: string | URL) => {
+        calls.push(String(url));
+        return mockJson({ enabled: false, configured: true, ruleId: 'rule-1' });
+      }),
+    );
+    render(
+      <ToastProvider>
+        <WebmasterMaintenancePanel />
+      </ToastProvider>,
+    );
+    expect(screen.queryByTestId('webmaster-maintenance-panel')).not.toBeInTheDocument();
+    expect(calls.filter((url) => url === '/api/webmaster/maintenance')).toEqual([]);
+    expect(calls).toEqual([]);
   });
 });
