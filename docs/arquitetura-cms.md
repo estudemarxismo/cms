@@ -594,20 +594,31 @@ caminho crítico da primeira pintura, mesmo para quem só ia abrir a lista de ra
 | Após `React.lazy` das telas/editor (passo 1) | 403,64 kB | 119,37 kB | 554,67 kB (`TextAnalysisEditor`) |
 | Após lazy interno + `codeSplitting` (passos 1+2) | **411,91 kB** | **121,41 kB** | 417,81 kB (`tiptap`) |
 | Após a tela de Revisão Editorial (#15, 20/12) | 451,40 kB | 130,86 kB | 417,81 kB (`tiptap`) |
+| Após a Área do Webmaster em abas (#153, 20/12) | 455,49 kB | 131,98 kB | 417,81 kB (`tiptap`) |
+| Após os follow-ups R2-1/R2-3/N-1 da #153 (20/12) | 456,52 kB | 132,31 kB | 417,81 kB (`tiptap`) |
 
 **Limites (contrato de time).** Definidos a partir do medido pós-split, arredondados
 para cima com ~10% de margem (tolera ruído de minificador/dependência menor, mas pega
 regressão estrutural — ex.: alguém voltar a importar o tiptap estaticamente):
 
-| Métrica do payload inicial | Medido | Limite |
+| Métrica do payload inicial | Medido (20/12, follow-ups #153) | Limite |
 | :--- | :--- | :--- |
-| JS bruto | 451,40 kB | **456 kB** |
-| JS gzip | 130,86 kB | **140 kB** |
+| JS bruto | 456,52 kB | **460 kB** |
+| JS gzip | 132,31 kB | **140 kB** |
 
 A revisão de 20/12/2026 (issue #15) subiu o bruto de 448,01 kB para 451,40 kB porque a
 **porta de entrada** da revisão — o botão "Revisar" e a linha de PR/CI de cada rascunho —
 vive na listagem, que é o chunk inicial por desenho. O resto da tela (workspace, abas,
 thread) vem por `React.lazy` (`ReviewWorkspace`, ≈35,5 kB). O gzip segue com folga.
+
+Os follow-ups da #153 (R2-1/R2-3/N-1, 20/12) levaram o bruto de 455,49 kB a 456,52 kB
+(+1,03 kB): o `TabErrorBoundary` — retry com foco, "Recarregar a página", mensagem de
+erro de render e `componentDidCatch` — vive no chunk inicial por desenho, porque envolve
+as abas lazy do `WebmasterTabs`. O limite bruto foi revisto de **456 → 460 kB** (folga
+3,48 kB); o gzip ficou em 132,31 / 140 kB. **Plano de orçamento (N-5):** a folga é curta;
+qualquer mudança nova no chunk inicial exige plano ANTES de consumi-la — mover código para
+chunk lazy (`import()` + `DeferredBoundary`) ou rever o limite com justificativa neste
+cabeçalho, nesta seção e no `CHANGELOG.md`.
 
 Alterar os limites exige atualizar o cabeçalho de `scripts/check-bundle-budget.mjs`,
 esta seção e a linha do `CHANGELOG.md`, com justificativa. O CSS (`60,56 kB`) é
