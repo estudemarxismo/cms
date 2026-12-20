@@ -1,8 +1,9 @@
 # ADR-0009 — Feedback visual de operações assíncronas: spinner inline, banner transitório (sucesso) e persistente (erro) + skeleton de primeira carga
 
-- **Status:** Proposto
+- **Status:** Aceito (20/12/2026)
 - **Data:** 17/12/2026
-- **Aprovação:** — (aguardando o dono Pedro; card Kanban `t_5c9487c7`)
+- **Aprovação:** PO (Pedro) — ratificação em bloco do plano v2 (decisões D2–D11, 20/12/2026); card Kanban `t_81230f51`.
+- **Evidência (implementado):** `apps/web/src/components/SiteCatalogFeedback.tsx:59` (`SyncSuccessBanner`) e `:186` (`CatalogLoadingSkeleton`).
 - **Card Kanban:** `t_5c9487c7` (tenant `estudemarxismo`)
 - **Issues relacionadas:** CMS `#72` (hardening do catálogo do site, `502` mapeado), incidente de 16/12 (catálogo não sincronizado)
 - **Autores:** squad FE (`@fe`), a partir de pedido do dono no teste em produção (17/12/2026)

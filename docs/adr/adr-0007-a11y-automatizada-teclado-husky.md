@@ -1,8 +1,9 @@
 # ADR-0007 — Acessibilidade automatizada (axe-core no Vitest) + teclado (focus-trap e grafo) + gate de pré-commit (husky)
 
-- **Status:** Proposto
+- **Status:** Aceito (20/12/2026)
 - **Data:** 16/12/2026
-- **Aprovação:** —
+- **Aprovação:** PO (Pedro) — ratificação em bloco do plano v2 (decisões D2–D11, 20/12/2026); card Kanban `t_81230f51`.
+- **Evidência (implementado):** `apps/web/tests/a11y.test.tsx:1` (axe-core na suíte Vitest); gate `.husky/pre-commit:1`.
 - **Card Kanban:** `t_eac99237` (tenant `estudemarxismo`)
 - **Issues relacionadas:** CMS `#54` (Fase 4.4)
 - **Autores:** squad FE (auditoria Fase 4)

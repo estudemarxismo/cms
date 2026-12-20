@@ -1,8 +1,9 @@
 # ADR-0006 — Code-splitting e orçamento de bundle do CMS web
 
-- **Status:** Proposto
+- **Status:** Aceito (20/12/2026)
 - **Data:** 16/12/2026
-- **Aprovação:** —
+- **Aprovação:** PO (Pedro) — ratificação em bloco do plano v2 (decisões D2–D11, 20/12/2026); card Kanban `t_81230f51`.
+- **Evidência (implementado):** `apps/web/src/App.tsx:72` (`React.lazy` do `DraftEditor`); gate `check:bundle` em `package.json:27`.
 - **Card Kanban:** `t_212c8f49` (tenant `estudemarxismo`)
 - **Issues relacionadas:** CMS `#57` (Fase 4.7)
 - **Autores:** squad FE/Tech (auditoria Fase 4)

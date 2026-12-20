@@ -1,8 +1,9 @@
 # ADR-0011 — Dispatcher de editores por `targetType` e editor JSON estruturado
 
-- **Status:** Proposto
+- **Status:** Aceito (20/12/2026)
 - **Data:** 19/12/2026
-- **Aprovação:** — (pendente; card Kanban `t_08e8adc2` → revisão do dono/@pm antes do merge)
+- **Aprovação:** PO (Pedro) — ratificação em bloco do plano v2 (decisões D2–D11, 20/12/2026); card Kanban `t_81230f51`.
+- **Evidência (implementado):** `apps/web/src/lib/draft-editor-routing.ts:42` (`resolveDraftEditorKind`), consumido por `apps/web/src/components/DraftEditor.tsx:41`.
 - **Card Kanban:** `t_08e8adc2` (tenant `estudemarxismo`)
 - **Issues relacionadas:** CMS `#41` (Etapa 0.6 — fundação da Fase 2.4), `#48` (§ 8 — glossário), `#49` (§ 9 — trilhas), `#50` (§ 10 — linha do tempo + ISOTYPE)
 - **Autores:** Squad FE (perfil `fe`)
