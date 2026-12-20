@@ -13,6 +13,7 @@ Este diretório reúne as definições globais consolidadas de arquitetura, mode
 | [loc.md](./loc.md) | **Relatório informativo de LOC** por área e extensão, gerado por `scripts/loc-report.mjs` (`npm run loc:report`, `#71`). Sem gate. |
 | [performance-queries.md](./performance-queries.md) | **Performance de queries nas listas** (`#70`): método (`EXPLAIN QUERY PLAN` com fixtures), antes/depois por consulta, índices da migração `0008_perf_indexes`, payload enxuto (`DraftListItem`) e paginação `limit`/`offset`. |
 | [mutation-testing.md](./mutation-testing.md) | **Mutation testing spot** (Fase 6 / `#72`): configuração do Stryker (vitest runner via `npx`, sem devDependency), como rodar (`npm run test:mutation`), scores por arquivo, thresholds no baseline medido e triagem dos sobreviventes. |
+| [autodoc.md](./autodoc.md) | **Autodoc da API (TypeDoc)** — metodologia v2, decisão D9: o que é gerado (`apps/api/src`), comandos (`docs:build`/`docs:check`/`docs:baseline`), job `docs` do CI, escopo e a dívida de docblock registrada no baseline com o dono de cada correção. |
 | [RECONSTRUCAO.md](./RECONSTRUCAO.md) | Guia de reconstrução do CMS **do zero ao deploy**: pré-requisitos, setup local, tabela de envs, estrutura, fluxo Git/PR, autenticação, deploy e troubleshooting. |
 
 ## Handoffs por fase (encerramento)
@@ -87,7 +88,7 @@ O histórico curado do CMS vive em [`../CHANGELOG.md`](../CHANGELOG.md), no form
 
 - **Fonte única da verdade:** os campos `version` de [`package.json`](../package.json) (raiz),
   [`apps/api/package.json`](../apps/api/package.json) e [`apps/web/package.json`](../apps/web/package.json)
-  são mantidos **alinhados** (hoje **`0.7.0`**), em sincronia com o `package-lock.json`. O `version`
+  são mantidos **alinhados** (hoje **`0.11.0`**), em sincronia com o `package-lock.json`. O `version`
   do lock acompanha os manifests (`npm version <tipo> --no-git-tag-version` atualiza os três
   `package.json` **e** o lock; se o npm reescrever flags `peer`/`dev` alheias ao nosso diff, edite só
   as linhas de `version` à mão para manter o lock limpo).
