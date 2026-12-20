@@ -1137,18 +1137,6 @@ export function mapRevisionEventToHistory(
 }
 
 /**
- * `Draft` hidratado acrescido do **status do PR/CI** da última publicação como
- * Pull Request (Issue #15). Espelha `prStatus`/`ciStatus` do `DraftSchema` de
- * `@estudemarxismo/shared` — o pin publicado ainda não os traz; trocar por
- * `Draft` do pacote quando a versão com os campos for publicada e o pin bumpado
- * (card de release + follow-up).
- */
-type DraftWithPrIntel = Draft & {
-  prStatus: string | null;
-  ciStatus: string | null;
-};
-
-/**
  * `ReviewComment` hidratado com **thread/anchor** e **estado de resolução**
  * (Issue #15). Espelha os campos equivalentes do `ReviewCommentSchema` de
  * `@estudemarxismo/shared` enquanto o pin publicado não os traz (mesmo padrão de
@@ -1661,7 +1649,7 @@ export async function hydrateContentRevisionsAsDrafts(
         ? 'archived'
         : (rev.workflowStatus as EditorialStatus);
 
-    const draft: DraftWithPrIntel = {
+    const draft: Draft = {
       id: rev.id,
       contentItemId: item.id,
       pageId: null,
@@ -1824,7 +1812,7 @@ export async function hydrateWebmasterPageRevisionsAsDrafts(
         ? 'archived'
         : (rev.workflowStatus as EditorialStatus);
 
-    const draft: DraftWithPrIntel = {
+    const draft: Draft = {
       id: rev.id,
       contentItemId: null,
       pageId: page.id,
