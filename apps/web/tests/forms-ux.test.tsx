@@ -130,7 +130,9 @@ describe('Fase 2.6 (#34) — UX de Formulários, Validação Progressiva e Compo
       <ToastProvider>
         <TextAnalysisEditor
           draft={sampleDraft}
-          currentUser={writer}
+          // D1 (ADR-0016 §8): só revisor/webmaster confirmam a revisão de
+          // direitos — o teste do requisito usa o papel que pode atestá-lo.
+          currentUser={webmaster}
           onBack={() => {}}
           onDraftUpdated={() => {}}
           onDraftDeleted={() => {}}
@@ -220,7 +222,7 @@ describe('Fase 2.6 (#34) — UX de Formulários, Validação Progressiva e Compo
       <ToastProvider>
         <TextAnalysisEditor
           draft={newDraftWithRascunhoStatus}
-          currentUser={writer}
+          currentUser={webmaster}
           existingDrafts={[otherDraftWithTranslator]}
           onBack={() => {}}
           onDraftUpdated={() => {}}

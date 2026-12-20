@@ -154,7 +154,10 @@ test('(a–f) fluxo editorial: login → criar → editar → revisar → public
   await page.locator('#ed-autor').fill('Friedrich Engels');
   await page.locator('#ed-autor').press('Enter');
   await expect(page.getByTestId('author-row-0')).toBeVisible();
-  await page.locator('#ed-direitos').check();
+  // D1 (ADR-0016 §8): o escritor NÃO atesta a revisão de direitos — o checkbox
+  // fica somente leitura para o autor e a confirmação é feita por revisor/webmaster
+  // na etapa (e). Aqui basta o schema ficar válido com o campo desmarcado.
+  await expect(page.locator('#ed-direitos')).toBeDisabled();
 
   await expect(page.getByTestId('zod-schema-pill')).toContainText('Schema Válido');
 
@@ -192,6 +195,19 @@ test('(a–f) fluxo editorial: login → criar → editar → revisar → public
   // ── (e) Trocar de papel: ESCRITOR → REVISOR ───────────────────────────────
   await logout(page);
   await loginAs(page, E2E_REVIEWER.name);
+
+  // D1 (ADR-0016 §8): a atestação de direitos é ato do papel de publicação.
+  // O revisor confirma o campo (o publish só aceita `status: publicado` com ele
+  // marcado) e recarrega a fila para pegar a versão nova no `expectedVersion`.
+  const detailRes = await page.request.get(`/api/drafts/${draftId}`);
+  expect(detailRes.status()).toBe(200);
+  const detail = (await detailRes.json()) as { draft: { payload: Record<string, unknown> } };
+  const attestRes = await page.request.patch(`/api/drafts/${draftId}`, {
+    data: { payload: { ...detail.draft.payload, revisao_direitos_autorais: true } },
+  });
+  expect(attestRes.status(), 'revisor atesta a revisão de direitos').toBe(200);
+  await page.reload();
+  await expect(mainNav(page)).toBeVisible();
 
   await mainNav(page).getByRole('button', { name: 'Revisão' }).click();
   await expect(page.getByRole('heading', { name: 'Fila de Revisão' })).toBeVisible();
