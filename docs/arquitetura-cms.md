@@ -778,6 +778,18 @@ anônimo → `401`).
   antes de montar a árvore e reprova com `400 NAVIGATION_VALIDATION_ERROR` + `errors[]`
   qualquer `parentId` fora do menu ou ciclo — nada é commitado nem enviado ao GitHub.
   Testes: `apps/api/tests/webmaster-navigation-hierarchy.test.ts`.
+- **Hierarquia do rodapé (follow-up do W1).** `POST /api/webmaster/footer/publish` roda
+  `validateStructureHierarchy` (`services/structure-hierarchy.ts` — o mesmo serviço do
+  publish da navegação, agora compartilhado) sobre **todas** as linhas do menu
+  `footer_columns`, com `parentMustBeTopLevel`: `parentId` fora do menu/soft-deletado,
+  ciclo (auto-pai ou descendente) e link cujo pai é outro link — o rodapé é de dois
+  níveis (`coluna → link`) — reprovam com `400 FOOTER_VALIDATION_ERROR` + `errors[]`
+  antes de `buildFooterStructure`, sem commit/PR. Sem esse guard o serializador descarta
+  o filho em silêncio (`if (!parent) continue`) e o `footer.ts` publicado fica diferente
+  do CMS. **Semântica de coluna oculta:** coluna com `isVisible=false` oculta também os
+  links dela no arquivo publicado (o filtro tira a coluna do conjunto de destinos); o
+  link visível sob coluna oculta some de propósito e o publish **não** reprova — não é
+  hierarquia corrompida. Testes: `apps/api/tests/webmaster-footer-publish-hierarchy.test.ts`.
 - **`navigation_menus.code` é ref de branch.** O código vira sufixo do nome da branch
   editorial (`editorial/navigation-<code>`, `editorial/footer-<code>`), então o Zod exige
   `^[a-z0-9][a-z0-9_-]{0,63}$` (`NAVIGATION_MENU_CODE_PATTERN`) — espaço, `..`, `/`,
