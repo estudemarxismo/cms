@@ -133,6 +133,7 @@ describe('P0 — status do site no publish', () => {
           'relacionados: []',
           'diagramas: []',
           'recursos_externos: []',
+          'destacar_na_timeline: false',
           'status: publicado',
           'licenca: Dominio Publico',
           'fonte_nome: Marxists Internet Archive',
