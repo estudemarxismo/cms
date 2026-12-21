@@ -20,6 +20,11 @@
 #               (buildada pelo Coolify, fora do CI) é escaneada à parte em
 #               nightly/dispatch (workflow `trivy-image.yml`).
 #
+#               Guard fail-closed (card t_0c809df3): o job falha se
+#               `trivy-fs-report.json` não tiver ≥1 target de pacote (`lang-pkgs`)
+#               ou se `sbom.cdx.json` vier sem componentes — um gate sem target é
+#               VACUARIAMENTE verde (já ocorreu num repo irmão: run 50719258117).
+#
 # Determinismo: binários pinados por VERSÃO + CHECKSUM SHA-256 do tarball. Nada de
 # `latest` nem de action de terceiro não auditada (foi justamente um compromisso
 # do `trivy-action`/`kics-github-action` que motivou instalar o binário à mão).
@@ -187,6 +192,36 @@ jobs:
       - name: SBOM CycloneDX (sempre)
         if: always()
         run: trivy fs --format cyclonedx --output sbom.cdx.json .
+
+      - name: Guard fail-closed — gate não pode passar sem analisar pacote (card t_0c809df3)
+        if: always()
+        run: |
+          set -euo pipefail
+          # Guard de 0 targets (achado S1/t_0c809df3): o job `trivy-fs` já passou
+          # VACUARIAMENTE verde uma vez num repo irmão (run 50719258117, head
+          # e80cc13 — `Results` ausente no relatório e `components: []` no SBOM,
+          # com o job success). O gate só vale se o Trivy analisou ≥1 target de
+          # pacote (lang-pkgs) e o SBOM tem ≥1 componente. Roda SEMPRE
+          # (`if: always()`) para também cobrir o caminho em que o scan sai ≠ 0 por
+          # achar CRITICAL/HIGH (`--exit-code 1`). Aqui o gate não é vazio sem flag
+          # (há `dependencies` de runtime), mas nada garante que continue assim.
+          for f in trivy-fs-report.json sbom.cdx.json; do
+            if [ ! -f "$f" ]; then
+              echo "::error::${f} ausente — o scan não produziu artefato (gate vazio)."
+              exit 1
+            fi
+          done
+          targets="$(jq '[.Results // [] | .[] | select(.Class=="lang-pkgs")] | length' trivy-fs-report.json)"
+          components="$(jq '.components // [] | length' sbom.cdx.json)"
+          echo "Targets de pacote (lang-pkgs): ${targets} · componentes no SBOM: ${components}"
+          if [ "${targets}" -lt 1 ]; then
+            echo "::error::trivy fs não analisou nenhum target de pacote (gate vacuamente verde) — confira o lockfile."
+            exit 1
+          fi
+          if [ "${components}" -lt 1 ]; then
+            echo "::error::SBOM CycloneDX sem componentes (gate vacuamente verde)."
+            exit 1
+          fi
 
       - name: Publicar relatório + SBOM (sempre)
         if: always()
