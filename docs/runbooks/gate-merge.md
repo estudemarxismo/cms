@@ -1,19 +1,22 @@
 # Runbook — Gate de Merge (fluxo PR squash-only)
 
-**Escopo:** o **gate procedural** que substitui *branch protection* / *rulesets* no
-ecossistema `estudemarxismo` (`cms`, `site`, `schemas`). A organização está no **plano
-GitHub Free**: tanto a API de *rulesets* quanto a de *branch protection* respondem **403**
-(`"Upgrade to GitHub Pro or make this repository public to enable this feature."`), ou seja,
-**não há enforcement do lado do GitHub** — o gate é **processo + verificação humana**.
-Implementa a decisão **D4** do plano de adequação v2 (Onda 3, item 15). Complementa
+**Escopo:** o **gate de merge** do ecossistema `estudemarxismo` (`cms`, `site`, `schemas`),
+em duas camadas: o **enforcement do GitHub** — ruleset `protege-main` ativo em cada repo
+(PR obrigatório na `main`, deleção de branch e force-push bloqueados, checks obrigatórios
+por repo, ver §2) — e o **gate procedural** que o GitHub não expressa: review do `@sec` em
+`docs/reviews/<feature>-review.md`, veredito do PO e squash-only. Até 20/12/2026 o `cms`
+era privado no plano Free e a API de rulesets respondia `403`; com os três repositórios
+**públicos**, os rulesets estão ativos (estado verificado em 22/12/2026, §2). Implementa a
+decisão **D4** do plano de adequação v2 (Onda 3, item 15). Complementa
 [`AGENTS.md`](../../AGENTS.md) §5 (fluxo de trabalho em Issues).
 
 **Dono:** @infra · **Aprovador do merge (GATE 2):** PO · **Revisor técnico:** @sec.
 
 > [!IMPORTANT]
-> Este runbook é **normativo**. Como o plano free não permite bloquear o botão de merge,
-> o cumprimento depende de **quem aperta o botão**. Se algo aqui não bater com o que o
-> GitHub mostra, pare e consulte o card do Kanban antes de forçar.
+> Este runbook é **normativo**. O ruleset bloqueia o que o GitHub expressa (PR, checks
+> obrigatórios); o que ele não expressa — squash e veredito do `@sec` — continua dependendo
+> de **quem aperta o botão**. Se algo aqui não bater com o que o GitHub mostra, pare e
+> consulte o card do Kanban antes de forçar.
 
 ---
 
@@ -35,27 +38,24 @@ Implementa a decisão **D4** do plano de adequação v2 (Onda 3, item 15). Compl
 
 ## 2. Estado atual dos repositórios
 
-Verificado em **20/12/2026** com `gh api repos/estudemarxismo/<repo>` (token da conta
-`opedropontes`, scopes `repo`, `workflow`, `project`, `read:org`):
+Verificado em **22/12/2026** com `gh api repos/estudemarxismo/<repo>`:
 
-```json
-// cms · site · schemas — (os três idênticos)
-{
-  "allow_merge_commit": true,
-  "allow_rebase_merge": true,
-  "allow_squash_merge": true,
-  "delete_branch_on_merge": false
-}
-```
+| repo | visibilidade | ruleset `protege-main` | checks obrigatórios (`required_status_checks`) |
+| :--- | :--- | :--- | :--- |
+| `site` | público | ativo (`30040966`) | `Qualidade & Segurança` · `E2E & A11y (shard 1/2)` · `E2E & A11y (shard 2/2)` · `Lighthouse CI (mobile)` · `Gitleaks (secret scan)` |
+| `cms` | público | ativo (`30055286`) + `main_protecao` (`29819662`) | `Supply-chain, Lint, Typecheck, Unit & Build` · `E2E editorial (Playwright + axe-core)` · `Autodoc (TypeDoc + baseline)` · `Semgrep (SAST — fail-on ERROR)` · `Gitleaks (secret scan)` · `Trivy (fs — vuln,secret,misconfig · fail CRITICAL/HIGH)` |
+| `schemas` | público | ativo (`30040968`) | `verify` · `docs` |
 
-```json
-// rulesets / branch protection — cms · site · schemas
-{"message":"Upgrade to GitHub Pro or make this repository public to enable this feature.","status":"403"}
-```
-
-**Leitura:** os três repositórios ainda aceitam **merge commit** e **rebase**, e **não**
-apagam a branch após o merge. Enquanto a correção (§3) não for aplicada, o squash-only é
-apenas combinado verbal.
+- Merge permitido nos três: **squash only** (`allow_merge_commit: false`,
+  `allow_rebase_merge: false`, `allow_squash_merge: true`, `delete_branch_on_merge: true`).
+- Bypass (`always`): `OrganizationAdmin` nos três; a integração GitHub App `6224911` (app do
+  CMS) em `cms` e `site`. `schemas` só tem o admin.
+- `required_approving_review_count: 0` e `strict_required_status_checks_policy: false` nos
+  três — por isso a revisão do `@sec` é procedural e a proteção contra checagem de um
+  commit antigo é a **identidade de árvore** no squash (§4, passo 6).
+- Os três têm `security.yml` (Gitleaks, Semgrep, Trivy) rodando em PR. **Onde o check não
+  está em `required_status_checks`** o scanner roda mas não bloqueia merge — a exigência
+  do gate é a linha do ruleset acima, não a existência do workflow.
 
 ---
 
@@ -137,8 +137,10 @@ estiver atrapalhando produção; registre o motivo no card.
 
 ## 5. Alerta de push direto na `main`
 
-Push direto na `main` **não é bloqueado** pelo GitHub no plano free. A detecção é por
-auditoria — não há, hoje, job dedicado.
+Push direto na `main` é bloqueado pelo ruleset (PR obrigatório) nos três repositórios desde
+22/12/2026. A auditoria abaixo fica como conferência de que o enforcement vale — os bypass
+`OrganizationAdmin` (todos) e da integração `6224911` (`cms` e `site`, `bypass_mode: always`)
+permitem contornar o ruleset. Não há, hoje, job dedicado de alerta.
 
 ### 5.1 Detectar
 
@@ -199,17 +201,20 @@ Não implementado neste runbook (exige PR própria + review @sec).
 
 ---
 
-## 6. Limitações do plano GitHub Free
+## 6. Limitações do enforcement atual
 
 | Limitação | Efeito | Mitigação |
 | :--- | :--- | :--- |
-| Sem *branch protection* / *rulesets* (403) | Nada impede push direto nem merge fora do padrão | Este runbook + revisão humana no GATE 2 + job de alerta (§5.3) |
-| Sem *required status checks* | CI vermelho não trava o botão de merge | Conferir `gh pr checks <N>` antes de mergear |
-| Sem revisão obrigatória | PR pode ser mergeado sem review | Regra de processo: merge só com veredito de @sec |
+| `required_approving_review_count: 0` | PR pode ser mergeado sem review | Regra de processo: merge só com veredito do `@sec` em `docs/reviews/` |
+| `strict_required_status_checks_policy: false` | check verde de um commit antigo pode valer para o head novo | Identidade de árvore no squash (§4, passo 6) + re-execução dos checks no head aprovado |
+| Bypass `OrganizationAdmin` (`always`, nos três) | admin pode passar por cima do ruleset | Risco residual declarado do dono |
+| Bypass da integração `6224911` em `cms` e `site` | a app do CMS pode mergear sem check | Decisão de settings pendente: manter só onde a app escreve |
 | 2FA da organização | Conta do PO é a fronteira de auth do CMS | **Ação do PO** (fora do escopo deste runbook) |
 
-**Risco residual aceito pelo PO** (D4): adotar o fluxo procedural agora e reavaliar upgrade
-para GitHub Team se houver reincidência de push direto ou merge fora do padrão.
+**Risco residual (D4, revisto em 22/12/2026):** com os três repositórios públicos e o
+`protege-main` ativo, o fluxo procedural deixou de ser a única camada — o requisito de
+upgrade de plano caiu. O que resta de processual é a revisão do `@sec`, que depende de quem
+aperta o botão.
 
 ---
 
