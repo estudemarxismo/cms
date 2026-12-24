@@ -5,6 +5,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { ToastProvider } from '../src/components/ToastProvider.js';
 import { WebmasterCategoriesPanel } from '../src/components/WebmasterCategoriesPanel.js';
 import type { CategoryDto } from '../src/lib/category-meta-editor.js';
+import { SECRET_SCANNING_HINT } from './helpers/push-protection.js';
 
 afterEach(() => {
   cleanup();
@@ -164,7 +165,7 @@ describe('Issue #14 — painel do editor de Categorias', () => {
         status: 422,
         body: {
           error: 'PUBLISH_SECRET_SCANNING_BLOCKED',
-          message: 'bloqueado',
+          message: SECRET_SCANNING_HINT,
           stage: 'push',
           subcode: 'SECRET_SCANNING_BLOCKED',
           bypassUrl,

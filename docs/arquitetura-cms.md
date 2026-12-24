@@ -255,10 +255,16 @@ fora do catálogo — é o que torna uma referência "quebrada" detectável.
    chars, antes da localização no GH013; review P2). `classifyGitPushFailure`
    em `apps/api/src/git/site-repo.ts`; contrato HTTP em
    `describeGitPushError`/`describeSecretScanningBlockedApiError`
-   (`apps/api/src/observability/errors.ts`); na UI, `describePublishError` mostra a mensagem do
-   caminho real e a URL de bypass rotulada como só-válida-para-quem-empurrou, e os painéis
-   estruturais (navegação/rodapé/FAQ/categorias) usam `describePublishError` e renderizam os
-   `details` (ex.: `bypassUrl`) no banner de outcome (review S2). Cobertura em `apps/api/tests/publish-branch-lease.test.ts` (retry contra remoto
+   (`apps/api/src/observability/errors.ts`); na UI, `describePublishError` repassa a `message`
+   do servidor no `PUBLISH_SECRET_SCANNING_BLOCKED` (o texto varia por `stage` — `push`, `pr`
+   compensado e `pr` sem compensação — e a microcopy fixa da UI fica só como fallback quando o
+   422 não traz `message`) e a URL de bypass vai rotulada como só-válida-para-quem-empurrou; o
+   rodapé do `PublishErrorBanner` é condicional ("Se o Pull Request já tiver sido aberto,
+   confira-o no GitHub antes de tentar de novo") — não afirma que nenhum PR foi aberto, porque
+   um 500 depois de `createPullRequest` deixa o PR aberto (follow-up S1 do review do PR #186,
+   issue #189). Os painéis estruturais (navegação/rodapé/FAQ/categorias) usam
+   `describePublishError` e renderizam os `details` (ex.: `bypassUrl`) no banner de outcome
+   (review S2). Cobertura em `apps/api/tests/publish-branch-lease.test.ts` (retry contra remoto
    *bare* real + lease no argv + classificação do stderr do incidente),
    `publish-secret-scanning-blocked.test.ts` (GH013 real via hook `pre-receive`, corpo da API, rota
    422, não-regressão do 422 genérico) e `publish-hardening.test.ts` (409/502/500).

@@ -319,9 +319,18 @@ interface PublishErrorBannerProps {
 }
 
 /**
+ * Rodapé do `PublishErrorBanner`: **condicional** — um 500 depois de `createPullRequest`
+ * (ex.: falha no bookkeeping da publicação) deixa o Pull Request aberto, então o banner
+ * não pode afirmar que nenhum PR existe (S1 do review do PR #186). O estado específico
+ * do erro (branch compensada, limpeza manual…) vem na `message` do servidor.
+ */
+const PUBLISH_ERROR_FOOTER =
+  'Se o Pull Request já tiver sido aberto, confira-o no GitHub antes de tentar de novo.';
+
+/**
  * Banner vermelho **persistente** de falha da publicação (`role="alert"`), com a
- * mensagem acionável do backend, a lista de detalhes (quando houver) e a ação
- * "Tentar de novo".
+ * mensagem acionável do backend, a lista de detalhes (quando houver), o rodapé
+ * condicional (`PUBLISH_ERROR_FOOTER`) e a ação "Tentar de novo".
  */
 export function PublishErrorBanner({
   message,
@@ -354,9 +363,7 @@ export function PublishErrorBanner({
               ))}
             </ul>
           )}
-          <p className="mt-1 text-xs text-red-700">
-            Nenhum Pull Request foi aberto — você pode tentar de novo com segurança.
-          </p>
+          <p className="mt-1 text-xs text-red-700">{PUBLISH_ERROR_FOOTER}</p>
         </div>
       </div>
       <div className="flex items-center gap-2">
