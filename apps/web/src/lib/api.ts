@@ -279,6 +279,9 @@ const PUBLISH_FRIENDLY_MESSAGES: Record<string, string> = {
   // ADR-0010c — lease explícito: o branch editorial remoto divergiu do que se ia empurrar.
   PUBLISH_BRANCH_CONFLICT:
     'O branch de publicação divergiu no GitHub (outra publicação alterou ou removeu o mesmo branch). Nada foi sobrescrito — publique novamente para refazer o push.',
+  // Push protection (secret scanning): o GitHub recusou o push por algo com cara de segredo.
+  PUBLISH_SECRET_SCANNING_BLOCKED:
+    'O GitHub bloqueou a publicação porque o conteúdo contém algo com aparência de segredo (push protection). Nada foi enviado ao repositório — revise o conteúdo e remova o trecho que parece segredo; se for um falso positivo, peça o bypass usando a URL abaixo e publique novamente.',
   // ADR-0010a — concorrência otimista: a revisão mudou desde que a aba carregou.
   // Nada foi enviado ao repositório; recarregar a versão e republicar resolve.
   STALE_DRAFT:
@@ -291,9 +294,13 @@ export interface PublishErrorInfo {
   details: string[];
 }
 
-/** Extrai detalhes legíveis de um erro de publish (`outputSummary`, `errors` do grafo). */
+/** Extrai detalhes legíveis de um erro de publish (`bypassUrl`, `outputSummary`, `errors`). */
 function extractPublishErrorDetails(error: ApiError): string[] {
   const details: string[] = [];
+
+  // Push protection: a URL de bypass devolvida pelo GitHub vem antes dos demais detalhes.
+  const bypassUrl = readErrorString(error.details, 'bypassUrl');
+  if (bypassUrl) details.push(`URL de bypass (GitHub): ${bypassUrl}`);
 
   const summary = error.details?.outputSummary;
   if (typeof summary === 'string' && summary.trim()) {
@@ -319,6 +326,7 @@ function extractPublishErrorDetails(error: ApiError): string[] {
 /**
  * Traduz um `ApiError` do fluxo de publicação para uma mensagem amigável + lista
  * de detalhes. Cobre os códigos documentados no backend: 422 `ASTRO_CHECK_FAILED`,
+ * 422 `PUBLISH_SECRET_SCANNING_BLOCKED` (com a URL de bypass nos detalhes),
  * 409 `GRAPH_INTEGRITY`/`INVALID_STATUS_TRANSITION`, 503 `PUBLISHER_NOT_CONFIGURED`,
  * 400 de validação de conteúdo/mídia e o 502 de indisponibilidade do GitHub.
  *

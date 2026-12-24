@@ -82,7 +82,7 @@ function resolveFailure(error: unknown): FailureOutcome | null {
   if (error instanceof GitPushError) {
     const descriptor = describeGitPushError(error);
     return {
-      status: descriptor.status === 409 ? 409 : 502,
+      status: descriptor.status,
       body: { error: descriptor.code, message: error.hint, ...descriptor.extra },
     };
   }

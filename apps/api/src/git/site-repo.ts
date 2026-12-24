@@ -20,6 +20,11 @@ import {
   type SiteContentType,
 } from '@estudemarxismo/shared';
 import { parseMdxDocument } from './serializer.js';
+import {
+  SECRET_SCANNING_BLOCKED_HINT,
+  extractPushProtectionBypassUrl,
+  isPushProtectionOutput,
+} from './push-protection.js';
 import type { Logger } from '../observability/logger.js';
 import { logStage, measureStage } from '../observability/timing.js';
 
@@ -350,12 +355,17 @@ export function isRegistryAuthFailure(output: string): boolean {
  *   default 2 min) e foi encerrado. Vale para **qualquer** comando Git do motor
  *   (`clone`, `fetch`, `ls-remote`, `push`), não só o push: a classificação
  *   existe para a fila do clone não congelar (achado A1 do review de 20/12).
+ * - `SECRET_SCANNING_BLOCKED` — o push foi recusado pela **push protection** do
+ *   GitHub (GH013, `GITHUB PUSH PROTECTION`/`Push cannot contain secrets`): o
+ *   conteúdo tem algo com aparência de segredo. A saída traz a URL de bypass
+ *   (`…/security/secret-scanning/unblock-secret/…`), extraída para `bypassUrl`.
  */
 export type GitPushSubcode =
   | 'PERMISSION_DENIED'
   | 'BRANCH_CONFLICT'
   | 'LEASE_UNAVAILABLE'
-  | 'TIMEOUT';
+  | 'TIMEOUT'
+  | 'SECRET_SCANNING_BLOCKED';
 
 /**
  * Mensagens **acionáveis** por subcódigo de falha de push (estáveis, sem detalhe
@@ -380,6 +390,7 @@ export const GIT_PUSH_HINT: Record<GitPushSubcode, string> = {
     'encerrado — a fila do repositório foi liberada e nada foi sobrescrito. Se for recorrente, ' +
     'verifique a rede do container (DNS, proxy, latência até o GitHub) e ajuste GIT_TIMEOUT_MS; ' +
     'publique novamente.',
+  SECRET_SCANNING_BLOCKED: SECRET_SCANNING_BLOCKED_HINT,
 };
 
 /**
@@ -387,10 +398,11 @@ export const GIT_PUSH_HINT: Record<GitPushSubcode, string> = {
  *
  * Distinta de `AstroCheckError` (conteúdo/verificação) e de `RegistryAuthError`
  * (credencial do registry npm): aqui a operação no repositório do site falhou por
- * **permissão** do App, por **conflito de branch** ou por **timeout** do processo.
- * A rota de publish mapeia para **502 `PUBLISH_GIT_PUSH_DENIED`** /
- * **502 `PUBLISH_GIT_PUSH_FAILED`** / **409 `PUBLISH_BRANCH_CONFLICT`** com o
- * `hint` acionável — nunca um 500 genérico.
+ * **permissão** do App, por **conflito de branch**, por **timeout** do processo ou
+ * por **push protection** (segredo no conteúdo). A rota de publish mapeia para
+ * **502 `PUBLISH_GIT_PUSH_DENIED`** / **502 `PUBLISH_GIT_PUSH_FAILED`** /
+ * **409 `PUBLISH_BRANCH_CONFLICT`** / **422 `PUBLISH_SECRET_SCANNING_BLOCKED`**
+ * com o `hint` acionável — nunca um 500 genérico.
  */
 export class GitPushError extends Error {
   /** Subcódigo estável (ver `GitPushSubcode`). */
@@ -399,13 +411,22 @@ export class GitPushError extends Error {
   readonly hint: string;
   /** Detalhe técnico (saída crua do git), para o log/auditoria — nunca a resposta. */
   readonly detail?: string;
+  /**
+   * URL de bypass da push protection (`…/security/secret-scanning/unblock-secret/<token>`)
+   * — só em `SECRET_SCANNING_BLOCKED` e quando o GitHub a devolve; `null` nos demais casos.
+   */
+  readonly bypassUrl: string | null;
 
-  constructor(subcode: GitPushSubcode, detail?: string) {
+  constructor(subcode: GitPushSubcode, detail?: string, bypassUrl?: string | null) {
     super(GIT_PUSH_HINT[subcode]);
     this.name = 'GitPushError';
     this.subcode = subcode;
     this.hint = GIT_PUSH_HINT[subcode];
     this.detail = detail;
+    this.bypassUrl =
+      subcode === 'SECRET_SCANNING_BLOCKED'
+        ? (bypassUrl ?? (detail ? extractPushProtectionBypassUrl(detail) : null))
+        : null;
   }
 }
 
@@ -414,22 +435,28 @@ export class GitPushError extends Error {
  * conhecido (o chamador relança o erro original → 500), para não mascarar falhas
  * desconhecidas como conflito.
  *
- * A ordem importa: um 403 de permissão pode vir acompanhado de `rejected`, então o
- * sinal de permissão é avaliado primeiro.
+ * A ordem importa: a **push protection** (GH013) vem primeiro porque a rejeição
+ * termina com `! [remote rejected] … (push declined due to repository rule
+ * violations)` — que casaria `rejected` e viraria `BRANCH_CONFLICT`; depois o
+ * sinal de permissão (um 403 pode vir acompanhado de `rejected`); por último o
+ * conflito de branch.
  *
  * @param output stdout+stderr+mensagem do push.
- * @returns `PERMISSION_DENIED`, `BRANCH_CONFLICT` ou `null`.
+ * @returns `SECRET_SCANNING_BLOCKED`, `PERMISSION_DENIED`, `BRANCH_CONFLICT` ou `null`.
  * @example
  * ```ts
  * classifyGitPushFailure('! [rejected] HEAD -> editorial/x (stale info)'); // 'BRANCH_CONFLICT'
  * classifyGitPushFailure('remote: Write access to repository not granted.'); // 'PERMISSION_DENIED'
+ * classifyGitPushFailure('remote: - GITHUB PUSH PROTECTION'); // 'SECRET_SCANNING_BLOCKED'
  * ```
  */
 export function classifyGitPushFailure(
   output: string,
-): 'PERMISSION_DENIED' | 'BRANCH_CONFLICT' | null {
+): 'PERMISSION_DENIED' | 'BRANCH_CONFLICT' | 'SECRET_SCANNING_BLOCKED' | null {
   const text = output ?? '';
   if (!text.trim()) return null;
+
+  if (isPushProtectionOutput(text)) return 'SECRET_SCANNING_BLOCKED';
 
   const permissionDenied =
     /write access to repository not granted/i.test(text) ||
@@ -1401,7 +1428,15 @@ export class SiteRepoService {
         remoteBranchExisted: currentRemoteSha !== null,
         reason: output.slice(0, 500),
       });
-      if (subcode) throw new GitPushError(subcode, output.slice(0, 1000));
+      if (subcode) {
+        // A URL de bypass fica no fim do stderr do GH013 (além dos 1000 chars do
+        // `detail`) — extrai do output completo para não perdê-la no truncamento.
+        const bypassUrl =
+          subcode === 'SECRET_SCANNING_BLOCKED'
+            ? extractPushProtectionBypassUrl(output)
+            : null;
+        throw new GitPushError(subcode, output.slice(0, 1000), bypassUrl);
+      }
       throw error;
     }
   }

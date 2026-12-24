@@ -21,7 +21,11 @@ import {
   publishRequests,
 } from '../db/schema.js';
 import { generateUuidV7 } from '../db/uuid.js';
-import type { GitHubPublisherClient, PullRequestResult } from '../git/github-app.js';
+import {
+  SecretScanningBlockedError,
+  type GitHubPublisherClient,
+  type PullRequestResult,
+} from '../git/github-app.js';
 import { PUBLISH_ATTRIBUTION_LINE } from '../git/publish-attribution.js';
 import { ContentValidationError, applySiteLifecycleStatus, serializeContentEntry } from '../git/serializer.js';
 import {
@@ -36,7 +40,10 @@ import { findDraftRecordById, recordRevisionEvent } from '../services/content-re
 import { canPublishViaPullRequest } from '../services/editorial-workflow.js';
 import { validateDraftRecordGraphIntegrity } from '../services/graph-integrity.js';
 import type { AlertSink } from '../observability/alert.js';
-import { describeGitPushError } from '../observability/errors.js';
+import {
+  describeGitPushError,
+  describeSecretScanningBlockedApiError,
+} from '../observability/errors.js';
 import type { Logger } from '../observability/logger.js';
 import { logStage, measureStage } from '../observability/timing.js';
 import {
@@ -235,7 +242,10 @@ interface PublishFailureContext {
  * - `PERMISSION_DENIED` → **502 `PUBLISH_GIT_PUSH_DENIED`** (App sem `Contents:
  *   Read and write` no repo site);
  * - `LEASE_UNAVAILABLE` → **502 `PUBLISH_GIT_PUSH_FAILED`** (não deu para ler o SHA
- *   remoto; abortado sem sobrescrever).
+ *   remoto; abortado sem sobrescrever);
+ * - `SECRET_SCANNING_BLOCKED` → **422 `PUBLISH_SECRET_SCANNING_BLOCKED`** (push
+ *   protection: conteúdo com cara de segredo) com `bypassUrl` (a URL `unblock-secret`
+ *   do GitHub, ou `null`) e o `hint` acionável.
  *
  * Isolado do handler para manter a complexidade ciclomática do fluxo de publish sob o
  * gate do lint (≤ 20 em `routes|services`).
@@ -247,11 +257,13 @@ async function resolveGitPushFailure(
   const { db, actor, draftId, draftSlug, branchName, relativePath, alert } = context;
   const descriptor = describeGitPushError(error);
   const isConflict = error.subcode === 'BRANCH_CONFLICT';
+  const isSecretScanning = error.subcode === 'SECRET_SCANNING_BLOCKED';
   const auditAction: Record<GitPushSubcode, string> = {
     BRANCH_CONFLICT: 'draft.publish_branch_conflict',
     PERMISSION_DENIED: 'draft.publish_push_denied',
     LEASE_UNAVAILABLE: 'draft.publish_push_failed',
     TIMEOUT: 'draft.publish_push_timeout',
+    SECRET_SCANNING_BLOCKED: 'draft.publish_secret_scanning_blocked',
   };
 
   await recordAuditLog(db, {
@@ -270,7 +282,7 @@ async function resolveGitPushFailure(
   // 409 é um conflito acionável (o editor resolve republicando), não um 5xx →
   // nível `warn` para não poluir o canal de alerta com retry normal de operação.
   void alert?.notify({
-    event: 'publish.push_failed',
+    event: isSecretScanning ? 'publish.secret_scanning_blocked' : 'publish.push_failed',
     code: descriptor.code,
     level: isConflict ? 'warn' : 'error',
     entityId: draftId,
@@ -278,7 +290,7 @@ async function resolveGitPushFailure(
   });
 
   return {
-    status: descriptor.status === 409 ? 409 : 502,
+    status: descriptor.status,
     body: {
       error: descriptor.code,
       message: error.hint,
@@ -296,8 +308,11 @@ async function resolveGitPushFailure(
  *   o `hint` acionável do PAT;
  * - `AstroCheckError` → **422** `ASTRO_CHECK_FAILED` com `stage` (`install`/`check`)
  *   e o tail real da saída;
- * - `GitPushError` → **409** `PUBLISH_BRANCH_CONFLICT` / **502** `PUBLISH_GIT_PUSH_*`
- *   (push rejeitado por conflito de branch ou permissão do App);
+ * - `GitPushError` → **409** `PUBLISH_BRANCH_CONFLICT` / **422**
+ *   `PUBLISH_SECRET_SCANNING_BLOCKED` / **502** `PUBLISH_GIT_PUSH_*` (push rejeitado
+ *   por conflito de branch, push protection ou permissão do App);
+ * - `SecretScanningBlockedError` → **422 `PUBLISH_SECRET_SCANNING_BLOCKED`** (push
+ *   protection com `secret_scanning` no corpo da API) com `bypassUrl`;
  * - qualquer outra exceção → `null` (o chamador relança e o boundary trata).
  *
  * Isolado do handler para manter a complexidade ciclomática do fluxo de publish sob
@@ -375,6 +390,39 @@ async function resolvePublishFailure(
         stage: error.stage,
         outputSummary: error.outputSummary,
       },
+    };
+  }
+
+  if (error instanceof SecretScanningBlockedError) {
+    // Push protection bloqueou a escrita na API (corpo `secret_scanning`): erro de
+    // CONTEÚDO (422) — o autor revisa/remove o segredo ou pede o bypass. Auditoria
+    // própria + alerta, igual ao bloqueio do `git push`.
+    const descriptor = describeSecretScanningBlockedApiError(error);
+    await recordAuditLog(db, {
+      actorId: actor.id,
+      actorEmail: actor.email,
+      action: 'draft.publish_secret_scanning_blocked',
+      entityType: 'draft',
+      entityId: draftId,
+      metadata: {
+        branchName,
+        relativePath,
+        stage: descriptor.extra.stage,
+        githubStatus: error.status,
+        placeholderIds: error.placeholderIds,
+        detail: error.detail?.slice(0, 500) ?? null,
+      },
+    });
+    void alert?.notify({
+      event: 'publish.secret_scanning_blocked',
+      code: descriptor.code,
+      level: 'error',
+      entityId: draftId,
+      summary: `GitHub bloqueou a escrita do rascunho ${draftSlug} por secret scanning (push protection)`,
+    });
+    return {
+      status: 422,
+      body: { error: descriptor.code, message: descriptor.message, ...descriptor.extra },
     };
   }
 
@@ -990,6 +1038,7 @@ export function createPublishRouter(options: PublishRouterOptions) {
       );
 
       let commitSha: string;
+      let pr: PullRequestResult;
       try {
         ({ commitSha } = await siteRepo.commitAndPushBranch({
           branchName,
@@ -1009,6 +1058,26 @@ export function createPublishRouter(options: PublishRouterOptions) {
             })),
           ],
         }));
+
+        // O PR abre dentro do mesmo `try`: falhas classificadas do PR (ex.: push
+        // protection com `secret_scanning` no corpo da API) caem no mesmo contrato do
+        // push (`resolvePublishFailure`), sem 500 genérico.
+        pr = await measureStage(options.logger, 'pr_create', () =>
+          githubClient.createPullRequest({
+            title: `[CMS] ${parsedType.data}: ${record.draft.title}`,
+            head: branchName,
+            base: siteRepo.baseBranch,
+            body: [
+              `Publicação gerada pelo **Estude Marxismo CMS**.`,
+              ``,
+              `- **Coleção:** \`${parsedType.data}\``,
+              `- **Slug:** \`${record.draft.slug}\``,
+              `- **Arquivo:** \`${relativePath}\``,
+              `- **Commit:** \`${commitSha.slice(0, 7)}\``,
+              PUBLISH_ATTRIBUTION_LINE,
+            ].join('\n'),
+          }),
+        );
       } catch (err) {
         const failure = await resolvePublishFailure(err, {
           db: options.db,
@@ -1027,23 +1096,6 @@ export function createPublishRouter(options: PublishRouterOptions) {
           rmSync(variantStagingDir, { recursive: true, force: true });
         }
       }
-
-      const pr = await measureStage(options.logger, 'pr_create', () =>
-        githubClient.createPullRequest({
-          title: `[CMS] ${parsedType.data}: ${record.draft.title}`,
-          head: branchName,
-          base: siteRepo.baseBranch,
-          body: [
-            `Publicação gerada pelo **Estude Marxismo CMS**.`,
-            ``,
-            `- **Coleção:** \`${parsedType.data}\``,
-            `- **Slug:** \`${record.draft.slug}\``,
-            `- **Arquivo:** \`${relativePath}\``,
-            `- **Commit:** \`${commitSha.slice(0, 7)}\``,
-            PUBLISH_ATTRIBUTION_LINE,
-          ].join('\n'),
-        }),
-      );
 
       // Etapa 0.3 (#38) + Errata 2 (ADR-0010): o bookkeeping é gravado em UMA transação
       // (que reavalia a versão como 1ª instrução). `commitPublishBookkeeping` devolve a

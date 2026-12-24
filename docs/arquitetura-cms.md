@@ -233,11 +233,23 @@ fora do catálogo — é o que torna uma referência "quebrada" detectável.
    `BRANCH_CONFLICT` = **409 `PUBLISH_BRANCH_CONFLICT`** (`stale info`/`rejected`/`fetch first`/
    `non-fast-forward`; nível `warn`, acionável por retry/limpeza); `PERMISSION_DENIED` = **502
    `PUBLISH_GIT_PUSH_DENIED`** (`Write access to repository not granted`/403 — App sem *Contents:
-   Read and write*); `LEASE_UNAVAILABLE` = **502 `PUBLISH_GIT_PUSH_FAILED`**. Classificação em
-   `classifyGitPushFailure` (`apps/api/src/git/site-repo.ts`); contrato HTTP em
-   `describeGitPushError` (`apps/api/src/observability/errors.ts`). Cobertura em
-   `apps/api/tests/publish-branch-lease.test.ts` (retry contra remoto *bare* real + lease no argv +
-   classificação do stderr do incidente) e no `publish-hardening.test.ts` (409/502/500).
+   Read and write*); `LEASE_UNAVAILABLE` = **502 `PUBLISH_GIT_PUSH_FAILED`**;
+   `SECRET_SCANNING_BLOCKED` = **422 `PUBLISH_SECRET_SCANNING_BLOCKED`** — o **push protection**
+   do GitHub (GH013, `GITHUB PUSH PROTECTION`/`Push cannot contain secrets`) bloqueia o push de
+   conteúdo com cara de segredo e devolve a URL `…/security/secret-scanning/unblock-secret/<token>`,
+   extraída para o campo `bypassUrl` da resposta (`null` quando ausente) com o `hint` acionável. A
+   classificação (`isPushProtectionOutput`/`extractPushProtectionBypassUrl`,
+   `apps/api/src/git/push-protection.ts`) roda **antes** de `rejected`/`BRANCH_CONFLICT` (a rejeição
+   do GH013 termina com `[remote rejected] …`). A variante de **API**
+   (`createGitHubAppClient.createPullRequest` com 409/422 e `secret_scanning` no corpo →
+   `SecretScanningBlockedError`) cai no MESMO contrato com `stage: 'pr'`. `classifyGitPushFailure`
+   em `apps/api/src/git/site-repo.ts`; contrato HTTP em
+   `describeGitPushError`/`describeSecretScanningBlockedApiError`
+   (`apps/api/src/observability/errors.ts`); na UI, `describePublishError` mostra a URL de bypass
+   nos detalhes. Cobertura em `apps/api/tests/publish-branch-lease.test.ts` (retry contra remoto
+   *bare* real + lease no argv + classificação do stderr do incidente),
+   `publish-secret-scanning-blocked.test.ts` (GH013 real via hook `pre-receive`, corpo da API, rota
+   422, não-regressão do 422 genérico) e `publish-hardening.test.ts` (409/502/500).
 7. **Concorrência otimista por revisão no publish (ADR-0010a, 17/12).** O
    `POST /api/drafts/:id/publish` passou a **exigir corpo** com `{ "expectedVersion": <n> }` —
    a versão da revisão que a aba carregou (`Draft.version`), o **mesmo primitivo** do CAS do
