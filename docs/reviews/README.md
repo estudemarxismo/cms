@@ -70,6 +70,7 @@
 | ci-vitest-workers-e-min-release-age (PR #160) | APROVADO | 2 | 579a4a5..ef69d28 | 20/12/2026 |
 | backup-degraded-r2 (PR #162) | APROVADO | 1 | 579a4a5..0d50398 | 20/12/2026 |
 | push-protection-publish-422 (PR #180) | APROVADO | 1 | cc6af39..ce9379b | 24/12/2026 |
+| push-protection-publish-422-followups (PR #186) | APROVADO | 3 | e707be8..326357d | 24/12/2026 |
 
 ## Referências
 
