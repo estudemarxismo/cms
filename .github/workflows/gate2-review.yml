@@ -1,0 +1,50 @@
+name: GATE 2 — parecer @sec
+
+# Verificação TÉCNICA do GATE 2 (metodologia v2): um PR que mexe em código precisa
+# de `docs/reviews/<feature>-review.md` com `verdict: APROVADO` cobrindo o head.
+# Nasce em modo REPORT-ONLY (não está em `required_status_checks` do ruleset
+# `protege-main`) — o PO decide quando virar blocking.
+# Fundamentação e operação: `docs/runbooks/gate2-review-check.md`.
+
+on:
+  pull_request:
+    branches: [main]
+    types: [opened, synchronize, reopened, ready_for_review, labeled, unlabeled, edited]
+
+concurrency:
+  group: gate2-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+  pull-requests: read
+
+jobs:
+  gate2-parecer:
+    name: GATE 2 — parecer @sec
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    env:
+      # report  = NUNCA falha o job: emite annotation + step summary. Default.
+      # enforce = falha (exit 1) quando falta o parecer. Para virar BLOQUEANTE
+      #           ainda é preciso exigir este check em `required_status_checks`
+      #           do ruleset `protege-main` (mudança de settings = OK do PO).
+      GATE2_MODE: report
+      GATE2_TARGET_REF: origin/main
+      PR_NUMBER: ${{ github.event.pull_request.number }}
+      BASE_SHA: ${{ github.event.pull_request.base.sha }}
+      HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+      PR_AUTHOR: ${{ github.event.pull_request.user.login }}
+      PR_LABELS: ${{ join(github.event.pull_request.labels.*.name, ',') }}
+      PR_DRAFT: ${{ github.event.pull_request.draft }}
+    steps:
+      # Actions pinadas por SHA, como o resto do repo. fetch-depth: 0 é
+      # necessário: o script usa merge-base e diffs entre o head revisado e o
+      # head do PR.
+      - name: Checkout (histórico completo — merge-base e drift)
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+
+      - name: Gate — parecer do @sec (docs/reviews/*-review.md)
+        run: node scripts/check-gate2-review.mjs
