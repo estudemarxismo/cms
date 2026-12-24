@@ -12,7 +12,7 @@ import { useState } from 'react';
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { ROLE_PERMISSIONS, type Draft, type User } from '@estudemarxismo/shared';
-import { PublishProgressBanner } from '../src/components/SiteCatalogFeedback.js';
+import { PublishErrorBanner, PublishProgressBanner } from '../src/components/SiteCatalogFeedback.js';
 import { App } from '../src/App.js';
 import { TextAnalysisEditor } from '../src/components/TextAnalysisEditor.js';
 import { ToastProvider } from '../src/components/ToastProvider.js';
@@ -113,6 +113,26 @@ const reviewDraft: Draft = {
   createdAt: '2026-12-15T00:00:00Z',
   updatedAt: '2026-12-15T00:00:00Z',
 };
+
+describe('PublishErrorBanner — rodapé honesto (S1 do review do PR #180)', () => {
+  it('não afirma que nada foi alterado no repositório — o stage "pr" já empurrou a branch', () => {
+    render(
+      <PublishErrorBanner
+        message="O GitHub bloqueou a publicação porque o conteúdo contém algo com aparência de segredo (push protection)."
+        details={[
+          'URL de bypass (GitHub — só abre para quem fez o push): https://github.com/estudemarxismo/site/security/secret-scanning/unblock-secret/AbCd',
+        ]}
+        onRetry={() => {}}
+        onDismiss={() => {}}
+      />,
+    );
+
+    const banner = screen.getByTestId('publish-error-banner');
+    expect(banner).not.toHaveTextContent(/Nada foi alterado no repositório/i);
+    expect(banner).toHaveTextContent(/Nenhum Pull Request foi aberto/i);
+    expect(banner).toHaveTextContent(/só abre para quem fez o push/);
+  });
+});
 
 describe('PublishProgressBanner — componente do estado publishing', () => {
   it('anuncia o progresso com role=status, aria-live, aria-busy e a fase honesta', () => {

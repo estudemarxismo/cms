@@ -32,6 +32,7 @@ interface ApiState {
   groups: FaqGroupDto[];
   items: FaqItemDto[];
   calls: { method: string; url: string; body?: unknown }[];
+  publishError?: { status: number; body: unknown };
 }
 
 function stubApi(state: ApiState) {
@@ -72,6 +73,7 @@ function stubApi(state: ApiState) {
         return mockJson({ group: state.groups.find((g) => g.id === id) });
       }
       if (s === '/api/webmaster/faq/publish' && method === 'POST') {
+        if (state.publishError) return mockJson(state.publishError.body, state.publishError.status);
         return mockJson({
           published: true,
           branchName: 'editorial/faq-pagina',
@@ -161,6 +163,38 @@ describe('Issue #14 — painel do editor de FAQ', () => {
     expect(outcome).toHaveTextContent(/Pull Request #14/i);
     const link = within(outcome).getByRole('link', { name: /Ver Pull Request/i });
     expect(link).toHaveAttribute('href', 'https://github.com/estudemarxismo/site/pull/14');
+  });
+
+  it('S2: 422 de push protection mostra a mensagem acionável e o bypassUrl nos detalhes do outcome', async () => {
+    const bypassUrl =
+      'https://github.com/estudemarxismo/site/security/secret-scanning/unblock-secret/AbCdEfGhIjKlMnOpQrStUvWxYz012345';
+    const state = {
+      groups: [...BASE_GROUPS],
+      items: [...BASE_ITEMS],
+      calls: [] as { method: string; url: string }[],
+      publishError: {
+        status: 422,
+        body: {
+          error: 'PUBLISH_SECRET_SCANNING_BLOCKED',
+          message: 'bloqueado',
+          stage: 'push',
+          subcode: 'SECRET_SCANNING_BLOCKED',
+          bypassUrl,
+        },
+      },
+    };
+    stubApi(state);
+    renderPanel();
+
+    const panel = await screen.findByTestId('webmaster-faq-panel');
+    fireEvent.click(await within(panel).findByTestId('faq-publish'));
+
+    const outcome = await within(panel).findByTestId('faq-publish-outcome');
+    expect(outcome).toHaveTextContent(/aparência de segredo/i);
+    expect(outcome).toHaveTextContent(/GitHub App/);
+    const details = await within(outcome).findByTestId('faq-publish-outcome-details');
+    expect(details).toHaveTextContent(bypassUrl);
+    expect(details).toHaveTextContent(/só abre para quem fez o push/);
   });
 
   it('N-2: sem a prop canManage não renderiza nada (default fail-closed) e não dispara GET', () => {

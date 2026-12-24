@@ -280,8 +280,11 @@ const PUBLISH_FRIENDLY_MESSAGES: Record<string, string> = {
   PUBLISH_BRANCH_CONFLICT:
     'O branch de publicação divergiu no GitHub (outra publicação alterou ou removeu o mesmo branch). Nada foi sobrescrito — publique novamente para refazer o push.',
   // Push protection (secret scanning): o GitHub recusou o push por algo com cara de segredo.
+  // O push é feito pelo GitHub App do CMS (sem identidade de usuário): a URL `unblock-secret`
+  // gerada por ele só abre para quem fez o push — a microcopy manda refazer o push com a
+  // própria identidade de quem tem privilégio de bypass, nunca "use a URL abaixo".
   PUBLISH_SECRET_SCANNING_BLOCKED:
-    'O GitHub bloqueou a publicação porque o conteúdo contém algo com aparência de segredo (push protection). Nada foi enviado ao repositório — revise o conteúdo e remova o trecho que parece segredo; se for um falso positivo, peça o bypass usando a URL abaixo e publique novamente.',
+    'O GitHub bloqueou a publicação porque o conteúdo contém algo com aparência de segredo (push protection). Nenhum Pull Request foi aberto — revise o conteúdo e remova o trecho que parece segredo. Se for um falso positivo: a URL de bypass devolvida pelo GitHub só abre para quem fez o push, e o push do publish é feito pelo GitHub App do CMS — quem tem privilégio de bypass precisa refazer o push com a própria identidade e abrir a URL gerada para o push dele; depois publique novamente.',
   // ADR-0010a — concorrência otimista: a revisão mudou desde que a aba carregou.
   // Nada foi enviado ao repositório; recarregar a versão e republicar resolve.
   STALE_DRAFT:
@@ -298,9 +301,10 @@ export interface PublishErrorInfo {
 function extractPublishErrorDetails(error: ApiError): string[] {
   const details: string[] = [];
 
-  // Push protection: a URL de bypass devolvida pelo GitHub vem antes dos demais detalhes.
+  // Push protection: a URL de bypass devolvida pelo GitHub vem antes dos demais detalhes —
+  // rotulada como só-válida-para-quem-empurrou (o push do publish é do GitHub App, sem usuário).
   const bypassUrl = readErrorString(error.details, 'bypassUrl');
-  if (bypassUrl) details.push(`URL de bypass (GitHub): ${bypassUrl}`);
+  if (bypassUrl) details.push(`URL de bypass (GitHub — só abre para quem fez o push): ${bypassUrl}`);
 
   const summary = error.details?.outputSummary;
   if (typeof summary === 'string' && summary.trim()) {
@@ -345,6 +349,25 @@ export function describePublishError(error: ApiError): PublishErrorInfo {
     message: PUBLISH_FRIENDLY_MESSAGES[error.code] ?? error.message,
     details: extractPublishErrorDetails(error),
   };
+}
+
+/**
+ * Traduz uma falha capturada no `catch` de um publish para o `PublishErrorInfo` do
+ * banner de outcome (mensagem amigável + `details`, ex.: `bypassUrl`) — `null` quando
+ * o erro não é um `ApiError`. Usada pelos painéis estruturais (navegação/rodapé/FAQ/
+ * categorias) para compartilhar o vocabulário do publish de conteúdo (S2 do review do
+ * PR #180) sem somar complexidade a cada painel.
+ *
+ * @param error Erro capturado no `catch` do publish.
+ * @returns `{ message, details }` ou `null` (erro não normalizado pela API).
+ * @example
+ * ```ts
+ * const info = toPublishErrorInfo(new ApiError(422, 'PUBLISH_SECRET_SCANNING_BLOCKED', '…'));
+ * info?.message; // mensagem do caminho real do push protection
+ * ```
+ */
+export function toPublishErrorInfo(error: unknown): PublishErrorInfo | null {
+  return error instanceof ApiError ? describePublishError(error) : null;
 }
 
 /**

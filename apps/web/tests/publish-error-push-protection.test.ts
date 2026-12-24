@@ -28,6 +28,27 @@ describe('describePublishError — PUBLISH_SECRET_SCANNING_BLOCKED', () => {
     expect(info.details[0]).toContain(BYPASS_URL);
   });
 
+  it('microcopy não manda abrir a URL do push do App: descreve o caminho real (refazer o push com a própria identidade)', () => {
+    const error = new ApiError(422, 'PUBLISH_SECRET_SCANNING_BLOCKED', 'bloqueado', undefined, {
+      error: 'PUBLISH_SECRET_SCANNING_BLOCKED',
+      stage: 'push',
+      bypassUrl: BYPASS_URL,
+    });
+
+    const info = describePublishError(error);
+    // A URL `unblock-secret` gerada pelo push do GitHub App só abre para quem fez o push:
+    // a microcopy não pode dizer "peça o bypass usando a URL abaixo" nem "nada foi enviado"
+    // para o stage 'pr' (a mensagem vale para os dois stages).
+    expect(info.message).not.toMatch(/URL abaixo/i);
+    expect(info.message).not.toMatch(/Nada foi enviado ao repositório/);
+    expect(info.message).toMatch(/Nenhum Pull Request foi aberto/);
+    expect(info.message).toMatch(/GitHub App/);
+    expect(info.message).toMatch(/própria identidade/);
+    // Nos detalhes a URL vem rotulada como só-válida-para-quem-empurrou.
+    expect(info.details[0]).toContain('só abre para quem fez o push');
+    expect(info.details[0]).toContain(BYPASS_URL);
+  });
+
   it('sem bypassUrl no corpo não inventa detalhe de URL (contrato estável)', () => {
     const error = new ApiError(422, 'PUBLISH_SECRET_SCANNING_BLOCKED', 'bloqueado', undefined, {
       error: 'PUBLISH_SECRET_SCANNING_BLOCKED',

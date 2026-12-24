@@ -279,6 +279,34 @@ export function PublishSuccessBanner({ prNumber, prUrl, onDismiss }: PublishSucc
   );
 }
 
+/**
+ * Lista de **detalhes acionáveis** do banner de outcome de um painel estrutural
+ * (`bypassUrl`, `outputSummary`, `errors`) — S2 do review do PR #180. Não renderiza
+ * nada quando a lista está vazia.
+ *
+ * @param props.details Detalhes já prontos para exibição (vindos de `describePublishError`).
+ * @param props.testId `data-testid` da lista (um por painel: `nav-`, `footer-`, `faq-`, `categories-`).
+ * @returns A lista `<ul>` com os detalhes, ou `null` quando não há detalhes.
+ */
+export function PublishOutcomeDetails({
+  details,
+  testId,
+}: {
+  details?: string[];
+  testId: string;
+}) {
+  if (!details || details.length === 0) return null;
+  return (
+    <ul data-testid={testId} className="mt-1.5 list-disc space-y-0.5 pl-4 text-xs">
+      {details.map((detail, index) => (
+        <li key={index} className="break-words">
+          {detail}
+        </li>
+      ))}
+    </ul>
+  );
+}
+
 interface PublishErrorBannerProps {
   /** Mensagem amigável vinda do `describePublishError` (ou fallback da UI). */
   message: string;
@@ -327,7 +355,7 @@ export function PublishErrorBanner({
             </ul>
           )}
           <p className="mt-1 text-xs text-red-700">
-            Nada foi alterado no repositório — você pode tentar de novo com segurança.
+            Nenhum Pull Request foi aberto — você pode tentar de novo com segurança.
           </p>
         </div>
       </div>

@@ -34,7 +34,11 @@ function item(partial: Partial<NavigationItemDto> & { id: string; label: string 
 }
 
 /** Instala um mock de fetch cobrindo menus/itens/publish. */
-function stubApi(state: { items: NavigationItemDto[]; calls: { method: string; url: string; body?: unknown }[] }) {
+function stubApi(state: {
+  items: NavigationItemDto[];
+  calls: { method: string; url: string; body?: unknown }[];
+  publishError?: { status: number; body: unknown };
+}) {
   vi.stubGlobal(
     'fetch',
     vi.fn(async (url: string | URL, init?: RequestInit) => {
@@ -64,6 +68,7 @@ function stubApi(state: { items: NavigationItemDto[]; calls: { method: string; u
         return mockJson({ deleted: true, softDeleted: true, id });
       }
       if (s === '/api/webmaster/navigation/publish' && method === 'POST') {
+        if (state.publishError) return mockJson(state.publishError.body, state.publishError.status);
         return mockJson({
           published: true,
           menuCode: 'header_main',
@@ -156,6 +161,37 @@ describe('Issue #12 — painel do editor de Cabeçalho/Menus', () => {
     expect(outcome).toHaveTextContent(/Pull Request #42/i);
     const link = within(outcome).getByRole('link', { name: /Ver Pull Request/i });
     expect(link).toHaveAttribute('href', 'https://github.com/estudemarxismo/site/pull/42');
+  });
+
+  it('S2: 422 de push protection mostra a mensagem acionável e o bypassUrl nos detalhes do outcome', async () => {
+    const bypassUrl =
+      'https://github.com/estudemarxismo/site/security/secret-scanning/unblock-secret/AbCdEfGhIjKlMnOpQrStUvWxYz012345';
+    const state = {
+      items: [...BASE_ITEMS],
+      calls: [] as { method: string; url: string }[],
+      publishError: {
+        status: 422,
+        body: {
+          error: 'PUBLISH_SECRET_SCANNING_BLOCKED',
+          message: 'bloqueado',
+          stage: 'push',
+          subcode: 'SECRET_SCANNING_BLOCKED',
+          bypassUrl,
+        },
+      },
+    };
+    stubApi(state);
+    renderPanel();
+
+    const panel = await screen.findByTestId('webmaster-navigation-panel');
+    fireEvent.click(await within(panel).findByTestId('nav-publish'));
+
+    const outcome = await within(panel).findByTestId('nav-publish-outcome');
+    expect(outcome).toHaveTextContent(/aparência de segredo/i);
+    expect(outcome).toHaveTextContent(/GitHub App/);
+    const details = await within(outcome).findByTestId('nav-publish-outcome-details');
+    expect(details).toHaveTextContent(bypassUrl);
+    expect(details).toHaveTextContent(/só abre para quem fez o push/);
   });
 
   it('N-2: sem a prop canManage não renderiza nada (default fail-closed) e não dispara GET', () => {

@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { ArrowDown, ArrowUp, Eye, EyeOff, GitPullRequest, Link2, Loader2, Plus, Trash2 } from 'lucide-react';
-import { ApiError, cmsApi } from '../lib/api.js';
+import { ApiError, cmsApi, toPublishErrorInfo } from '../lib/api.js';
 import {
   buildPreviewTree,
   validatePreviewTree,
@@ -9,6 +9,7 @@ import {
   type NavigationItemKind,
   type NavigationMenuDto,
 } from '../lib/navigation-editor.js';
+import { PublishOutcomeDetails } from './SiteCatalogFeedback.js';
 import { FormField, InlineConfirm, ValidationSummary, type ValidationSummaryItem } from './forms/index.js';
 import { useResetWhenHidden, whenActiveTab } from './useResetWhenHidden.js';
 import { useToast } from './ToastProvider.js';
@@ -18,6 +19,8 @@ interface PublishOutcome {
   tone: 'success' | 'error';
   message: string;
   prUrl?: string;
+  /** Detalhes acionáveis do erro (`bypassUrl`, `outputSummary`, `errors`) — S2. */
+  details?: string[];
 }
 
 /**
@@ -190,8 +193,14 @@ export function WebmasterNavigationPanel({
       });
       notify({ message: `PR #${res.pr.number} aberto no GitHub.`, tone: 'success' });
     } catch (err) {
-      const info = err instanceof ApiError ? err : null;
-      setOutcome({ tone: 'error', message: info?.message ?? 'Não foi possível publicar o cabeçalho.' });
+      // S2: mesmo vocabulário do publish de conteúdo (`describePublishError`) — a
+      // mensagem amigável + os `details` (ex.: `bypassUrl` de push protection) vão ao outcome.
+      const info = toPublishErrorInfo(err);
+      setOutcome({
+        tone: 'error',
+        message: info?.message ?? 'Não foi possível publicar o cabeçalho.',
+        details: info?.details,
+      });
       notify({ message: info?.message ?? 'Falha ao publicar.', tone: 'error' });
     } finally {
       setBusy(false);
@@ -381,6 +390,10 @@ export function WebmasterNavigationPanel({
                   Ver Pull Request
                 </a>
               )}
+              <PublishOutcomeDetails
+                details={outcome.details}
+                testId="nav-publish-outcome-details"
+              />
             </div>
           )}
         </div>

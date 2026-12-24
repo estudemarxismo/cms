@@ -27,7 +27,10 @@ import type { ContentfulStatusCode } from 'hono/utils/http-status';
 import type { User } from '@estudemarxismo/shared';
 import { isTransactionActive, recordAuditLog, type CmsDatabase } from '../db/client.js';
 import { SecretScanningBlockedError } from '../git/github-app.js';
-import { SECRET_SCANNING_BLOCKED_HINT } from '../git/push-protection.js';
+import {
+  SECRET_SCANNING_BLOCKED_PR_COMPENSATED_HINT,
+  SECRET_SCANNING_BLOCKED_PR_HINT,
+} from '../git/push-protection.js';
 import { AstroCheckError, GitPushError, RegistryAuthError } from '../git/site-repo.js';
 import { ContentValidationError } from '../git/serializer.js';
 import { MediaPublishError } from '../services/media-publish.js';
@@ -182,10 +185,17 @@ export function describeGitPushError(
  * `{ error, message, …extra }`: **422 `PUBLISH_SECRET_SCANNING_BLOCKED`** com
  * `bypassUrl` (quando o corpo trouxe; senão `null`) e a instrução acionável.
  *
+ * A mensagem é **por stage** (S1 do review do PR #180): este bloqueio acontece depois
+ * de `commitAndPushBranch`, então a branch editorial já foi enviada ao repositório —
+ * a mensagem **não** diz que nada foi enviado. Com `branchCompensated: true` (o CMS
+ * removeu a branch via `deleteRemoteBranch`) afirma a remoção; sem isso, manda remover
+ * a branch manualmente.
+ *
  * Reutilizada pela rota de publish (`resolvePublishFailure`) para auditar/alertar
  * com o mesmo corpo — um único ponto de verdade do contrato HTTP.
  *
  * @param error Bloqueio tipado vindo do cliente GitHub.
+ * @param options.branchCompensated `true` quando a branch já empurrada foi removida do remoto.
  * @returns Descritor `{ status, code, message, extra }` do contrato da API.
  * @example
  * ```ts
@@ -195,11 +205,14 @@ export function describeGitPushError(
  */
 export function describeSecretScanningBlockedApiError(
   error: SecretScanningBlockedError,
+  options: { branchCompensated?: boolean } = {},
 ): ErrorDescriptor {
   return {
     status: 422,
     code: 'PUBLISH_SECRET_SCANNING_BLOCKED',
-    message: SECRET_SCANNING_BLOCKED_HINT,
+    message: options.branchCompensated
+      ? SECRET_SCANNING_BLOCKED_PR_COMPENSATED_HINT
+      : SECRET_SCANNING_BLOCKED_PR_HINT,
     extra: {
       stage: 'pr',
       subcode: 'SECRET_SCANNING_BLOCKED',
