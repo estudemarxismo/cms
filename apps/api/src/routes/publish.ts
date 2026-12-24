@@ -232,6 +232,8 @@ interface PublishFailureContext {
   branchName: string;
   relativePath: string;
   alert?: AlertSink;
+  /** `true` quando a branch já empurrada foi removida do remoto (compensação do `stage: 'pr'`). */
+  branchCompensated?: boolean;
 }
 
 /**
@@ -277,6 +279,9 @@ async function resolveGitPushFailure(
       relativePath,
       subcode: error.subcode,
       detail: error.detail?.slice(0, 500) ?? null,
+      // P2: `detail` corta em 500 chars (antes da localização no GH013) — o extrato
+      // sanitizado (`arquivo:linha`, sem o token da URL) fica num campo próprio.
+      ...(isSecretScanning ? { locations: error.locations } : {}),
     },
   });
   // 409 é um conflito acionável (o editor resolve republicando), não um 5xx →
@@ -298,6 +303,61 @@ async function resolveGitPushFailure(
       ...(isConflict ? { branchName } : {}),
     },
   };
+}
+
+/**
+ * Compensa a branch editorial já empurrada quando o passo seguinte do publish (abrir o
+ * PR) falha por push protection devolvida pela API (`SecretScanningBlockedError`,
+ * `stage: 'pr'`).
+ *
+ * `commitAndPushBranch` roda antes de `createPullRequest`: sem a compensação a branch
+ * ficaria órfã no remoto enquanto a mensagem diria que nada foi enviado (S1 do review
+ * do PR #180). **Best-effort e não-fatal:** falha do `deleteRemoteBranch` vira `warn` +
+ * alerta e o handler responde 422 com a mensagem que diz que a branch **não** foi
+ * removida — nunca afirma o que não aconteceu. Roda fora de transação.
+ *
+ * @param error Erro capturado no `try` do push+PR.
+ * @param context Estado do push (`pushedBranch`) e dependências (motor Git, ids, sinks).
+ * @returns `true` somente quando a branch foi removida do remoto.
+ */
+async function compensateBranchAfterPrFailure(
+  error: unknown,
+  context: {
+    pushedBranch: boolean;
+    siteRepo: SiteRepoService;
+    branchName: string;
+    draftId: string;
+    draftSlug: string;
+    alert?: AlertSink;
+    logger?: Logger;
+  },
+): Promise<boolean> {
+  if (!context.pushedBranch || !(error instanceof SecretScanningBlockedError)) return false;
+  try {
+    const deleted = await context.siteRepo.deleteRemoteBranch(context.branchName);
+    if (!deleted) throw new Error('deleteRemoteBranch recusou a branch');
+    context.logger?.info('publish.secret_scanning_branch_deleted', {
+      draftId: context.draftId,
+      branchName: context.branchName,
+    });
+    return true;
+  } catch (failure) {
+    context.logger?.warn('publish.secret_scanning_compensation_failed', {
+      draftId: context.draftId,
+      branchName: context.branchName,
+      reason: failure instanceof Error ? failure.message : String(failure),
+    });
+    void context.alert?.notify({
+      event: 'publish.secret_scanning_compensation_failed',
+      code: 'PUBLISH_SECRET_SCANNING_COMPENSATION_FAILED',
+      level: 'error',
+      entityId: context.draftId,
+      summary:
+        `Falha ao apagar a branch ${context.branchName} do rascunho ${context.draftSlug} após ` +
+        'bloqueio de secret scanning na abertura do PR — limpeza manual necessária.',
+    });
+    return false;
+  }
 }
 
 /**
@@ -396,8 +456,10 @@ async function resolvePublishFailure(
   if (error instanceof SecretScanningBlockedError) {
     // Push protection bloqueou a escrita na API (corpo `secret_scanning`): erro de
     // CONTEÚDO (422) — o autor revisa/remove o segredo ou pede o bypass. Auditoria
-    // própria + alerta, igual ao bloqueio do `git push`.
-    const descriptor = describeSecretScanningBlockedApiError(error);
+    // própria + alerta, igual ao bloqueio do `git push`. A mensagem depende da
+    // compensação da branch (S1): o bloqueio acontece depois do push.
+    const branchCompensated = context.branchCompensated === true;
+    const descriptor = describeSecretScanningBlockedApiError(error, { branchCompensated });
     await recordAuditLog(db, {
       actorId: actor.id,
       actorEmail: actor.email,
@@ -411,6 +473,7 @@ async function resolvePublishFailure(
         githubStatus: error.status,
         placeholderIds: error.placeholderIds,
         detail: error.detail?.slice(0, 500) ?? null,
+        branchCompensated,
       },
     });
     void alert?.notify({
@@ -1039,6 +1102,9 @@ export function createPublishRouter(options: PublishRouterOptions) {
 
       let commitSha: string;
       let pr: PullRequestResult;
+      // `true` depois que `commitAndPushBranch` concluiu: a branch já está no remoto e
+      // uma falha classificada no passo do PR precisa compensá-la (S1).
+      let pushedBranch = false;
       try {
         ({ commitSha } = await siteRepo.commitAndPushBranch({
           branchName,
@@ -1058,6 +1124,7 @@ export function createPublishRouter(options: PublishRouterOptions) {
             })),
           ],
         }));
+        pushedBranch = true;
 
         // O PR abre dentro do mesmo `try`: falhas classificadas do PR (ex.: push
         // protection com `secret_scanning` no corpo da API) caem no mesmo contrato do
@@ -1079,6 +1146,17 @@ export function createPublishRouter(options: PublishRouterOptions) {
           }),
         );
       } catch (err) {
+        // S1: push concluído + push protection bloqueando o PR (`stage: 'pr'`) → compensa
+        // a branch antes de responder (a mensagem não pode dizer que nada foi enviado).
+        const branchCompensated = await compensateBranchAfterPrFailure(err, {
+          pushedBranch,
+          siteRepo,
+          branchName,
+          draftId: id,
+          draftSlug: record.draft.slug,
+          alert: options.alert,
+          logger: options.logger,
+        });
         const failure = await resolvePublishFailure(err, {
           db: options.db,
           actor,
@@ -1087,6 +1165,7 @@ export function createPublishRouter(options: PublishRouterOptions) {
           branchName,
           relativePath,
           alert: options.alert,
+          branchCompensated,
         });
         if (!failure) throw err;
         return c.json(failure.body, failure.status);

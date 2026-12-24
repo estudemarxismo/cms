@@ -11,18 +11,76 @@
  */
 
 /**
- * Instrução acionável exibida ao autor quando o push protection bloqueia o publish.
+ * Remediação comum aos bloqueios de push protection (push e API): o que revisar e como
+ * um falso positivo é liberado de fato.
+ *
+ * O push do publish é feito pelo **GitHub App** do CMS (installation token — sem
+ * identidade de usuário), e a URL `…/unblock-secret/<token>` só abre para quem fez o
+ * push (qualquer outro usuário recebe `404`). Por isso o texto **não** manda abrir a URL
+ * gerada pelo App: manda quem tem privilégio de bypass refazer o push com a própria
+ * identidade e abrir a URL gerada para o push dele (docs GitHub, *Working with push
+ * protection from the command line* §Bypassing push protection).
+ */
+const PUSH_PROTECTION_REMEDY =
+  'Revise o conteúdo (um blob base64, uma string parecida com token numa citação ou ' +
+  'uma URL com `?key=…`) e remova o trecho que parece segredo. Se for um falso positivo: ' +
+  'a URL de bypass devolvida pelo GitHub só abre para quem fez o push, e o push do ' +
+  'publish é feito pelo GitHub App do CMS (sem identidade de usuário) — quem tem ' +
+  'privilégio de bypass precisa refazer o push com a própria identidade e abrir a URL ' +
+  'gerada para o push dele; depois publique novamente.';
+
+/**
+ * Instrução acionável quando o push protection bloqueia o `git push` do publish
+ * (`stage: 'push'`): **nada foi enviado ao repositório**.
  *
  * Estável (sem detalhe volátil): o detalhe técnico (saída crua do git / corpo da API)
  * fica só no log e na auditoria — nunca vai para a resposta ao cliente.
+ *
+ * @example
+ * ```ts
+ * new GitPushError('SECRET_SCANNING_BLOCKED').hint === SECRET_SCANNING_BLOCKED_HINT; // true
+ * ```
  */
 export const SECRET_SCANNING_BLOCKED_HINT =
   'O GitHub bloqueou a publicação porque o conteúdo contém algo com aparência de segredo ' +
-  '(secret scanning push protection). Nada foi enviado ao repositório. Revise o conteúdo ' +
-  '(um blob base64, uma string parecida com token numa citação ou uma URL com `?key=…`) e ' +
-  'remova o trecho que parece segredo; se for um falso positivo, peça o bypass a quem ' +
-  'administra o repositório usando a URL de bypass devolvida pelo GitHub (só quem tem ' +
-  'escrita no repositório pode liberar) e publique novamente.';
+  '(secret scanning push protection). Nada foi enviado ao repositório. ' +
+  PUSH_PROTECTION_REMEDY;
+
+/**
+ * Instrução acionável quando o push protection bloqueia a **abertura do PR**
+ * (`stage: 'pr'`, `SecretScanningBlockedError`) e a branch editorial **não** foi
+ * removida do remoto — a mensagem não pode dizer que nada foi enviado.
+ *
+ * @example
+ * ```ts
+ * describeSecretScanningBlockedApiError(new SecretScanningBlockedError({ status: 422 }))
+ *   .message === SECRET_SCANNING_BLOCKED_PR_HINT; // true
+ * ```
+ */
+export const SECRET_SCANNING_BLOCKED_PR_HINT =
+  'O GitHub bloqueou a abertura do Pull Request porque o conteúdo contém algo com aparência ' +
+  'de segredo (secret scanning push protection) depois que a branch editorial já tinha sido ' +
+  'enviada ao repositório — e ela NÃO foi removida: remova a branch editorial manualmente ' +
+  'antes de republicar. Nenhum Pull Request foi aberto. ' +
+  PUSH_PROTECTION_REMEDY;
+
+/**
+ * Instrução acionável quando o push protection bloqueia a **abertura do PR**
+ * (`stage: 'pr'`) e o CMS já compensou a branch (removida do remoto): nenhum Pull
+ * Request aberto e nenhuma branch remanescente.
+ *
+ * @example
+ * ```ts
+ * describeSecretScanningBlockedApiError(new SecretScanningBlockedError({ status: 422 }), {
+ *   branchCompensated: true,
+ * }).message === SECRET_SCANNING_BLOCKED_PR_COMPENSATED_HINT; // true
+ * ```
+ */
+export const SECRET_SCANNING_BLOCKED_PR_COMPENSATED_HINT =
+  'O GitHub bloqueou a abertura do Pull Request porque o conteúdo contém algo com aparência ' +
+  'de segredo (secret scanning push protection) depois que a branch editorial já tinha sido ' +
+  'enviada ao repositório; o CMS removeu a branch e nenhum Pull Request foi aberto. ' +
+  PUSH_PROTECTION_REMEDY;
 
 /**
  * `true` quando a saída crua de um `git push` é a rejeição de push protection do GitHub.
@@ -67,6 +125,33 @@ export function extractPushProtectionBypassUrl(text: string): string | null {
       text ?? '',
     );
   return match ? match[0] : null;
+}
+
+/**
+ * Extrai as localizações sanitizadas (`arquivo:linha`) de um bloqueio de push protection.
+ *
+ * O GH013 lista cada ocorrência em `locations:` → `- commit: <sha>` / `path: <arquivo>:<linha>`.
+ * O extrato devolve só o `path` (é o que o operador precisa para abrir o arquivo) — **nunca**
+ * a URL de bypass (`…/unblock-secret/<token>`) nem o valor do segredo. Lista vazia quando o
+ * texto não traz `path:`.
+ *
+ * @param text Saída crua do `git push` (ou corpo de erro da API).
+ * @returns Até 20 caminhos `arquivo:linha` (únicos, na ordem em que aparecem).
+ * @example
+ * ```ts
+ * extractPushProtectionLocations('remote:            path: src/content/textos/pt-br/exemplo.mdx:12');
+ * // ['src/content/textos/pt-br/exemplo.mdx:12']
+ * ```
+ */
+export function extractPushProtectionLocations(text: string): string[] {
+  const locations: string[] = [];
+  const pattern = /^[ \t]*(?:remote:[ \t]*)?path:[ \t]*(\S+)[ \t]*$/gm;
+  for (const match of (text ?? '').matchAll(pattern)) {
+    const location = match[1];
+    if (location && !locations.includes(location)) locations.push(location);
+    if (locations.length >= 20) break;
+  }
+  return locations;
 }
 
 /** Dados extraídos de um corpo de erro da API do GitHub que indica push protection. */

@@ -5,6 +5,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { ToastProvider } from '../src/components/ToastProvider.js';
 import { WebmasterCategoriesPanel } from '../src/components/WebmasterCategoriesPanel.js';
 import type { CategoryDto } from '../src/lib/category-meta-editor.js';
+import { SECRET_SCANNING_HINT } from './helpers/push-protection.js';
 
 afterEach(() => {
   cleanup();
@@ -45,6 +46,7 @@ const BASE_CATEGORIES: CategoryDto[] = [
 interface ApiState {
   categories: CategoryDto[];
   calls: { method: string; url: string; body?: unknown }[];
+  publishError?: { status: number; body: unknown };
 }
 
 function stubApi(state: ApiState) {
@@ -64,6 +66,7 @@ function stubApi(state: ApiState) {
         return mockJson({ category: state.categories.find((c) => c.id === id) });
       }
       if (s === '/api/webmaster/categories/publish' && method === 'POST') {
+        if (state.publishError) return mockJson(state.publishError.body, state.publishError.status);
         return mockJson({
           published: true,
           branchName: 'editorial/categories-atlas',
@@ -150,6 +153,37 @@ describe('Issue #14 — painel do editor de Categorias', () => {
     expect(outcome).toHaveTextContent(/Pull Request #14/i);
     const link = within(outcome).getByRole('link', { name: /Ver Pull Request/i });
     expect(link).toHaveAttribute('href', 'https://github.com/estudemarxismo/site/pull/14');
+  });
+
+  it('S2: 422 de push protection mostra a mensagem acionável e o bypassUrl nos detalhes do outcome', async () => {
+    const bypassUrl =
+      'https://github.com/estudemarxismo/site/security/secret-scanning/unblock-secret/AbCdEfGhIjKlMnOpQrStUvWxYz012345';
+    const state: ApiState = {
+      categories: [...BASE_CATEGORIES],
+      calls: [],
+      publishError: {
+        status: 422,
+        body: {
+          error: 'PUBLISH_SECRET_SCANNING_BLOCKED',
+          message: SECRET_SCANNING_HINT,
+          stage: 'push',
+          subcode: 'SECRET_SCANNING_BLOCKED',
+          bypassUrl,
+        },
+      },
+    };
+    stubApi(state);
+    renderPanel();
+
+    const panel = await screen.findByTestId('webmaster-categories-panel');
+    fireEvent.click(await within(panel).findByTestId('categories-publish'));
+
+    const outcome = await within(panel).findByTestId('categories-publish-outcome');
+    expect(outcome).toHaveTextContent(/aparência de segredo/i);
+    expect(outcome).toHaveTextContent(/GitHub App/);
+    const details = await within(outcome).findByTestId('categories-publish-outcome-details');
+    expect(details).toHaveTextContent(bypassUrl);
+    expect(details).toHaveTextContent(/só abre para quem fez o push/);
   });
 
   it('N-2: sem a prop canManage não renderiza nada (default fail-closed) e não dispara GET', () => {

@@ -279,6 +279,34 @@ export function PublishSuccessBanner({ prNumber, prUrl, onDismiss }: PublishSucc
   );
 }
 
+/**
+ * Lista de **detalhes acionáveis** do banner de outcome de um painel estrutural
+ * (`bypassUrl`, `outputSummary`, `errors`) — S2 do review do PR #180. Não renderiza
+ * nada quando a lista está vazia.
+ *
+ * @param props.details Detalhes já prontos para exibição (vindos de `describePublishError`).
+ * @param props.testId `data-testid` da lista (um por painel: `nav-`, `footer-`, `faq-`, `categories-`).
+ * @returns A lista `<ul>` com os detalhes, ou `null` quando não há detalhes.
+ */
+export function PublishOutcomeDetails({
+  details,
+  testId,
+}: {
+  details?: string[];
+  testId: string;
+}) {
+  if (!details || details.length === 0) return null;
+  return (
+    <ul data-testid={testId} className="mt-1.5 list-disc space-y-0.5 pl-4 text-xs">
+      {details.map((detail, index) => (
+        <li key={index} className="break-words">
+          {detail}
+        </li>
+      ))}
+    </ul>
+  );
+}
+
 interface PublishErrorBannerProps {
   /** Mensagem amigável vinda do `describePublishError` (ou fallback da UI). */
   message: string;
@@ -291,9 +319,18 @@ interface PublishErrorBannerProps {
 }
 
 /**
+ * Rodapé do `PublishErrorBanner`: **condicional** — um 500 depois de `createPullRequest`
+ * (ex.: falha no bookkeeping da publicação) deixa o Pull Request aberto, então o banner
+ * não pode afirmar que nenhum PR existe (S1 do review do PR #186). O estado específico
+ * do erro (branch compensada, limpeza manual…) vem na `message` do servidor.
+ */
+const PUBLISH_ERROR_FOOTER =
+  'Se o Pull Request já tiver sido aberto, confira-o no GitHub antes de tentar de novo.';
+
+/**
  * Banner vermelho **persistente** de falha da publicação (`role="alert"`), com a
- * mensagem acionável do backend, a lista de detalhes (quando houver) e a ação
- * "Tentar de novo".
+ * mensagem acionável do backend, a lista de detalhes (quando houver), o rodapé
+ * condicional (`PUBLISH_ERROR_FOOTER`) e a ação "Tentar de novo".
  */
 export function PublishErrorBanner({
   message,
@@ -326,9 +363,7 @@ export function PublishErrorBanner({
               ))}
             </ul>
           )}
-          <p className="mt-1 text-xs text-red-700">
-            Nada foi alterado no repositório — você pode tentar de novo com segurança.
-          </p>
+          <p className="mt-1 text-xs text-red-700">{PUBLISH_ERROR_FOOTER}</p>
         </div>
       </div>
       <div className="flex items-center gap-2">

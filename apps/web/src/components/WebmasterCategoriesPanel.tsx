@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { GitPullRequest, Layers, Loader2, Trash2 } from 'lucide-react';
-import { ApiError, cmsApi } from '../lib/api.js';
+import { ApiError, cmsApi, toPublishErrorInfo } from '../lib/api.js';
 import {
   buildCategoryMetaPreview,
   validateCategoryMetaPreview,
@@ -9,6 +9,7 @@ import {
   type CategoryDto,
   type CategoryMetaIssue,
 } from '../lib/category-meta-editor.js';
+import { PublishOutcomeDetails } from './SiteCatalogFeedback.js';
 import { FormField, InlineConfirm, ValidationSummary, type ValidationSummaryItem } from './forms/index.js';
 import { useResetWhenHidden, whenActiveTab } from './useResetWhenHidden.js';
 import { useToast } from './ToastProvider.js';
@@ -18,6 +19,8 @@ interface PublishOutcome {
   tone: 'success' | 'error';
   message: string;
   prUrl?: string;
+  /** Detalhes acionáveis do erro (`bypassUrl`, `outputSummary`, `errors`) — S2. */
+  details?: string[];
 }
 
 /**
@@ -136,12 +139,12 @@ export function WebmasterCategoriesPanel({
       });
       notify({ message: `PR #${res.pr.number} aberto no GitHub.`, tone: 'success' });
     } catch (err) {
-      const info = err instanceof ApiError ? err : null;
-      setOutcome({
-        tone: 'error',
-        message: info?.message ?? 'Não foi possível publicar as categorias.',
-      });
-      notify({ message: info?.message ?? 'Falha ao publicar.', tone: 'error' });
+      // S2: mesmo vocabulário do publish de conteúdo (`describePublishError`) — a
+      // mensagem amigável + os `details` (ex.: `bypassUrl` de push protection) vão ao outcome.
+      const info = toPublishErrorInfo(err);
+      const message = info?.message ?? 'Não foi possível publicar as categorias.';
+      setOutcome({ tone: 'error', message, details: info?.details });
+      notify({ message, tone: 'error' });
     } finally {
       setBusy(false);
     }
@@ -272,6 +275,10 @@ export function WebmasterCategoriesPanel({
                   Ver Pull Request
                 </a>
               )}
+              <PublishOutcomeDetails
+                details={outcome.details}
+                testId="categories-publish-outcome-details"
+              />
             </div>
           )}
         </div>

@@ -238,15 +238,35 @@ fora do catálogo — é o que torna uma referência "quebrada" detectável.
    do GitHub (GH013, `GITHUB PUSH PROTECTION`/`Push cannot contain secrets`) bloqueia o push de
    conteúdo com cara de segredo e devolve a URL `…/security/secret-scanning/unblock-secret/<token>`,
    extraída para o campo `bypassUrl` da resposta (`null` quando ausente) com o `hint` acionável. A
-   classificação (`isPushProtectionOutput`/`extractPushProtectionBypassUrl`,
-   `apps/api/src/git/push-protection.ts`) roda **antes** de `rejected`/`BRANCH_CONFLICT` (a rejeição
-   do GH013 termina com `[remote rejected] …`). A variante de **API**
+   classificação (`isPushProtectionOutput`/`extractPushProtectionBypassUrl`/
+   `extractPushProtectionLocations`, `apps/api/src/git/push-protection.ts`) roda **antes** de
+   `rejected`/`BRANCH_CONFLICT` (a rejeição do GH013 termina com `[remote rejected] …`). O `hint`
+   descreve o caminho real: o push do publish é feito pelo GitHub App (installation token, sem
+   identidade de usuário) e a URL `unblock-secret` só abre para quem fez o push — em falso
+   positivo, quem tem privilégio de bypass refaz o push com a própria identidade e abre a URL
+   gerada para o push dele (review do PR #180, P1). A variante de **API**
    (`createGitHubAppClient.createPullRequest` com 409/422 e `secret_scanning` no corpo →
-   `SecretScanningBlockedError`) cai no MESMO contrato com `stage: 'pr'`. `classifyGitPushFailure`
+   `SecretScanningBlockedError`) cai no MESMO contrato com `stage: 'pr'`: a mensagem é própria do
+   stage (a branch já foi empurrada — a mensagem não diz "nada foi enviado") e o publish compensa
+   a branch (`deleteRemoteBranch`, best-effort; falha vira o alerta
+   `publish.secret_scanning_compensation_failed`), com o `body.message` do 422 dizendo se ela foi
+   removida. O log `site.publish.push_failed` e a auditoria `draft.publish_secret_scanning_blocked`
+   ganharam `locations` (`arquivo:linha`, sem o token da URL — o `reason`/`detail` cortam em 500
+   chars, antes da localização no GH013; review P2). `classifyGitPushFailure`
    em `apps/api/src/git/site-repo.ts`; contrato HTTP em
    `describeGitPushError`/`describeSecretScanningBlockedApiError`
-   (`apps/api/src/observability/errors.ts`); na UI, `describePublishError` mostra a URL de bypass
-   nos detalhes. Cobertura em `apps/api/tests/publish-branch-lease.test.ts` (retry contra remoto
+   (`apps/api/src/observability/errors.ts`); na UI, `describePublishError` repassa a `message`
+   do servidor no `PUBLISH_SECRET_SCANNING_BLOCKED` (o texto varia por `stage` — `push`, `pr`
+   compensado e `pr` sem compensação — lida do corpo cru (`details.message`), porque o
+   `requestJson` troca corpo sem `message` pelo placeholder `Erro HTTP <status>` — e a
+   microcopy fixa da UI fica só como fallback quando o 422 não traz `message`) e a URL de
+   bypass vai rotulada como só-válida-para-quem-empurrou; o
+   rodapé do `PublishErrorBanner` é condicional ("Se o Pull Request já tiver sido aberto,
+   confira-o no GitHub antes de tentar de novo") — não afirma que nenhum PR foi aberto, porque
+   um 500 depois de `createPullRequest` deixa o PR aberto (follow-ups do review do PR #186:
+   S1, issue #189, e S2, issue #191). Os painéis estruturais (navegação/rodapé/FAQ/categorias) usam
+   `describePublishError` e renderizam os `details` (ex.: `bypassUrl`) no banner de outcome
+   (review S2). Cobertura em `apps/api/tests/publish-branch-lease.test.ts` (retry contra remoto
    *bare* real + lease no argv + classificação do stderr do incidente),
    `publish-secret-scanning-blocked.test.ts` (GH013 real via hook `pre-receive`, corpo da API, rota
    422, não-regressão do 422 genérico) e `publish-hardening.test.ts` (409/502/500).

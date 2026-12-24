@@ -23,6 +23,7 @@ import { parseMdxDocument } from './serializer.js';
 import {
   SECRET_SCANNING_BLOCKED_HINT,
   extractPushProtectionBypassUrl,
+  extractPushProtectionLocations,
   isPushProtectionOutput,
 } from './push-protection.js';
 import type { Logger } from '../observability/logger.js';
@@ -416,8 +417,18 @@ export class GitPushError extends Error {
    * — só em `SECRET_SCANNING_BLOCKED` e quando o GitHub a devolve; `null` nos demais casos.
    */
   readonly bypassUrl: string | null;
+  /**
+   * Localizações sanitizadas (`arquivo:linha`) do GH013 — só em `SECRET_SCANNING_BLOCKED`
+   * (lista vazia nos demais). Nunca carrega o token da URL de bypass nem o valor do segredo.
+   */
+  readonly locations: string[];
 
-  constructor(subcode: GitPushSubcode, detail?: string, bypassUrl?: string | null) {
+  constructor(
+    subcode: GitPushSubcode,
+    detail?: string,
+    bypassUrl?: string | null,
+    locations?: string[],
+  ) {
     super(GIT_PUSH_HINT[subcode]);
     this.name = 'GitPushError';
     this.subcode = subcode;
@@ -427,6 +438,10 @@ export class GitPushError extends Error {
       subcode === 'SECRET_SCANNING_BLOCKED'
         ? (bypassUrl ?? (detail ? extractPushProtectionBypassUrl(detail) : null))
         : null;
+    this.locations =
+      subcode === 'SECRET_SCANNING_BLOCKED'
+        ? (locations ?? (detail ? extractPushProtectionLocations(detail) : []))
+        : [];
   }
 }
 
@@ -1421,12 +1436,17 @@ export class SiteRepoService {
       }
       const output = this.rawCommandText(error);
       const subcode = classifyGitPushFailure(output);
+      // P2: no GH013 a localização (`path:`) e a URL ficam além dos 500 chars do `reason` —
+      // o extrato sanitizado (`arquivo:linha`, sem o token da URL) vai num campo próprio.
+      const locations =
+        subcode === 'SECRET_SCANNING_BLOCKED' ? extractPushProtectionLocations(output) : [];
       // Log estruturado com o motivo cru do git (sem credenciais: a URL é limpa).
       this.logger?.warn('site.publish.push_failed', {
         branch: branchName,
         subcode: subcode ?? 'UNCLASSIFIED',
         remoteBranchExisted: currentRemoteSha !== null,
         reason: output.slice(0, 500),
+        ...(subcode === 'SECRET_SCANNING_BLOCKED' ? { locations } : {}),
       });
       if (subcode) {
         // A URL de bypass fica no fim do stderr do GH013 (além dos 1000 chars do
@@ -1435,7 +1455,7 @@ export class SiteRepoService {
           subcode === 'SECRET_SCANNING_BLOCKED'
             ? extractPushProtectionBypassUrl(output)
             : null;
-        throw new GitPushError(subcode, output.slice(0, 1000), bypassUrl);
+        throw new GitPushError(subcode, output.slice(0, 1000), bypassUrl, locations);
       }
       throw error;
     }

@@ -12,7 +12,13 @@ import { useState } from 'react';
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { ROLE_PERMISSIONS, type Draft, type User } from '@estudemarxismo/shared';
-import { PublishProgressBanner } from '../src/components/SiteCatalogFeedback.js';
+import {
+  PublishErrorBanner,
+  PublishFeedbackBanner,
+  PublishProgressBanner,
+  type PublishFeedback,
+} from '../src/components/SiteCatalogFeedback.js';
+import { ApiError, describePublishError } from '../src/lib/api.js';
 import { App } from '../src/App.js';
 import { TextAnalysisEditor } from '../src/components/TextAnalysisEditor.js';
 import { ToastProvider } from '../src/components/ToastProvider.js';
@@ -113,6 +119,75 @@ const reviewDraft: Draft = {
   createdAt: '2026-12-15T00:00:00Z',
   updatedAt: '2026-12-15T00:00:00Z',
 };
+
+const BYPASS_URL_STAGE_PR =
+  'https://github.com/estudemarxismo/site/security/secret-scanning/unblock-secret/AbCdEfGhIjKlMnOpQrStUvWxYz012345';
+
+describe('PublishErrorBanner — mensagem por stage do servidor e rodapé não absoluto (S1 do review do PR #186)', () => {
+  /** `describePublishError` do 422 `stage: 'pr'` como as telas (App/editor/review) o produzem. */
+  function stagePrFeedback(message: string): PublishFeedback {
+    const error = new ApiError(422, 'PUBLISH_SECRET_SCANNING_BLOCKED', message, undefined, {
+      error: 'PUBLISH_SECRET_SCANNING_BLOCKED',
+      message,
+      stage: 'pr',
+      subcode: 'SECRET_SCANNING_BLOCKED',
+      bypassUrl: BYPASS_URL_STAGE_PR,
+    });
+    return { tone: 'error', ...describePublishError(error) };
+  }
+
+  function renderStagePr(message: string) {
+    render(
+      <PublishFeedbackBanner
+        feedback={stagePrFeedback(message)}
+        retrying={false}
+        onRetry={() => {}}
+        onDismiss={() => {}}
+      />,
+    );
+    return screen.getByTestId('publish-error-banner');
+  }
+
+  it('stage "pr" compensado: mostra "o CMS removeu a branch" e a URL rotulada nos detalhes', () => {
+    const banner = renderStagePr(
+      'O GitHub bloqueou a abertura do Pull Request porque o conteúdo contém algo com aparência de segredo (secret scanning push protection) depois que a branch editorial já tinha sido enviada ao repositório; o CMS removeu a branch e nenhum Pull Request foi aberto. Revise o conteúdo e remova o trecho que parece segredo.',
+    );
+
+    expect(banner).toHaveTextContent(/o CMS removeu a branch e nenhum Pull Request foi aberto/i);
+    const details = screen.getByTestId('publish-error-details');
+    expect(details).toHaveTextContent(/só abre para quem fez o push/);
+    expect(details).toHaveTextContent(BYPASS_URL_STAGE_PR);
+    expect(banner).not.toHaveTextContent(/Nada foi alterado no repositório/i);
+    expect(banner).not.toHaveTextContent(/pode tentar de novo com segurança/i);
+  });
+
+  it('stage "pr" sem compensação: mostra que a branch NÃO foi removida e manda removê-la antes de republicar', () => {
+    const banner = renderStagePr(
+      'O GitHub bloqueou a abertura do Pull Request porque o conteúdo contém algo com aparência de segredo (secret scanning push protection) depois que a branch editorial já tinha sido enviada ao repositório — e ela NÃO foi removida: remova a branch editorial manualmente antes de republicar. Nenhum Pull Request foi aberto.',
+    );
+
+    expect(banner).toHaveTextContent(/ela NÃO foi removida: remova a branch editorial manualmente/);
+    expect(banner).not.toHaveTextContent(/pode tentar de novo com segurança/i);
+  });
+
+  it('rodapé condicional: um 500 depois do PR criado não pode afirmar "Nenhum Pull Request foi aberto"', () => {
+    render(
+      <PublishErrorBanner
+        message="Erro interno do servidor."
+        onRetry={() => {}}
+        onDismiss={() => {}}
+      />,
+    );
+
+    const banner = screen.getByTestId('publish-error-banner');
+    expect(banner).not.toHaveTextContent(/Nenhum Pull Request foi aberto/i);
+    expect(banner).not.toHaveTextContent(/Nada foi alterado no repositório/i);
+    expect(banner).toHaveTextContent(
+      /Se o Pull Request já tiver sido aberto, confira-o no GitHub antes de tentar de novo\./,
+    );
+    expect(screen.getByTestId('publish-retry-button')).toHaveTextContent('Tentar de novo');
+  });
+});
 
 describe('PublishProgressBanner — componente do estado publishing', () => {
   it('anuncia o progresso com role=status, aria-live, aria-busy e a fase honesta', () => {

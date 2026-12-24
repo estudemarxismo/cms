@@ -5,6 +5,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { ToastProvider } from '../src/components/ToastProvider.js';
 import { WebmasterFooterPanel } from '../src/components/WebmasterFooterPanel.js';
 import type { NavigationItemDto } from '../src/lib/navigation-editor.js';
+import { SECRET_SCANNING_HINT } from './helpers/push-protection.js';
 
 afterEach(() => {
   cleanup();
@@ -64,6 +65,7 @@ interface ApiState {
   items: NavigationItemDto[];
   settings: SettingsRow[];
   calls: { method: string; url: string; body?: unknown }[];
+  publishError?: { status: number; body: unknown };
 }
 
 function stubApi(state: ApiState) {
@@ -125,6 +127,7 @@ function stubApi(state: ApiState) {
         return mockJson({ setting: created }, 201);
       }
       if (s === '/api/webmaster/footer/publish' && method === 'POST') {
+        if (state.publishError) return mockJson(state.publishError.body, state.publishError.status);
         return mockJson({
           published: true,
           menuCode: 'footer_columns',
@@ -243,6 +246,38 @@ describe('Issue #13 — painel do editor de Rodapé', () => {
     expect(outcome).toHaveTextContent(/Pull Request #13/i);
     const link = within(outcome).getByRole('link', { name: /Ver Pull Request/i });
     expect(link).toHaveAttribute('href', 'https://github.com/estudemarxismo/site/pull/13');
+  });
+
+  it('S2: 422 de push protection mostra a mensagem acionável e o bypassUrl nos detalhes do outcome', async () => {
+    const bypassUrl =
+      'https://github.com/estudemarxismo/site/security/secret-scanning/unblock-secret/AbCdEfGhIjKlMnOpQrStUvWxYz012345';
+    const state = {
+      items: [...BASE_ITEMS],
+      settings: [...BASE_SETTINGS],
+      calls: [] as { method: string; url: string }[],
+      publishError: {
+        status: 422,
+        body: {
+          error: 'PUBLISH_SECRET_SCANNING_BLOCKED',
+          message: SECRET_SCANNING_HINT,
+          stage: 'push',
+          subcode: 'SECRET_SCANNING_BLOCKED',
+          bypassUrl,
+        },
+      },
+    };
+    stubApi(state);
+    renderPanel();
+
+    const panel = await screen.findByTestId('webmaster-footer-panel');
+    fireEvent.click(await within(panel).findByTestId('footer-publish'));
+
+    const outcome = await within(panel).findByTestId('footer-publish-outcome');
+    expect(outcome).toHaveTextContent(/aparência de segredo/i);
+    expect(outcome).toHaveTextContent(/GitHub App/);
+    const details = await within(outcome).findByTestId('footer-publish-outcome-details');
+    expect(details).toHaveTextContent(bypassUrl);
+    expect(details).toHaveTextContent(/só abre para quem fez o push/);
   });
 
   it('N-2: sem a prop canManage não renderiza nada (default fail-closed) e não dispara GET', () => {

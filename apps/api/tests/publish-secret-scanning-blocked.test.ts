@@ -15,15 +15,23 @@ import {
 } from '../src/git/github-app.js';
 import {
   SECRET_SCANNING_BLOCKED_HINT,
+  SECRET_SCANNING_BLOCKED_PR_COMPENSATED_HINT,
+  SECRET_SCANNING_BLOCKED_PR_HINT,
   extractPushProtectionBypassUrl,
+  extractPushProtectionLocations,
 } from '../src/git/push-protection.js';
+import { createLogger } from '../src/observability/logger.js';
 import {
   AstroCheckError,
   classifyGitPushFailure,
   GitPushError,
   SiteRepoService,
 } from '../src/git/site-repo.js';
-import { describeError, describeGitPushError } from '../src/observability/errors.js';
+import {
+  describeError,
+  describeGitPushError,
+  describeSecretScanningBlockedApiError,
+} from '../src/observability/errors.js';
 
 /**
  * Push protection do GitHub → **422 `PUBLISH_SECRET_SCANNING_BLOCKED`** com a URL de
@@ -39,6 +47,19 @@ import { describeError, describeGitPushError } from '../src/observability/errors
  */
 
 const WEBMASTER = 'webmaster@estudemarxismo.test';
+
+/** Logger com sink capturado (linhas JSON parseadas), para inspecionar o log do push. */
+function recordingLogger(): {
+  logger: ReturnType<typeof createLogger>;
+  lines: Array<Record<string, unknown>>;
+} {
+  const lines: Array<Record<string, unknown>> = [];
+  const logger = createLogger({
+    level: 'debug',
+    sink: (line) => lines.push(JSON.parse(line) as Record<string, unknown>),
+  });
+  return { logger, lines };
+}
 
 const BYPASS_URL =
   'https://github.com/estudemarxismo/site/security/secret-scanning/unblock-secret/AbCdEfGhIjKlMnOpQrStUvWxYz012345';
@@ -107,6 +128,16 @@ describe('classificação do push protection (git push)', () => {
     expect(extractPushProtectionBypassUrl(ghes)).toBe(ghes.replace('remote: ', ''));
   });
 
+  it('extrai a localização sanitizada (`arquivo:linha`) do GH013 — sem o token da URL', () => {
+    const locations = extractPushProtectionLocations(PUSH_PROTECTION_STDERR);
+    expect(locations).toEqual(['src/content/textos/pt-br/exemplo.mdx:12']);
+    // O extrato é a localização, nunca a URL de bypass nem o token dela.
+    expect(JSON.stringify(locations)).not.toContain('unblock-secret');
+    expect(JSON.stringify(locations)).not.toContain('AbCdEfGh');
+    // Sem `path:` no texto → lista vazia (não inventa localização).
+    expect(extractPushProtectionLocations('remote: - GITHUB PUSH PROTECTION')).toEqual([]);
+  });
+
   it('422/rejeição NÃO relacionada continua sendo o erro genérico de sempre', () => {
     // Rejeição comum de branch (não é segredo).
     expect(
@@ -133,6 +164,21 @@ describe('classificação do push protection (git push)', () => {
     expect(error.hint).toMatch(/bypass/i);
     // Erros de outros subcódigos nunca ganham bypassUrl.
     expect(new GitPushError('BRANCH_CONFLICT', PUSH_PROTECTION_STDERR).bypassUrl).toBeNull();
+    // P2: a localização sanitizada (`arquivo:linha`) acompanha o erro — e só no
+    // SECRET_SCANNING_BLOCKED (os demais subcódigos vêm com lista vazia).
+    expect(error.locations).toEqual(['src/content/textos/pt-br/exemplo.mdx:12']);
+    expect(new GitPushError('BRANCH_CONFLICT', PUSH_PROTECTION_STDERR).locations).toEqual([]);
+  });
+
+  it('hint descreve o caminho real do push do GitHub App (não manda abrir a URL gerada pelo App)', () => {
+    // O push do publish é feito pelo GitHub App (installation token, sem identidade de
+    // usuário): a URL `unblock-secret` só abre para quem fez o push — o hint não pode
+    // prometer que abri-la resolve e deve apontar o caminho real (refazer o push com a
+    // própria identidade de quem tem privilégio de bypass).
+    expect(SECRET_SCANNING_BLOCKED_HINT).toMatch(/GitHub App/);
+    expect(SECRET_SCANNING_BLOCKED_HINT).toMatch(/só abre para quem fez o push/i);
+    expect(SECRET_SCANNING_BLOCKED_HINT).toMatch(/própria identidade/);
+    expect(SECRET_SCANNING_BLOCKED_HINT).not.toMatch(/peça o bypass/i);
   });
 
   it('describeGitPushError → 422 PUBLISH_SECRET_SCANNING_BLOCKED com bypassUrl no corpo', () => {
@@ -288,8 +334,33 @@ describe('cliente da API do GitHub — corpo `secret_scanning`', () => {
     );
     expect(descriptor.status).toBe(422);
     expect(descriptor.code).toBe('PUBLISH_SECRET_SCANNING_BLOCKED');
-    expect(descriptor.message).toBe(SECRET_SCANNING_BLOCKED_HINT);
+    expect(descriptor.message).toBe(SECRET_SCANNING_BLOCKED_PR_HINT);
     expect(descriptor.extra).toMatchObject({
+      stage: 'pr',
+      subcode: 'SECRET_SCANNING_BLOCKED',
+      bypassUrl: BYPASS_URL,
+    });
+  });
+
+  it('describeSecretScanningBlockedApiError: mensagem por stage — `pr` não diz que nada foi enviado', () => {
+    const apiError = new SecretScanningBlockedError({ status: 422, bypassUrl: BYPASS_URL });
+
+    // Sem compensação (ou desconhecida): a branch pode continuar no remoto.
+    const kept = describeSecretScanningBlockedApiError(apiError);
+    expect(kept.extra).toEqual({ stage: 'pr', subcode: 'SECRET_SCANNING_BLOCKED', bypassUrl: BYPASS_URL });
+    expect(kept.message).toBe(SECRET_SCANNING_BLOCKED_PR_HINT);
+    expect(kept.message).not.toMatch(/Nada foi enviado ao repositório/);
+    expect(kept.message).toMatch(/NÃO foi removida/);
+    expect(kept.message).toMatch(/GitHub App/);
+
+    // Compensada (deleteRemoteBranch OK): a mensagem afirma que a branch foi removida.
+    const compensated = describeSecretScanningBlockedApiError(apiError, {
+      branchCompensated: true,
+    });
+    expect(compensated.message).toBe(SECRET_SCANNING_BLOCKED_PR_COMPENSATED_HINT);
+    expect(compensated.message).toMatch(/removeu a branch/);
+    expect(compensated.message).not.toMatch(/Nada foi enviado ao repositório/);
+    expect(compensated.extra).toEqual({
       stage: 'pr',
       subcode: 'SECRET_SCANNING_BLOCKED',
       bypassUrl: BYPASS_URL,
@@ -428,7 +499,12 @@ describe('publish ponta a ponta — push real bloqueado pela push protection', (
     const fixture = createBareRemoteWithPushProtectionHook();
     const notify = vi.fn(async () => {});
     const sink: AlertSink = { enabled: true, notify };
-    const siteRepo = new SiteRepoService({ repoPath: fixture.cloneDir, remoteUrl: fixture.bareDir });
+    const logs = recordingLogger();
+    const siteRepo = new SiteRepoService({
+      repoPath: fixture.cloneDir,
+      remoteUrl: fixture.bareDir,
+      logger: logs.logger,
+    });
     const ctx = await setupApp({ siteRepo, alert: sink });
     try {
       const id = await ctx.createInReviewGlossario('push-protection');
@@ -457,11 +533,27 @@ describe('publish ponta a ponta — push real bloqueado pela push protection', (
       const detail = await ctx.req(`/api/drafts/${id}`);
       expect(((await detail.json()) as { draft: { status: string } }).draft.status).toBe('in_review');
 
-      // Auditoria própria + alerta operacional (não é 500 nem erro mudo).
+      // P2: o log do push registra a localização sanitizada (fora do corte de 500 chars
+      // do `reason`) e nunca o token da URL de bypass.
+      const pushFailed = logs.lines.find((line) => line.msg === 'site.publish.push_failed');
+      expect(pushFailed).toBeDefined();
+      expect(pushFailed?.locations).toEqual(['src/content/textos/pt-br/exemplo.mdx:12']);
+      expect(JSON.stringify(pushFailed)).not.toContain('unblock-secret');
+      expect(JSON.stringify(pushFailed)).not.toContain('AbCdEfGhIjKl');
+
+      // Auditoria própria + alerta operacional (não é 500 nem erro mudo); a auditoria
+      // carrega o mesmo extrato sanitizado de localização.
       const audits = await ctx.db.select().from(auditLogs).all();
       expect(audits.some((row) => row.action === 'draft.publish_secret_scanning_blocked')).toBe(
         true,
       );
+      const secretAudit = audits.find(
+        (row) => row.action === 'draft.publish_secret_scanning_blocked',
+      );
+      expect(JSON.parse(secretAudit!.metadataJson)).toMatchObject({
+        subcode: 'SECRET_SCANNING_BLOCKED',
+        locations: ['src/content/textos/pt-br/exemplo.mdx:12'],
+      });
       expect(notify).toHaveBeenCalledWith(
         expect.objectContaining({
           event: 'publish.secret_scanning_blocked',
@@ -508,7 +600,14 @@ describe('publish ponta a ponta — push real bloqueado pela push protection', (
       expect(body.stage).toBe('pr');
       expect(body.subcode).toBe('SECRET_SCANNING_BLOCKED');
       expect(body.bypassUrl).toBe(BYPASS_URL);
-      expect(body.message).toBe(SECRET_SCANNING_BLOCKED_HINT);
+      // S1: a branch já estava no remoto — a resposta não pode dizer que nada foi
+      // enviado; com a compensação OK a mensagem diz que a branch foi removida.
+      expect(body.message).toBe(SECRET_SCANNING_BLOCKED_PR_COMPENSATED_HINT);
+      expect(body.message).not.toMatch(/Nada foi enviado ao repositório/);
+      expect(fake.spies.deleteRemoteBranch).toHaveBeenCalledWith(
+        'editorial/glossario-push-protection-api',
+      );
+      expect(fake.spies.deleteRemoteBranch).toHaveBeenCalledTimes(1);
 
       // Sem bookkeeping: o rascunho continua em `in_review`.
       const detail = await ctx.req(`/api/drafts/${id}`);
@@ -518,6 +617,13 @@ describe('publish ponta a ponta — push real bloqueado pela push protection', (
       expect(audits.some((row) => row.action === 'draft.publish_secret_scanning_blocked')).toBe(
         true,
       );
+      const secretAudit = audits.find(
+        (row) => row.action === 'draft.publish_secret_scanning_blocked',
+      );
+      expect(JSON.parse(secretAudit!.metadataJson)).toMatchObject({
+        stage: 'pr',
+        branchCompensated: true,
+      });
       expect(notify).toHaveBeenCalledWith(
         expect.objectContaining({
           event: 'publish.secret_scanning_blocked',
@@ -525,6 +631,52 @@ describe('publish ponta a ponta — push real bloqueado pela push protection', (
           entityId: id,
         }),
       );
+    } finally {
+      ctx.close();
+    }
+  });
+
+  it('stage "pr" sem conseguir apagar a branch: mensagem diz que ela NÃO foi removida + alerta', async () => {
+    const fake = createFakeSiteRepo();
+    fake.spies.deleteRemoteBranch.mockRejectedValueOnce(new Error('remote indisponível'));
+    const notify = vi.fn(async () => {});
+    const sink: AlertSink = { enabled: true, notify };
+    const githubClient: GitHubPublisherClient = {
+      getInstallationToken: vi.fn().mockResolvedValue('mock-token'),
+      createPullRequest: vi.fn(async () => {
+        throw new SecretScanningBlockedError({ status: 422, bypassUrl: BYPASS_URL });
+      }),
+      getPullRequest: vi.fn(),
+    };
+    const ctx = await setupApp({ siteRepo: fake.service, githubClient, alert: sink });
+    try {
+      const id = await ctx.createInReviewGlossario('push-protection-api-sem-branch');
+      const res = await ctx.req(`/api/drafts/${id}/publish`, 'POST', { expectedVersion: 1 });
+
+      expect(res.status).toBe(422);
+      const body = (await res.json()) as { stage?: string; message: string };
+      expect(body.stage).toBe('pr');
+      // A compensação falhou: a mensagem não pode afirmar que a branch foi removida.
+      expect(body.message).toBe(SECRET_SCANNING_BLOCKED_PR_HINT);
+      expect(body.message).toMatch(/NÃO foi removida/);
+      expect(fake.spies.deleteRemoteBranch).toHaveBeenCalledWith(
+        'editorial/glossario-push-protection-api-sem-branch',
+      );
+      expect(notify).toHaveBeenCalledWith(
+        expect.objectContaining({
+          event: 'publish.secret_scanning_compensation_failed',
+          code: 'PUBLISH_SECRET_SCANNING_COMPENSATION_FAILED',
+          entityId: id,
+        }),
+      );
+      const audits = await ctx.db.select().from(auditLogs).all();
+      const secretAudit = audits.find(
+        (row) => row.action === 'draft.publish_secret_scanning_blocked',
+      );
+      expect(JSON.parse(secretAudit!.metadataJson)).toMatchObject({
+        stage: 'pr',
+        branchCompensated: false,
+      });
     } finally {
       ctx.close();
     }
