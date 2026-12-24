@@ -29,6 +29,8 @@ decisão **D4** do plano de adequação v2 (Onda 3, item 15). Complementa
 | Branch da feature | `feat/issue-<N>-<slug>` (ou `fix/`, `docs/`, `ci/`, `chore/`) |
 | PR aponta para | `main` |
 | Vínculo com a Issue | linha `Closes #<N>` no **corpo** do PR |
+| Commit do PR | referencia a Issue: `… (#N)` no título ou `Closes #N` no corpo (`AGENTS.md` §5.4) |
+| Handoff (card + Issue) | roteiro de validação manual (comando/URL → resultado esperado) + tabela de checks + `Accuracy Score: 0–100` (regra do PO, 22/12/2026) |
 | CI | **obrigatório verde** antes do merge (`gh pr checks <N>`) |
 | Review | **@sec**; spec `risco_efetivo: alto` ou mudança cross-repo → **2 reviews** |
 | Comando de merge | `gh pr merge <N> --squash --delete-branch` |
@@ -108,10 +110,15 @@ estiver atrapalhando produção; registre o motivo no card.
 1. **Base sempre atualizada.** Antes de abrir o PR, rebase/merge da `main` na branch da
    feature (`git fetch origin && git rebase origin/main`).
 2. **Corpo do PR** com:
-   - `Closes #<N>` (fecha a Issue no merge);
+   - `Closes #<N>` (fecha a Issue no merge) — e o(s) commit(s) do PR referenciam a Issue no
+     título (`… (#N)`) ou no corpo (`Closes #N`);
    - o que mudou e por quê;
    - provas: saída de `npm run lint`, `typecheck`, `test`, `build` (ou o bloco determinístico
-     equivalente) e o SHA do head.
+     equivalente) e o SHA do head;
+   - **roteiro de validação manual** (comando/URL → ação → resultado esperado), **tabela de
+     checks** e **`Accuracy Score: 0–100`** (regra do PO, 22/12/2026; o mesmo bloco vai no
+     handoff do card e no comentário da Issue — modelo em
+     [`push-protection-422-validacao-manual.md`](./push-protection-422-validacao-manual.md) §5).
 3. **CI verde.** Confirme com `gh pr checks <N>` — **nunca** confie no ícone da UI nem no
    cache da conversa. Todos os checks obrigatórios precisam estar `SUCCESS`
    (`SKIPPED` só quando o próprio workflow prevê, ex.: jobs condicionais por escopo).
@@ -222,6 +229,8 @@ aperta o botão.
 
 - [ ] Branch no padrão (`feat|fix|docs|ci|chore/...`), baseada na `main` atualizada.
 - [ ] Corpo do PR com `Closes #<N>` e provas do gate local.
+- [ ] Commit(s) do PR referenciam a Issue (`… (#N)` no título ou `Closes #N` no corpo).
+- [ ] Handoff (card + Issue) com roteiro de validação manual, tabela de checks e `Accuracy Score: 0–100`.
 - [ ] `gh pr checks <N>` **todos verdes**.
 - [ ] Veredito de @sec anexado (2 reviews se cross-repo / risco alto).
 - [ ] Merge **squash**: `gh pr merge <N> --squash --delete-branch`.
