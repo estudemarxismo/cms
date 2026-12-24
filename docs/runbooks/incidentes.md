@@ -9,6 +9,9 @@ Uso: ache o **sintoma** na tabela, siga o **diagnóstico** e a **ação**. Sinai
 > **Correlação sempre por `reqId`.** Toda resposta traz `X-Request-Id` e toda linha de log
 > carrega o `reqId` (`apps/api/src/observability/middleware.ts`). Guarde-o antes de ir ao log.
 
+> **Validação manual reproduzível** da push protection (comandos → resultado esperado, incluindo o
+> caminho real do GitHub App): [`push-protection-422-validacao-manual.md`](./push-protection-422-validacao-manual.md).
+
 ---
 
 ## Tabela sintoma → diagnóstico → ação
