@@ -80,7 +80,7 @@ Execuções do script contra o histórico deste repositório:
 
 ## Diff do ruleset (NÃO aplicado — depende do OK do PO)
 
-```
+```text
 PATCH /repos/estudemarxismo/<repo>/rulesets/<id>
 -  "required_approving_review_count": 0
 +  "required_approving_review_count": 0            (decisão do PO; ver análise)
