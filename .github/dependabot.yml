@@ -1,0 +1,43 @@
+version: 2
+updates:
+  # Espelha a política do `site` e do `schemas`: cooldown de 7 dias (90 para
+  # major), major ignorado por padrão e o pacote interno fora do Dependabot —
+  # bump de @estudemarxismo/shared é release coordenado (RELEASES.md no
+  # `schemas`; PR isolado quebra o guard check-shared-pin, como no 1.5.0).
+  - package-ecosystem: "npm"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+      day: "monday"
+      time: "09:00"
+      timezone: "America/Sao_Paulo"
+    cooldown:
+      default-days: 7
+      semver-major-days: 90
+    open-pull-requests-limit: 5
+    groups:
+      minor-and-patch:
+        update-types:
+          - "minor"
+          - "patch"
+    ignore:
+      - dependency-name: "*"
+        update-types:
+          - "version-update:semver-major"
+      - dependency-name: "@estudemarxismo/shared"
+    labels:
+      - "area: seguranca"
+
+  - package-ecosystem: "github-actions"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+      day: "monday"
+      time: "09:00"
+      timezone: "America/Sao_Paulo"
+    cooldown:
+      default-days: 7
+      semver-major-days: 90
+    open-pull-requests-limit: 3
+    labels:
+      - "area: seguranca"
