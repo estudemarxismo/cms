@@ -45,6 +45,7 @@ fechados: []
 Os quatro `[MÉDIO]` são **dois de documentação/operabilidade** (A1/A2: pré-condição = push protection bloquear um falso positivo no caminho do App; sem exposição de dado) e **dois de processo** (A3/A4: governança/rastreabilidade; precedente `webmaster r4 P1`, também `[MÉDIO]` de processo que não reprovava o código). Pela regra de `docs/reviews/README.md`, `[MÉDIO]`/`[SUGESTÃO]` não reprovam e viram pendência **com card** — todos os seis têm card (ver §Pendências). Não existe "aprova com ressalva": o veredito é sobre o **código do range**; A3 (merge antes do parecer) é um breach de GATE 2 que este parecer **não** subscreve e que está escalado ao `@maestro`.
 
 Escopo vs card (itens 1–5):
+
 1. `push-protection.ts` + `github-app.ts` + `site-repo.ts`: `SECRET_SCANNING_BLOCKED` antes de `rejected`/`BRANCH_CONFLICT` ✔ (`site-repo.ts:459`, RED/GREEN acima); extração do `bypassUrl` do output completo ✔ (`site-repo.ts:1431-1438`; `detail` de 1000 chars não tem a URL); `bypassUrl: null` quando ausente ✔ (teste unitário `publish-secret-scanning-blocked.test.ts:947-954`).
 2. Contrato 422 `{ error, message, stage, subcode, bypassUrl }`: `stage: 'push'` ✔ (`errors.ts:151-161`), `stage: 'pr'` ✔ (`errors.ts:196-209`); mensagem = `SECRET_SCANNING_BLOCKED_HINT` ✔; auditoria ✔ (`publish.ts:261-281`, `396-427`); alerta ✔ (`publish.ts:284-290`, `416-422`); `createPullRequest` 409/422 com `secret_scanning` → `SecretScanningBlockedError` ✔ (`github-app.ts:271-284`).
 3. Segurança do erro ✔ (acima).
