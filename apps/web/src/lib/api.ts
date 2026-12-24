@@ -285,7 +285,8 @@ const PUBLISH_FRIENDLY_MESSAGES: Record<string, string> = {
   // própria identidade de quem tem privilégio de bypass, nunca "use a URL abaixo".
   // Fallback: o servidor escolhe a mensagem por `stage` (`push`, `pr` compensado, `pr` sem
   // compensação — `apps/api/src/git/push-protection.ts`) e ela vence
-  // (`SERVER_AUTHORITATIVE_ERROR_CODES`); esta entrada só entra quando o 422 não traz `message`.
+  // (`SERVER_AUTHORITATIVE_ERROR_CODES`); esta entrada só entra quando o corpo do 422
+  // não traz `message`.
   PUBLISH_SECRET_SCANNING_BLOCKED:
     'O GitHub bloqueou a publicação porque o conteúdo contém algo com aparência de segredo (push protection). Nenhum Pull Request foi aberto — revise o conteúdo e remova o trecho que parece segredo. Se for um falso positivo: a URL de bypass devolvida pelo GitHub só abre para quem fez o push, e o push do publish é feito pelo GitHub App do CMS — quem tem privilégio de bypass precisa refazer o push com a própria identidade e abrir a URL gerada para o push dele; depois publique novamente.',
   // ADR-0010a — concorrência otimista: a revisão mudou desde que a aba carregou.
@@ -334,8 +335,10 @@ function extractPublishErrorDetails(error: ApiError): string[] {
  * Códigos cuja `message` do servidor é **autoritativa**: o texto varia por estado que só
  * o backend conhece (ex.: `PUBLISH_SECRET_SCANNING_BLOCKED` — `stage: 'push'` × `'pr'`
  * com ou sem a branch compensada) e diz mais que a microcopy fixa da UI. Para eles,
- * `describePublishError` mostra `error.message` quando o servidor a envia; a entrada de
- * `PUBLISH_FRIENDLY_MESSAGES` fica só como fallback (resposta sem `message`).
+ * `describePublishError` mostra a `message` do **corpo cru** (`error.details.message`)
+ * quando o servidor a envia; a entrada de `PUBLISH_FRIENDLY_MESSAGES` fica só como
+ * fallback (corpo sem `message` — o placeholder `Erro HTTP <status>` que o `requestJson`
+ * monta não é texto do servidor).
  */
 const SERVER_AUTHORITATIVE_ERROR_CODES: ReadonlySet<string> = new Set([
   'PUBLISH_SECRET_SCANNING_BLOCKED',
@@ -344,19 +347,24 @@ const SERVER_AUTHORITATIVE_ERROR_CODES: ReadonlySet<string> = new Set([
 /**
  * Traduz um `ApiError` do fluxo de publicação para uma mensagem amigável + lista
  * de detalhes. Cobre os códigos documentados no backend: 422 `ASTRO_CHECK_FAILED`,
- * 422 `PUBLISH_SECRET_SCANNING_BLOCKED` (mensagem do servidor por `stage` — a microcopy
- * da UI só entra quando o 422 não traz `message` — com a URL de bypass nos detalhes),
+ * 422 `PUBLISH_SECRET_SCANNING_BLOCKED` (mensagem do servidor por `stage`, lida do corpo
+ * cru — a microcopy da UI só entra quando o 422 não traz `message` — com a URL de bypass
+ * nos detalhes),
  * 409 `GRAPH_INTEGRITY`/`INVALID_STATUS_TRANSITION`, 503 `PUBLISHER_NOT_CONFIGURED`,
  * 400 de validação de conteúdo/mídia e o 502 de indisponibilidade do GitHub.
  *
  * @param error Erro normalizado do `cmsApi`.
- * @returns Mensagem pt-BR (a do servidor quando o código é autoritativo e ela veio) e
- *   detalhes (vazios quando não há).
+ * @returns Mensagem pt-BR (a do servidor quando o código é autoritativo e o corpo traz
+ *   `message`) e detalhes (vazios quando não há).
  * @example
  * ```ts
- * describePublishError(
- *   new ApiError(422, 'PUBLISH_SECRET_SCANNING_BLOCKED', 'o CMS removeu a branch e nenhum Pull Request foi aberto.'),
- * ).message; // "o CMS removeu a branch e nenhum Pull Request foi aberto." — texto do servidor
+ * const body = {
+ *   error: 'PUBLISH_SECRET_SCANNING_BLOCKED',
+ *   message: 'o CMS removeu a branch e nenhum Pull Request foi aberto.',
+ *   stage: 'pr',
+ * };
+ * describePublishError(new ApiError(422, body.error, body.message, undefined, body)).message;
+ * // "o CMS removeu a branch e nenhum Pull Request foi aberto." — texto do servidor
  * ```
  */
 export function describePublishError(error: ApiError): PublishErrorInfo {
@@ -367,7 +375,9 @@ export function describePublishError(error: ApiError): PublishErrorInfo {
       details: extractPublishErrorDetails(error),
     };
   }
-  const serverMessage = error.message.trim();
+  // A mensagem do servidor vem do corpo cru (`details.message`): o `requestJson` troca o
+  // corpo sem `message` pelo placeholder `Erro HTTP <status>`, que não é texto do servidor.
+  const serverMessage = readErrorString(error.details, 'message')?.trim() ?? '';
   const useServerMessage =
     SERVER_AUTHORITATIVE_ERROR_CODES.has(error.code) && serverMessage !== '';
   return {
@@ -389,8 +399,9 @@ export function describePublishError(error: ApiError): PublishErrorInfo {
  * @returns `{ message, details }` ou `null` (erro não normalizado pela API).
  * @example
  * ```ts
- * const info = toPublishErrorInfo(new ApiError(422, 'PUBLISH_SECRET_SCANNING_BLOCKED', '…'));
- * info?.message; // mensagem do caminho real do push protection
+ * const body = { error: 'PUBLISH_SECRET_SCANNING_BLOCKED', message: 'Nada foi enviado ao repositório.', stage: 'push' };
+ * const info = toPublishErrorInfo(new ApiError(422, body.error, body.message, undefined, body));
+ * info?.message; // "Nada foi enviado ao repositório." — texto do servidor
  * ```
  */
 export function toPublishErrorInfo(error: unknown): PublishErrorInfo | null {

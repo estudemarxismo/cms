@@ -257,12 +257,14 @@ fora do catálogo — é o que torna uma referência "quebrada" detectável.
    `describeGitPushError`/`describeSecretScanningBlockedApiError`
    (`apps/api/src/observability/errors.ts`); na UI, `describePublishError` repassa a `message`
    do servidor no `PUBLISH_SECRET_SCANNING_BLOCKED` (o texto varia por `stage` — `push`, `pr`
-   compensado e `pr` sem compensação — e a microcopy fixa da UI fica só como fallback quando o
-   422 não traz `message`) e a URL de bypass vai rotulada como só-válida-para-quem-empurrou; o
+   compensado e `pr` sem compensação — lida do corpo cru (`details.message`), porque o
+   `requestJson` troca corpo sem `message` pelo placeholder `Erro HTTP <status>` — e a
+   microcopy fixa da UI fica só como fallback quando o 422 não traz `message`) e a URL de
+   bypass vai rotulada como só-válida-para-quem-empurrou; o
    rodapé do `PublishErrorBanner` é condicional ("Se o Pull Request já tiver sido aberto,
    confira-o no GitHub antes de tentar de novo") — não afirma que nenhum PR foi aberto, porque
-   um 500 depois de `createPullRequest` deixa o PR aberto (follow-up S1 do review do PR #186,
-   issue #189). Os painéis estruturais (navegação/rodapé/FAQ/categorias) usam
+   um 500 depois de `createPullRequest` deixa o PR aberto (follow-ups do review do PR #186:
+   S1, issue #189, e S2, issue #191). Os painéis estruturais (navegação/rodapé/FAQ/categorias) usam
    `describePublishError` e renderizam os `details` (ex.: `bypassUrl`) no banner de outcome
    (review S2). Cobertura em `apps/api/tests/publish-branch-lease.test.ts` (retry contra remoto
    *bare* real + lease no argv + classificação do stderr do incidente),

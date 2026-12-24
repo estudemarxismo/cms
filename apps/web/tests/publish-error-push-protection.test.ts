@@ -1,11 +1,15 @@
-import { describe, expect, it } from 'vitest';
-import { ApiError, describePublishError } from '../src/lib/api.js';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { ApiError, cmsApi, describePublishError } from '../src/lib/api.js';
 import {
   PUSH_PROTECTION_BYPASS_URL,
   SECRET_SCANNING_HINT,
   SECRET_SCANNING_PR_COMPENSATED_HINT,
   SECRET_SCANNING_PR_HINT,
 } from './helpers/push-protection.js';
+
+afterEach(() => {
+  vi.unstubAllGlobals();
+});
 
 /**
  * Push protection do GitHub → `422 PUBLISH_SECRET_SCANNING_BLOCKED` (card `t_3a447d62`).
@@ -14,7 +18,9 @@ import {
  * `apps/api/src/observability/errors.ts`): `stage: 'pr'` com a branch compensada, `stage: 'pr'`
  * sem compensação e `stage: 'push'`. A UI repassa esse texto (é ele que diz o estado da branch)
  * e só cai na microcopy própria quando o servidor não manda `message` (S1 do review do PR #186,
- * card `t_2362c07f`). Um 422 genérico (`ASTRO_CHECK_FAILED`) continua exatamente como era.
+ * card `t_2362c07f`; o fallback lê o corpo cru — `details.message` —, não o placeholder
+ * `Erro HTTP <status>` do `requestJson`: S2, card `t_c955c595`). Um 422 genérico
+ * (`ASTRO_CHECK_FAILED`) continua exatamente como era.
  */
 describe('describePublishError — PUBLISH_SECRET_SCANNING_BLOCKED', () => {
   /** Monta o `ApiError` como o `requestJson` o cria a partir do corpo `{ error, message, …extra }`. */
@@ -74,6 +80,43 @@ describe('describePublishError — PUBLISH_SECRET_SCANNING_BLOCKED', () => {
       expect(info.details[0]).toContain('só abre para quem fez o push');
       expect(info.details[0]).toContain(PUSH_PROTECTION_BYPASS_URL);
     }
+  });
+
+  it('corpo sem a chave `message` (requestJson → "Erro HTTP 422") cai na microcopy da UI, não no placeholder', async () => {
+    // Formato real do corpo do 422 sem `message`: o `requestJson` preenche
+    // `error.message` com o placeholder `Erro HTTP <status>` — que não é texto do servidor.
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(
+        async () =>
+          new Response(
+            JSON.stringify({
+              error: 'PUBLISH_SECRET_SCANNING_BLOCKED',
+              stage: 'push',
+              subcode: 'SECRET_SCANNING_BLOCKED',
+              bypassUrl: PUSH_PROTECTION_BYPASS_URL,
+            }),
+            { status: 422, headers: { 'Content-Type': 'application/json' } },
+          ),
+      ),
+    );
+
+    const caught = await cmsApi.publishDraft('draft-1', 3).catch((error: unknown) => error);
+
+    expect(caught).toBeInstanceOf(ApiError);
+    const error = caught as ApiError;
+    expect(error.message).toBe('Erro HTTP 422');
+    expect(error.details?.message).toBeUndefined();
+
+    const info = describePublishError(error);
+    expect(info.message).not.toBe('Erro HTTP 422');
+    expect(info.message).not.toMatch(/URL abaixo/i);
+    expect(info.message).toMatch(/Nenhum Pull Request foi aberto/);
+    expect(info.message).toMatch(/GitHub App/);
+    expect(info.message).toMatch(/própria identidade/);
+    expect(info.details).toEqual([
+      `URL de bypass (GitHub — só abre para quem fez o push): ${PUSH_PROTECTION_BYPASS_URL}`,
+    ]);
   });
 
   it('sem bypassUrl no corpo não inventa detalhe de URL (contrato estável)', () => {
