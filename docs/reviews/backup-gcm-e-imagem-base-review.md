@@ -1,6 +1,7 @@
 ---
 feature: backup-gcm-e-imagem-base
 issue: "N/A — card-only t_7a1b3ad3 (sem issue dedicada)"
+pr: "#146"
 range: aee23580a0c24e9fe9af2bb95c8460371c835b2d..5098913d542d22f4e4a400da2195be611ea28051
 reviewed_at: 2026-12-20T08:52:00-03:00
 verdict: APROVADO

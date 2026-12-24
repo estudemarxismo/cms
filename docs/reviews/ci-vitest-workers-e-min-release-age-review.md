@@ -1,6 +1,7 @@
 ---
 feature: ci-vitest-workers-e-min-release-age
 issue: "N/A — card-only t_9fe1208b (follow-up do review do PR #157; PR #160)"
+pr: "#160"
 range: 579a4a5393ff2a7a9c2fe5a42b11c16d40126ae3..ef69d285394b321d871ee6026d101d82a38fe97a
 reviewed_at: 2026-12-20T15:52:00-03:00
 verdict: APROVADO
