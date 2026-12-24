@@ -26,6 +26,8 @@ import { HTTPException } from 'hono/http-exception';
 import type { ContentfulStatusCode } from 'hono/utils/http-status';
 import type { User } from '@estudemarxismo/shared';
 import { isTransactionActive, recordAuditLog, type CmsDatabase } from '../db/client.js';
+import { SecretScanningBlockedError } from '../git/github-app.js';
+import { SECRET_SCANNING_BLOCKED_HINT } from '../git/push-protection.js';
 import { AstroCheckError, GitPushError, RegistryAuthError } from '../git/site-repo.js';
 import { ContentValidationError } from '../git/serializer.js';
 import { MediaPublishError } from '../services/media-publish.js';
@@ -105,9 +107,15 @@ export function describeError(error: unknown): ErrorDescriptor {
   }
 
   if (error instanceof GitPushError) {
-    // `git push` do publish rejeitado: permissão do App (502) ou branch divergente
-    // (409). Nunca um 500 "Erro interno inesperado" para um caso acionável.
+    // `git push` do publish rejeitado: permissão do App (502), branch divergente
+    // (409) ou push protection (422). Nunca um 500 "Erro interno inesperado".
     return describeGitPushError(error);
+  }
+
+  if (error instanceof SecretScanningBlockedError) {
+    // Corpo `secret_scanning` vindo da API do GitHub: mesmo erro tipado do push
+    // protection (422 acionável), com `stage: 'pr'`.
+    return describeSecretScanningBlockedApiError(error);
   }
 
   return {
@@ -128,15 +136,29 @@ export function describeError(error: unknown): ErrorDescriptor {
  * - `LEASE_UNAVAILABLE` → **502 `PUBLISH_GIT_PUSH_FAILED`** (não deu para ler o SHA
  *   remoto; abortado sem sobrescrever);
  * - `TIMEOUT` → **502 `PUBLISH_GIT_PUSH_FAILED`** (um comando Git do publish excedeu
- *   `GIT_TIMEOUT_MS`; o processo foi encerrado e a fila do clone liberada).
+ *   `GIT_TIMEOUT_MS`; o processo foi encerrado e a fila do clone liberada);
+ * - `SECRET_SCANNING_BLOCKED` → **422 `PUBLISH_SECRET_SCANNING_BLOCKED`** (push
+ *   protection do GitHub: o conteúdo tem cara de segredo) com `bypassUrl` (a URL
+ *   `unblock-secret` devolvida pelo GitHub, ou `null`) e o `hint` acionável.
  *
  * Exportada porque a rota de publish monta o mesmo corpo/status ao auditar e alertar
  * (`resolveGitPushFailure`) — um único ponto de verdade do contrato HTTP.
  *
  * @param error Falha de push já classificada.
- * @returns Descritor `{ status, code, message, extra }` do contrato da API.
+ * @returns Descritor `{ status, code, message, extra }` do contrato da API, com o
+ *   status restrito aos códigos possíveis do push (`409`/`422`/`502`).
  */
-export function describeGitPushError(error: GitPushError): ErrorDescriptor {
+export function describeGitPushError(
+  error: GitPushError,
+): ErrorDescriptor & { status: 409 | 422 | 502 } {
+  if (error.subcode === 'SECRET_SCANNING_BLOCKED') {
+    return {
+      status: 422,
+      code: 'PUBLISH_SECRET_SCANNING_BLOCKED',
+      message: error.hint,
+      extra: { stage: 'push', subcode: error.subcode, bypassUrl: error.bypassUrl },
+    };
+  }
   if (error.subcode === 'BRANCH_CONFLICT') {
     return {
       status: 409,
@@ -151,6 +173,38 @@ export function describeGitPushError(error: GitPushError): ErrorDescriptor {
       error.subcode === 'PERMISSION_DENIED' ? 'PUBLISH_GIT_PUSH_DENIED' : 'PUBLISH_GIT_PUSH_FAILED',
     message: error.hint,
     extra: { stage: 'push', subcode: error.subcode },
+  };
+}
+
+/**
+ * Traduz um bloqueio de push protection da **API** do GitHub
+ * (`SecretScanningBlockedError`, corpo com `secret_scanning`) para o contrato
+ * `{ error, message, …extra }`: **422 `PUBLISH_SECRET_SCANNING_BLOCKED`** com
+ * `bypassUrl` (quando o corpo trouxe; senão `null`) e a instrução acionável.
+ *
+ * Reutilizada pela rota de publish (`resolvePublishFailure`) para auditar/alertar
+ * com o mesmo corpo — um único ponto de verdade do contrato HTTP.
+ *
+ * @param error Bloqueio tipado vindo do cliente GitHub.
+ * @returns Descritor `{ status, code, message, extra }` do contrato da API.
+ * @example
+ * ```ts
+ * describeSecretScanningBlockedApiError(new SecretScanningBlockedError({ status: 422 }));
+ * // { status: 422, code: 'PUBLISH_SECRET_SCANNING_BLOCKED', message: …, extra: { stage: 'pr', … } }
+ * ```
+ */
+export function describeSecretScanningBlockedApiError(
+  error: SecretScanningBlockedError,
+): ErrorDescriptor {
+  return {
+    status: 422,
+    code: 'PUBLISH_SECRET_SCANNING_BLOCKED',
+    message: SECRET_SCANNING_BLOCKED_HINT,
+    extra: {
+      stage: 'pr',
+      subcode: 'SECRET_SCANNING_BLOCKED',
+      bypassUrl: error.bypassUrl,
+    },
   };
 }
 

@@ -1,5 +1,6 @@
 import { createPrivateKey } from 'node:crypto';
 import { importPKCS8, SignJWT } from 'jose';
+import { parsePushProtectionApiBody } from './push-protection.js';
 
 /** Resultado de uma operação de Pull Request na API do GitHub. */
 export interface PullRequestResult {
@@ -11,6 +12,51 @@ export interface PullRequestResult {
   state: string;
   /** Presente em consultas: se já foi mergeado. */
   merged?: boolean;
+}
+
+/**
+ * Bloqueio de **secret scanning push protection** devolvido pela API do GitHub
+ * (`secret_scanning` no corpo de um 409/422 — ex.: endpoints de commit/conteúdo).
+ *
+ * Distinto de uma falha genérica de API: o publish o traduz para
+ * **422 `PUBLISH_SECRET_SCANNING_BLOCKED`** com a instrução acionável e a URL de
+ * bypass (quando o corpo a traz). O caminho normal do CMS empurra a branch por
+ * `git push` (ver `GitPushError` `SECRET_SCANNING_BLOCKED`); esta classe cobre o
+ * contrato de resposta da API.
+ */
+export class SecretScanningBlockedError extends Error {
+  /** Status HTTP devolvido pelo GitHub (409 ou 422). */
+  readonly status: number;
+  /** URL de bypass, quando o corpo a traz; `null` caso contrário. */
+  readonly bypassUrl: string | null;
+  /** Ids de `bypass_placeholders` (criam o bypass via API), quando presentes. */
+  readonly placeholderIds: string[];
+  /** Corpo cru (truncado) para log/auditoria — nunca vai para a resposta. */
+  readonly detail?: string;
+
+  /**
+   * @param info.status Status HTTP da resposta do GitHub.
+   * @param info.bypassUrl URL de bypass encontrada no corpo, se houver.
+   * @param info.placeholderIds Ids de placeholder de bypass, se houver.
+   * @param info.detail Corpo cru (truncado) para log/auditoria.
+   * @example
+   * ```ts
+   * new SecretScanningBlockedError({ status: 422, bypassUrl: null, placeholderIds: ['p1'] });
+   * ```
+   */
+  constructor(info: {
+    status: number;
+    bypassUrl?: string | null;
+    placeholderIds?: string[];
+    detail?: string;
+  }) {
+    super('O GitHub bloqueou a escrita na API por secret scanning push protection.');
+    this.name = 'SecretScanningBlockedError';
+    this.status = info.status;
+    this.bypassUrl = info.bypassUrl ?? null;
+    this.placeholderIds = info.placeholderIds ?? [];
+    this.detail = info.detail;
+  }
 }
 
 /** Contrato do cliente GitHub (mínimo necessário ao fluxo editorial). */
@@ -222,39 +268,54 @@ export function createGitHubAppClient(config: GitHubAppConfig): GitHubPublisherC
       body: JSON.stringify(input),
     });
 
-    if (res.status === 422) {
-      // 422 pode ser "já existe PR para esta branch" — ou qualquer outra recusa da
-      // API (ex.: validação). Só reusar um PR cujo `head.ref`/`base.ref` confiram
-      // com o pedido: devolver `list[0]` de outra branch/base mascararia o erro real.
-      const listRes = await fetchFn(
-        `${apiBase}/repos/${config.owner}/${config.repo}/pulls?state=open&head=${encodeURIComponent(`${config.owner}:${input.head}`)}`,
-        {
-          headers: {
-            Authorization: `Bearer ${token}`,
-            Accept: 'application/vnd.github+json',
-            'X-GitHub-Api-Version': '2022-11-28',
-          },
-        },
-      );
-      if (listRes.ok) {
-        const list = (await listRes.json()) as {
-          number: number;
-          html_url: string;
-          state: string;
-          head?: { ref?: string };
-          base?: { ref?: string };
-        }[];
-        const existing = list.find(
-          (pr) => pr.head?.ref === input.head && pr.base?.ref === input.base,
-        );
-        if (existing) {
-          return { number: existing.number, url: existing.html_url, state: existing.state };
-        }
-      }
-    }
-
     if (!res.ok) {
       const detail = await res.text().catch(() => '');
+      // Push protection pode vir como 409/422 com `secret_scanning` no corpo
+      // (contrato dos endpoints de commit/conteúdo da API): erro tipado, nunca o
+      // 422 genérico com o JSON cru dentro da mensagem.
+      const blocked = parsePushProtectionApiBody(res.status, detail);
+      if (blocked) {
+        throw new SecretScanningBlockedError({
+          status: res.status,
+          bypassUrl: blocked.bypassUrl,
+          placeholderIds: blocked.placeholderIds,
+          detail: detail.slice(0, 1000),
+        });
+      }
+      if (res.status === 422) {
+        // 422 pode ser "já existe PR para esta branch" — ou qualquer outra recusa da
+        // API (ex.: validação). Só reusar um PR cujo `head.ref`/`base.ref` confiram
+        // com o pedido: devolver `list[0]` de outra branch/base mascararia o erro real.
+        const listRes = await fetchFn(
+          `${apiBase}/repos/${config.owner}/${config.repo}/pulls?state=open&head=${encodeURIComponent(`${config.owner}:${input.head}`)}`,
+          {
+            headers: {
+              Authorization: `Bearer ${token}`,
+              Accept: 'application/vnd.github+json',
+              'X-GitHub-Api-Version': '2022-11-28',
+            },
+          },
+        );
+        if (listRes.ok) {
+          const list = (await listRes.json()) as {
+            number: number;
+            html_url: string;
+            state: string;
+            head?: { ref?: string };
+            base?: { ref?: string };
+          }[];
+          const existing = list.find(
+            (pr) => pr.head?.ref === input.head && pr.base?.ref === input.base,
+          );
+          if (existing) {
+            return {
+              number: existing.number,
+              url: existing.html_url,
+              state: existing.state,
+            };
+          }
+        }
+      }
       throw new Error(`Falha ao abrir Pull Request no GitHub (${res.status}): ${detail}`);
     }
 

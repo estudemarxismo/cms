@@ -5,7 +5,7 @@ import { createDatabase } from '../src/db/client.js';
 import { navigationItems, navigationMenus, publishRequests } from '../src/db/schema.js';
 import type { GitHubPublisherClient } from '../src/git/github-app.js';
 import { PUBLISH_ATTRIBUTION_LINE } from '../src/git/publish-attribution.js';
-import type { SiteRepoService } from '../src/git/site-repo.js';
+import { GitPushError, type SiteRepoService } from '../src/git/site-repo.js';
 
 const WEBMASTER = 'webmaster@estudemarxismo.test';
 const ESCRITOR = 'escritor@estudemarxismo.test';
@@ -347,6 +347,44 @@ describe('Issue #12 — itens ocultos não são serializados', () => {
       expect(res.status).toBe(200);
       const call = h.commitAndPushBranch.mock.calls[0][0] as { fileContent: string };
       expect(call.fileContent).not.toContain('Oculto');
+    } finally {
+      h.close();
+    }
+  });
+});
+
+describe('Issue #12 — push protection no publish estrutural (card t_3a447d62)', () => {
+  it('push bloqueado por segredo → 422 PUBLISH_SECRET_SCANNING_BLOCKED com bypassUrl (não 502)', async () => {
+    const h = setupApp();
+    try {
+      await seedHeader(h);
+      const bypassUrl =
+        'https://github.com/estudemarxismo/site/security/secret-scanning/unblock-secret/AbCdEfGhIjKlMnOpQrStUvWxYz012345';
+      h.commitAndPushBranch.mockRejectedValueOnce(
+        new GitPushError(
+          'SECRET_SCANNING_BLOCKED',
+          `remote: - GITHUB PUSH PROTECTION\nremote:        ${bypassUrl}`,
+          bypassUrl,
+        ),
+      );
+
+      const res = await h.req(WEBMASTER, '/api/webmaster/navigation/publish', {
+        method: 'POST',
+        body: { menuCode: 'header_main' },
+      });
+
+      expect(res.status).toBe(422);
+      const body = (await res.json()) as {
+        error: string;
+        stage?: string;
+        subcode?: string;
+        bypassUrl?: string;
+      };
+      expect(body.error).toBe('PUBLISH_SECRET_SCANNING_BLOCKED');
+      expect(body.stage).toBe('push');
+      expect(body.subcode).toBe('SECRET_SCANNING_BLOCKED');
+      expect(body.bypassUrl).toBe(bypassUrl);
+      expect(h.createPullRequest).not.toHaveBeenCalled();
     } finally {
       h.close();
     }
