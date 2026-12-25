@@ -98,6 +98,49 @@ async function logout(page: Page): Promise<void> {
   await expect(loginScreen(page)).toBeVisible();
 }
 
+/** Login dev como o webmaster semeado no boot (localizado pelo e-mail fixture). */
+async function loginAsWebmaster(page: Page): Promise<void> {
+  await gotoLoginScreen(page);
+  await page
+    .locator('li')
+    .filter({ hasText: E2E_WEBMASTER.email })
+    .getByRole('button', { name: /^Entrar como / })
+    .click();
+  await expect(mainNav(page)).toBeVisible();
+}
+
+/**
+ * Auditoria axe-core (WCAG 2.2 AA) em navegador real: zero violações
+ * sérias/críticas e prova de que `target-size` (`wcag22aa`) realmente rodou.
+ * `exclude` só deve ser usado para defeito pré-existente rastreado em card.
+ */
+async function expectNoBlockingViolations(
+  page: Page,
+  state: string,
+  options: { exclude?: string } = {},
+): Promise<void> {
+  let builder = new AxeBuilder({ page }).withTags([
+    'wcag2a',
+    'wcag2aa',
+    'wcag21a',
+    'wcag21aa',
+    'wcag22aa',
+  ]);
+  if (options.exclude) builder = builder.exclude(options.exclude);
+  const results = await builder.analyze();
+  const blocking = results.violations.filter(
+    (violation) => violation.impact === 'serious' || violation.impact === 'critical',
+  );
+  const report = blocking
+    .map((v) => `${v.id} [${v.impact}] ${v.nodes.length} nó(s): ${v.help}`)
+    .join('\n');
+  expect(blocking, `Violações sérias/críticas de a11y em "${state}":\n${report}`).toHaveLength(0);
+  expect(
+    results.passes.map((rule) => rule.id),
+    `A regra target-size (wcag22aa) não rodou em "${state}" — auditoria sem poder de detecção.`,
+  ).toContain('target-size');
+}
+
 async function listMyDrafts(page: Page): Promise<Array<{ id: string; status: string; slug: string; title: string }>> {
   const res = await page.request.get('/api/drafts?mine=true');
   expect(res.status()).toBe(200);
@@ -129,6 +172,8 @@ test('(a–f) fluxo editorial: login → criar → editar → revisar → public
   await expect(mainNav(page)).toBeVisible();
   // #198 — pós-login a seção inicial é a Home (Início); Rascunhos abre pela sidebar.
   await expect(page.getByTestId('dashboard-home')).toBeVisible();
+  // ... e a sidebar nasce expandida (256px) — R2/R3.
+  await expect(page.getByTestId('app-sidebar')).toHaveAttribute('data-collapsed', 'false');
   const draftsNav = mainNav(page).getByRole('button', { name: /^Rascunhos/ });
   await draftsNav.click();
   await expect(draftsNav).toHaveAttribute('aria-current', 'page');
@@ -139,6 +184,11 @@ test('(a–f) fluxo editorial: login → criar → editar → revisar → public
   // ── (b) Criar rascunho (lazy draft, sem autosave) ──────────────────────────
   await page.getByRole('button', { name: 'Novo Conteúdo' }).click();
   await expect(page.getByRole('tab', { name: 'Editor & Preview' })).toBeVisible();
+  // R3 (spec §8 bullet 10) — o editor auto-colapsa a sidebar para 64px sem gravar a preferência.
+  const sidebar = page.getByTestId('app-sidebar');
+  await expect(sidebar).toHaveAttribute('data-collapsed', 'true');
+  await expect.poll(async () => Math.round((await sidebar.boundingBox())?.width ?? 0)).toBe(64);
+  expect(await page.evaluate(() => window.localStorage.getItem('cms.sidebar.collapsed'))).toBeNull();
   await expect(page.getByTestId('autosave-status')).toContainText('ainda não salvo');
 
   // (c) Edição no editor rico: título + corpo MDX
@@ -477,4 +527,93 @@ test('a11y (axe-core): ValidationSummary com ≥2 itens (Categorias vazias) sem 
   ).toHaveLength(0);
   // A regra precisa ter rodado de fato — senão a auditoria vira um vácuo silencioso.
   expect(results.passes.map((p) => p.id)).toContain('target-size');
+});
+
+test('a11y (axe-core): Home pós-login, sidebar 256px ↔ 64px e drawer móvel com WCAG 2.2 AA em navegador real', async ({
+  page,
+}) => {
+  // "Login sem sidebar" (spec §8 bullet 10): nenhum componente do shell antes da sessão.
+  await gotoLoginScreen(page);
+  await expect(page.getByTestId('app-sidebar')).toHaveCount(0);
+  await expect(page.getByTestId('app-topbar')).toHaveCount(0);
+
+  await loginAsWebmaster(page);
+  await expect(page.getByTestId('dashboard-home')).toBeVisible();
+  const sidebar = page.getByTestId('app-sidebar');
+  await expect(sidebar).toHaveAttribute('data-collapsed', 'false');
+  await expect.poll(async () => Math.round((await sidebar.boundingBox())?.width ?? 0)).toBe(256);
+  await expectNoBlockingViolations(page, 'Home · sidebar expandida (256px)');
+
+  // Colapsada (64px) pelo botão — inclui os botões-ícone do trilho e o toggle de manutenção.
+  await page.getByTestId('sidebar-collapse-toggle').click();
+  await expect(sidebar).toHaveAttribute('data-collapsed', 'true');
+  await expect.poll(async () => Math.round((await sidebar.boundingBox())?.width ?? 0)).toBe(64);
+  await expect(page.getByTestId('sidebar-item-drafts')).toHaveAccessibleName(/^Rascunhos/);
+  await expectNoBlockingViolations(page, 'Home · sidebar colapsada (64px)');
+
+  // Expande de volta para o estado inicial antes de abrir o drawer.
+  await page.getByTestId('sidebar-collapse-toggle').click();
+  await expect(sidebar).toHaveAttribute('data-collapsed', 'false');
+
+  // Drawer móvel (<768px): dialog modal, foco preso, Esc fecha e devolve o foco ao ☰.
+  await page.setViewportSize({ width: 390, height: 844 });
+  const drawerTrigger = page.getByTestId('mobile-nav-toggle');
+  await expect(drawerTrigger).toBeVisible();
+  await drawerTrigger.click();
+  const drawer = page.getByTestId('sidebar-drawer');
+  await expect(drawer).toBeVisible();
+  await expect(drawer).toHaveAttribute('role', 'dialog');
+  await expect(drawer).toHaveAttribute('aria-modal', 'true');
+  await expect(drawer).toHaveAttribute('aria-label', 'Menu de navegação');
+  await expectNoBlockingViolations(page, 'Home · drawer móvel aberto');
+
+  await page.keyboard.press('Escape');
+  await expect(drawer).toHaveCount(0);
+  await expect(drawerTrigger).toBeFocused();
+  await page.setViewportSize({ width: 1280, height: 720 });
+});
+
+test('a11y (axe-core): editor com sidebar auto-colapsada (64px), Preview OFF/ON e restauração ao fechar', async ({
+  page,
+}) => {
+  await loginAsWebmaster(page);
+  await expect(page.getByTestId('dashboard-home')).toBeVisible();
+  const sidebar = page.getByTestId('app-sidebar');
+  await expect(sidebar).toHaveAttribute('data-collapsed', 'false');
+  await expect.poll(async () => Math.round((await sidebar.boundingBox())?.width ?? 0)).toBe(256);
+
+  // + Novo Conteúdo → editor (R3: auto-colapso em 64px sem sobrescrever a preferência).
+  await page.getByTestId('topbar-new-content').click();
+  await expect(page.getByRole('tab', { name: 'Editor & Preview' })).toBeVisible();
+  await expect(page.getByTestId('editor-main-column')).toBeVisible();
+  await expect(sidebar).toHaveAttribute('data-collapsed', 'true');
+  await expect.poll(async () => Math.round((await sidebar.boundingBox())?.width ?? 0)).toBe(64);
+  expect(await page.evaluate(() => window.localStorage.getItem('cms.sidebar.collapsed'))).toBeNull();
+
+  // U2 — em ≥1024px o Preview nasce ligado; espera os chunks lazy do editor e do preview.
+  const previewToggle = page.getByTestId('toggle-split-preview');
+  await expect(previewToggle).toHaveAttribute('aria-pressed', 'true');
+  await expect(page.getByRole('textbox', { name: 'Editor rico do conteúdo' })).toBeVisible();
+  await expect(page.getByTestId('mdx-preview-surface')).toBeVisible();
+
+  // Preview ligado: o único achado é o contraste 2,47:1 pré-existente do rótulo
+  // "Exibir Original" desabilitado (MdxPreview, achado A8 do review do #206, card
+  // t_055d0192 — fora do range deste PR). O exclude é desse nó específico; o resto
+  // do editor + Preview segue auditado. Remova-o quando o A8 for corrigido.
+  await expectNoBlockingViolations(page, 'Editor · Preview ligado', {
+    exclude: '.opacity-60 > span',
+  });
+
+  // Preview desligado: o editor inteiro fica sem o MdxPreview e passa limpo.
+  await previewToggle.click();
+  await expect(previewToggle).toHaveAttribute('aria-pressed', 'false');
+  await expect(page.getByTestId('editor-preview-column')).toHaveCount(0);
+  await expectNoBlockingViolations(page, 'Editor · Preview desligado');
+
+  // Fechar o editor restaura o estado salvo da sidebar (expandida/256px).
+  await page.getByTestId('editor-close-button').click();
+  await expect(page.getByTestId('dashboard-home')).toBeVisible();
+  await expect(sidebar).toHaveAttribute('data-collapsed', 'false');
+  await expect.poll(async () => Math.round((await sidebar.boundingBox())?.width ?? 0)).toBe(256);
+  expect(await page.evaluate(() => window.localStorage.getItem('cms.sidebar.collapsed'))).toBeNull();
 });

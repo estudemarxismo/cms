@@ -221,3 +221,83 @@ describe('Teclado — ConnectionsGraph #54', () => {
     expect(screen.getByTestId('connections-graph-announcement').textContent).toBe('');
   });
 });
+
+describe('Teclado — shell (#198): sidebar colapsável, drawer móvel e contenteditable (B1, B6)', () => {
+  function stubShell() {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (url: string | URL) => {
+        const s = String(url);
+        if (s === '/api/health') return json({ status: 'ok' });
+        if (s === '/api/me') return json({ user: writer, permissions: ROLE_PERMISSIONS.escritor });
+        if (s === '/api/version') return json({ version: '0.15.0', commit: 'abc1234', builtAt: null, env: 'test' });
+        if (s === '/api/dashboard/summary') {
+          return json({
+            generatedAt: '2026-12-24T12:00:00.000Z',
+            role: 'escritor',
+            kpis: { activeDrafts: 1, activeDraftsDelta7d: 0, inReviewCount: 0, openPrsCount: 0, publishedCatalogCount: 0 },
+            sidebarBadges: { drafts: 1, review: 0 },
+            actionItems: [],
+            recentDrafts: [],
+            recentActivity: [],
+          });
+        }
+        if (s.startsWith('/api/drafts')) return json({ drafts: [] });
+        return json({});
+      }),
+    );
+  }
+
+  it('D1/B1 — Ctrl+B não colapsa com foco no contenteditable (TipTap); fora dele colapsa e Ctrl+\\ é global', async () => {
+    stubShell();
+    render(<App />);
+    await screen.findByTestId('dashboard-home', {}, { timeout: 5000 });
+    const aside = screen.getByTestId('app-sidebar');
+    expect(aside).toHaveAttribute('data-collapsed', 'false');
+
+    // Alvo contenteditable (ProseMirror/TipTap): o jsdom não implementa
+    // `isContentEditable`, então espelhamos a propriedade que o Chromium expõe no div real.
+    const editable = document.createElement('div');
+    editable.setAttribute('contenteditable', 'true');
+    Object.defineProperty(editable, 'isContentEditable', { value: true, configurable: true });
+    document.body.appendChild(editable);
+
+    fireEvent.keyDown(editable, { key: 'b', ctrlKey: true });
+    expect(aside).toHaveAttribute('data-collapsed', 'false');
+
+    // Fora de campo editável o Ctrl+B colapsa.
+    fireEvent.keyDown(document, { key: 'b', ctrlKey: true });
+    expect(aside).toHaveAttribute('data-collapsed', 'true');
+
+    // Ctrl+\ é global: alterna mesmo com o alvo no contenteditable.
+    fireEvent.keyDown(editable, { key: '\\', ctrlKey: true });
+    expect(aside).toHaveAttribute('data-collapsed', 'false');
+    editable.remove();
+  });
+
+  it('B6 — drawer móvel: useFocusTrap prende o foco no dialog e Esc fecha devolvendo o foco ao ☰', async () => {
+    stubShell();
+    render(<App />);
+    await screen.findByTestId('dashboard-home', {}, { timeout: 5000 });
+    const trigger = screen.getByTestId('mobile-nav-toggle');
+    trigger.focus();
+    fireEvent.click(trigger);
+
+    const drawer = await screen.findByTestId('sidebar-drawer');
+    expect(drawer).toHaveAttribute('role', 'dialog');
+    expect(drawer).toHaveAttribute('aria-modal', 'true');
+    const close = screen.getByTestId('sidebar-drawer-close');
+    await waitFor(() => expect(close).toHaveFocus());
+
+    // Tab e Shift+Tab não escapam do drawer.
+    fireEvent.keyDown(close, { key: 'Tab' });
+    expect(drawer.contains(document.activeElement)).toBe(true);
+    fireEvent.keyDown(document.activeElement ?? drawer, { key: 'Tab', shiftKey: true });
+    expect(drawer.contains(document.activeElement)).toBe(true);
+
+    // Esc fecha o drawer e devolve o foco ao gatilho ☰.
+    fireEvent.keyDown(document, { key: 'Escape' });
+    await waitFor(() => expect(screen.queryByTestId('sidebar-drawer')).not.toBeInTheDocument());
+    expect(trigger).toHaveFocus();
+  });
+});

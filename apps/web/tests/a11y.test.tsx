@@ -14,8 +14,11 @@ import { MdxPreview } from '../src/components/MdxPreview.js';
 import { TextAnalysisEditor } from '../src/components/TextAnalysisEditor.js';
 import { ToastProvider } from '../src/components/ToastProvider.js';
 import { App } from '../src/App.js';
-import type { SiteContentSummary } from '../src/lib/api.js';
+import type { DashboardSummaryResponse, SiteContentSummary } from '../src/lib/api.js';
 import { auditA11y, formatViolations } from './helpers/a11y.js';
+import { installMemoryStorage } from './helpers/storage.js';
+
+installMemoryStorage();
 
 beforeAll(() => {
   const emptyRectList = {
@@ -46,6 +49,8 @@ beforeAll(() => {
 afterEach(() => {
   cleanup();
   vi.unstubAllGlobals();
+  window.localStorage.clear();
+  window.history.replaceState(null, '', '/');
 });
 
 const writer: User = {
@@ -274,5 +279,172 @@ describe('A11y automatizada (axe-core) — #54', () => {
     const { blocking } = await auditA11y(container);
     expect(blocking.length).toBeGreaterThan(0);
     expect(blocking.map((v) => v.id)).toContain('button-name');
+  });
+});
+
+const webmaster: User = {
+  id: 'u-wm',
+  email: 'wm@estudemarxismo.test',
+  name: 'Wanda Webmaster',
+  role: 'webmaster',
+  active: true,
+  createdAt: '2026-12-15T00:00:00Z',
+  updatedAt: '2026-12-15T00:00:00Z',
+};
+
+const homeSummary: DashboardSummaryResponse = {
+  generatedAt: '2026-12-24T12:00:00.000Z',
+  role: 'webmaster',
+  kpis: { activeDrafts: 4, activeDraftsDelta7d: 2, inReviewCount: 2, openPrsCount: 1, publishedCatalogCount: 9 },
+  sidebarBadges: { drafts: 3, review: 2 },
+  actionItems: [
+    {
+      id: 'd-a11y-1',
+      kind: 'merge_pr',
+      title: 'Manifesto Comunista',
+      targetType: 'textos',
+      subtitle: 'Aguardando merge há 1h',
+      draftId: 'd-a11y-1',
+      prNumber: null,
+      prUrl: null,
+      updatedAt: '2026-12-24T11:00:00.000Z',
+    },
+    {
+      id: 'd-a11y-2',
+      kind: 'review',
+      title: 'O Capital',
+      targetType: 'textos',
+      subtitle: 'Enviado por Clara Escritora',
+      draftId: 'd-a11y-2',
+      prNumber: null,
+      prUrl: null,
+      updatedAt: '2026-12-24T10:00:00.000Z',
+    },
+  ],
+  recentDrafts: [
+    {
+      id: 'd-a11y-1',
+      title: 'Manifesto Comunista',
+      targetType: 'textos',
+      status: 'draft',
+      updatedAt: '2026-12-24T11:00:00.000Z',
+    },
+  ],
+  recentActivity: [
+    {
+      id: 'ev-a11y-1',
+      actorName: 'Equipe editorial',
+      summary: 'Conteúdo editado',
+      context: 'Manifesto Comunista',
+      createdAt: '2026-12-24T11:30:00.000Z',
+    },
+  ],
+};
+
+function stubWebmasterShell() {
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async (url: string | URL) => {
+      const s = String(url);
+      if (s === '/api/health') return json({ status: 'ok' });
+      if (s === '/api/me') return json({ user: webmaster, permissions: ROLE_PERMISSIONS.webmaster });
+      if (s === '/api/version') return json({ version: '0.15.0', commit: 'abc1234', builtAt: null, env: 'test' });
+      if (s === '/api/dashboard/summary') return json(homeSummary);
+      if (s === '/api/webmaster/maintenance') return json({ enabled: false, configured: true, ruleId: 'r1' });
+      if (s === '/api/site/content/textos') return json({ items: [], synced: true });
+      if (s.startsWith('/api/drafts/')) return json({ draft: baseDraft, comments: [] });
+      if (s.startsWith('/api/drafts')) return json({ drafts: [baseDraft] });
+      return json({});
+    }),
+  );
+}
+
+async function renderWebmasterHome() {
+  stubWebmasterShell();
+  render(<App />);
+  const home = await screen.findByTestId('dashboard-home', {}, { timeout: 5000 });
+  const aside = screen.getByTestId('app-sidebar');
+  // O toggle de manutenção (chunk lazy do webmaster) também entra na auditoria.
+  await within(aside).findByTestId('maintenance-toggle', {}, { timeout: 5000 });
+  return { home, aside };
+}
+
+describe('A11y — telas novas do shell + Home (#198, spec §8)', () => {
+  it('Home (ready) com sidebar expandida (256px) sem violações críticas/sérias', async () => {
+    const { aside } = await renderWebmasterHome();
+    expect(aside).toHaveAttribute('data-collapsed', 'false');
+    expect(aside.className).toContain('w-64');
+    expect(screen.getByTestId('kpi-value-activeDrafts')).toHaveTextContent('4');
+
+    const { blocking, all } = await auditA11y(document.body);
+    if (all.length) console.log(`[a11y-diag] home-expandida:\n${formatViolations(all)}`);
+    expect(blocking, `Home (sidebar expandida):\n${formatViolations(blocking)}`).toHaveLength(0);
+  });
+
+  it('Home com a sidebar colapsada (Ctrl+B → 64px) sem violações críticas/sérias', async () => {
+    const { aside } = await renderWebmasterHome();
+    fireEvent.keyDown(document, { key: 'b', ctrlKey: true });
+    expect(aside).toHaveAttribute('data-collapsed', 'true');
+    expect(aside.className).toContain('w-16');
+    expect(screen.getByTestId('sidebar-collapse-toggle')).toHaveAttribute('aria-expanded', 'false');
+    // No trilho os itens viram botões-ícone: o nome acessível tem de continuar lá.
+    expect(within(aside).getByTestId('sidebar-item-drafts')).toHaveAccessibleName('Rascunhos (3)');
+
+    const { blocking, all } = await auditA11y(document.body);
+    if (all.length) console.log(`[a11y-diag] home-colapsada:\n${formatViolations(all)}`);
+    expect(blocking, `Home (sidebar colapsada):\n${formatViolations(blocking)}`).toHaveLength(0);
+  });
+
+  it('drawer móvel aberto (dialog modal + focus trap) sem violações críticas/sérias', async () => {
+    await renderWebmasterHome();
+    fireEvent.click(screen.getByTestId('mobile-nav-toggle'));
+    const drawer = await screen.findByTestId('sidebar-drawer');
+    expect(drawer).toHaveAttribute('role', 'dialog');
+    expect(drawer).toHaveAttribute('aria-modal', 'true');
+    expect(drawer).toHaveAttribute('aria-label', 'Menu de navegação');
+    // Espera o toggle de manutenção do drawer (lazy) para auditá-lo junto.
+    await within(drawer).findByTestId('maintenance-toggle', {}, { timeout: 5000 });
+
+    // O jsdom não aplica as media queries/CSS do Tailwind: a sidebar desktop fica
+    // "visível" no DOM mesmo em <768px. No Chromium real ela é display:none; aqui o
+    // recorte auditado é o próprio drawer (o diálogo que o usuário móvel vê).
+    const { blocking, all } = await auditA11y(drawer);
+    if (all.length) console.log(`[a11y-diag] drawer:\n${formatViolations(all)}`);
+    expect(blocking, `Drawer móvel aberto:\n${formatViolations(blocking)}`).toHaveLength(0);
+  });
+
+  it('linha de rascunho com botões-ícone (IconActionButton) sem violações críticas/sérias', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (url: string | URL) => {
+        const s = String(url);
+        if (s === '/api/health') return json({ status: 'ok' });
+        if (s === '/api/me') return json({ user: writer, permissions: ROLE_PERMISSIONS.escritor });
+        if (s.startsWith('/api/drafts')) return json({ drafts: [baseDraft] });
+        return json({});
+      }),
+    );
+
+    render(<App />);
+    const nav = await screen.findByRole('navigation', { name: 'Seções do CMS' });
+    fireEvent.click(within(nav).getByRole('button', { name: /^Rascunhos/ }));
+    const row = await screen.findByTestId('draft-row-d-a11y-1');
+
+    // O row usa IconActionButton (R9): aria-label = tooltip, e o tooltip é aria-hidden.
+    const editButton = within(row).getByRole('button', { name: 'Editar rascunho' });
+    expect(editButton).toHaveAttribute('aria-label', 'Editar rascunho');
+    const tooltip = within(editButton).getByTestId('icon-action-tooltip');
+    expect(tooltip).toHaveAttribute('aria-hidden', 'true');
+    expect(tooltip).toHaveTextContent('Editar rascunho');
+    fireEvent.focus(editButton);
+    expect(tooltip.className).toContain('block');
+    // Botões-ícone da linha realmente presentes (não só um botão de texto).
+    for (const label of ['Ver histórico', 'Enviar para revisão', 'Mover para a lixeira']) {
+      expect(within(row).getByRole('button', { name: label })).toBeInTheDocument();
+    }
+
+    const { blocking, all } = await auditA11y(row);
+    if (all.length) console.log(`[a11y-diag] icon-row:\n${formatViolations(all)}`);
+    expect(blocking, `Linha com IconActionButton:\n${formatViolations(blocking)}`).toHaveLength(0);
   });
 });

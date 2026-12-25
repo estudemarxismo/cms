@@ -64,6 +64,15 @@ describe('DashboardHome (#198 — híbrido A+C)', () => {
     expect(within(queue).getByTestId('action-item-a2')).toHaveTextContent('Corrigir · Dossiê Brasil');
     expect(within(queue).getByTestId('action-item-a3')).toHaveTextContent('PR #42 aguardando merge');
 
+    // Com URL (B10): "Ver PR" é link externo seguro; "Abrir revisão" abre o workspace.
+    const mergeItem = within(queue).getByTestId('action-item-a3');
+    const prLink = within(mergeItem).getByRole('link', { name: 'Ver PR' });
+    expect(prLink).toHaveAttribute('href', 'https://github.com/estudemarxismo/site/pull/42');
+    expect(prLink).toHaveAttribute('target', '_blank');
+    expect(prLink).toHaveAttribute('rel', 'noopener noreferrer');
+    fireEvent.click(within(mergeItem).getByRole('button', { name: 'Abrir revisão' }));
+    expect(props.onOpenReview).toHaveBeenCalledWith('a3', 'Manifesto Comunista');
+
     fireEvent.click(within(within(queue).getByTestId('action-item-a1')).getByRole('button', { name: 'Abrir revisão' }));
     expect(props.onOpenReview).toHaveBeenCalledWith('a1', 'O Capital');
     fireEvent.click(within(within(queue).getByTestId('action-item-a2')).getByRole('button', { name: 'Corrigir' }));
@@ -139,6 +148,41 @@ describe('DashboardHome (#198 — híbrido A+C)', () => {
     expect(screen.getByTestId('home-recent-drafts-empty')).toBeInTheDocument();
     expect(screen.getByTestId('home-activity-empty')).toBeInTheDocument();
     expect(screen.queryByText(/precisam da sua atenção/)).not.toBeInTheDocument();
+  });
+
+  it('B10 — item merge_pr sem URL (prNumber/prUrl null): sem link "Ver PR", "Abrir revisão" permanece', () => {
+    const props = noopProps();
+    const semPr = {
+      id: 'a-b10',
+      kind: 'merge_pr' as const,
+      title: 'Manuscritos Econômico-Filosóficos',
+      targetType: 'textos',
+      subtitle: 'Aguardando merge no site',
+      draftId: 'a-b10',
+      prNumber: null,
+      prUrl: null,
+      updatedAt: ago(3_600_000),
+    };
+    render(
+      <DashboardHome
+        user={webmaster}
+        summary={{ ...summary, actionItems: [semPr] }}
+        phase="ready"
+        {...props}
+      />,
+    );
+
+    const item = screen.getByTestId('action-item-a-b10');
+    // Fallback B10: sem `PR #N` no título.
+    expect(item).toHaveTextContent('Aguardando merge no site · Manuscritos Econômico-Filosóficos');
+    expect(item).not.toHaveTextContent('PR #');
+    // Sem URL não há link algum — "Ver PR" some.
+    expect(within(item).queryByText('Ver PR')).not.toBeInTheDocument();
+    expect(within(item).queryByRole('link')).not.toBeInTheDocument();
+    // O botão "Abrir revisão" continua disponível e abre o workspace de revisão.
+    const openReview = within(item).getByRole('button', { name: 'Abrir revisão' });
+    fireEvent.click(openReview);
+    expect(props.onOpenReview).toHaveBeenCalledWith('a-b10', 'Manuscritos Econômico-Filosóficos');
   });
 
   it('formatRelativeDate: agora, há N min, há Nh, ontem e há N dias', () => {
