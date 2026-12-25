@@ -49,7 +49,7 @@ Os documentos em `docs/` descrevem o **estado atual** (arquitetura, DER, identid
 | [adr-0017](./adr-0017-revisao-editorial-thread-diff.md) | Revisão editorial no CMS — thread de comentários com resolução, diff rascunho × publicado e `prStatus`/`ciStatus` | Proposto | 20/12/2026 |
 | [adr-0018](./adr-0018-release-shared-tag-no-sha-revisado.md) | Release do `@estudemarxismo/shared`: tag anotada no SHA aprovado da `main` (nunca em branch), tag imutável, ledger `RELEASES.md` e publish só pelo `release.yml` (não supersede o ADR-0001) | Proposto | 20/12/2026 |
 | [adr-0019](./adr-0019-redesign-shell-sidebar-dashboard.md) | Redesign do shell do CMS: barra lateral colapsável, Home dashboard (híbrido A+C), fonte `Archivo` e toggle de manutenção na sidebar | Aceito (26/12/2026) | 24/12/2026 |
-| [adr-0020](./adr-0020-faixa-de-conteudo-no-ci-cd.md) | Faixa de conteúdo no CI/CD do site: isenção content-only no GATE 2, escopo nos scans, preview único, deploy por artefato e auto-merge do PR do CMS | Proposto | 25/12/2026 |
+| [adr-0020](./adr-0020-faixa-de-conteudo-no-ci-cd.md) | Faixa de conteúdo no CI/CD do site: isenção content-only no GATE 2, escopo nos scans, preview único, deploy por artefato e auto-merge do PR do CMS | Aprovado (25/12/2026) | 25/12/2026 |
 
 ## Como criar um ADR
 
