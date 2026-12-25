@@ -51,6 +51,7 @@ fechados:
 - **Veredito:** **APROVADO** para o range `96d3588..3f77fb6`. Abertos: **0 `[BLOQUEANTE]`**, **0 `[ALTO]`**, **1 `[MÉDIO]`** (A8 — pré-existente, fora do range, card `t_055d0192`), **5 `[SUGESTÃO]`** (A9–A13 — cards `t_9199fd50`, `t_e372832b`, `t_6cdb71fd`, `t_d76bd01a`, `t_b1c19189`). **Fechados nesta rodada:** A1, A2, A3, A4, A5, A6, A7 (rodada 1).
 - **Por que APROVADO:** regra v2 (`docs/reviews/README.md`): `bloqueante: 0`, `alto: 0` e `checks` sem `FAIL` — todos os checks determinísticos rodaram **PASS** no head `3f77fb6` (tabela §Checks, reproduzidos por mim), os dois `[ALTO]` da rodada 1 foram corrigidos e reproduzidos verdes (A1/A2), e os `[MÉDIO]/[SUGESTÃO]` abertos têm card (P4–P9). **Este parecer vale para `96d3588..3f77fb6`**; qualquer push que mude código invalida e exige nova rodada.
 - **Estado do PR no veredito:** head `3f77fb62b4fc92633f80af0252cfc125374486c4`, OPEN, **`mergeable=MERGEABLE`**, **`mergeStateStatus=BLOCKED`** apenas pelo check `GATE 2 — parecer @sec` (`fail`: "Sem parecer APROVADO cobrindo este head"); `git merge-tree --write-tree origin/main 3f77fb6` → exit 0 (sem conflito); os 7 checks rodaram com `head_sha=3f77fb6`: **6 success** (Supply-chain/Lint/Typecheck/Unit&Build, E2E editorial, Autodoc, Semgrep, Gitleaks, Trivy) + GATE 2 failure. O GATE 2 fica verde quando **este parecer** entrar na `main` por PR docs-only (mesmo SHA, sem commit novo no #206).
+- **Atualização (25/12/2026, pós-parecer):** A12/P8 (card `t_d76bd01a`) foi **fechado** no commit `074c6c479e51ce5f629053b0a4c0809dcb5de87b` (PR #214, range `aa54cbf..074c6c4`), parecer `docs/reviews/redesign-shell-dashboard-a12-review.md` — ver R7 e P8 abaixo. O restante deste parecer (veredito, contagem de abertos e checks) vale para o range `96d3588..3f77fb6`.
 
 ## Resumo executivo (rodada 2)
 
@@ -180,7 +181,7 @@ Legenda: ✅ conforme com evidência · ⚠️ conforme com ressalva (achado apo
 | R4 | Navegação pela sidebar/topbar/atalhos com alterações não salvas → `navigateWithEditorGuard` | `App.tsx:509-516,726-751,1008-1011`; `forms-ux.test.tsx:617-639` | ✅ | = |
 | R5 | Escopo por papel no servidor; `publishedCatalogCount` global; `recentDrafts` do próprio | `dashboard.ts:155-165,305-330,349-378,399-403`; `dashboard.test.ts:432-580,:605-634` | ✅ | = |
 | R6 | `recentActivity` só `revision_events`; `actorName` = `users.name` c/ fallback; sem e-mail/`audit_logs` | `dashboard.ts:380-414,181-184`; `dashboard.test.ts:666-702` | ✅ | = |
-| R7 | Toggle só com `canManageWebmaster`; GET real; `InlineConfirm`; POST `{enabled, confirm:true}`; releitura | `SidebarMaintenanceToggle.tsx:106-193`; `App.tsx:1026-1031`; `webmaster-maintenance.test.tsx:96-276` | ⚠️ A12 (toast pós-releitura falha) | = |
+| R7 | Toggle só com `canManageWebmaster`; GET real; `InlineConfirm`; POST `{enabled, confirm:true}`; releitura | `SidebarMaintenanceToggle.tsx:106-193`; `App.tsx:1026-1031`; `webmaster-maintenance.test.tsx:96-276` | ⚠️ A12 (fechado no PR #214, `074c6c4`) | = |
 | R8 | Preview liga/desliga preservando o texto; rodapé palavras/caracteres/tempo | `TextAnalysisEditor.tsx:346-348,:1425-1441,:1858-1865`; `editorial-text.ts:58-77`; `editor-and-preview.test.tsx`; e2e `:576` (Preview ON→OFF preserva) | ✅ | + e2e |
 | R9 | Ações de linha em `IconActionButton` com `aria-label` = tooltip; nenhuma ação removida | `IconActionButton.tsx:72-143`; `App.tsx:1687-1846`; `SiteCatalogView.tsx:601-658`; `app.test.tsx:245-290`; `a11y.test.tsx` linha com `IconActionButton` | ✅ | + axe |
 | R10 | `Blocos` / `Lista` preserva filtros e pref `cms.files.viewMode` | `FilesView.tsx:136-165,429-438`; `forms-ux.test.tsx:653-660` | ✅ | = |
@@ -198,7 +199,7 @@ Legenda: ✅ conforme com evidência · ⚠️ conforme com ressalva (achado apo
 | B9 | `users.name` vazio → `"Equipe editorial"`, nunca e-mail | `dashboard.ts:181-184`; `dashboard.test.ts:666-702` | ✅ | = |
 | B10 | `pr_open` sem PR → `prNumber/prUrl = null`; UI esconde "Ver PR" | API `dashboard.test.ts:568-572`; UI `DashboardHome.tsx:440-458`; `dashboard-home.test.tsx` caso B10 (sem link; "Abrir revisão" permanece) + link com URL (href/target/rel) | ✅ | A4 fechado |
 
-**Cobertura do §8 (bullets 9 e 10):** bullet 9 (axe nas telas novas) e bullet 10 (editor 64px; login sem shell) — **atendidos** pelos commits `3f77fb6` e `8198904`; 12 de 13 regras R e 10 de 10 bordas B conformes; R7 segue ⚠️ apenas por A12 (`[SUGESTÃO]`, card `t_d76bd01a`).
+**Cobertura do §8 (bullets 9 e 10):** bullet 9 (axe nas telas novas) e bullet 10 (editor 64px; login sem shell) — **atendidos** pelos commits `3f77fb6` e `8198904`; 12 de 13 regras R e 10 de 10 bordas B conformes; R7 segue ⚠️ apenas por A12 (`[SUGESTÃO]`, card `t_d76bd01a`) — **fechado depois no PR #214 (commit `074c6c4`, parecer `docs/reviews/redesign-shell-dashboard-a12-review.md`)**.
 
 ## Fechados
 
@@ -222,7 +223,7 @@ Fechadas nesta rodada: P1 (`t_505b83c3` — A3, A4), P2 (`t_0c971e2a` — A5), P
 | P5 | `[SUGESTÃO]` | Remover os 2 woff2 do Fraunces mortos em `apps/web/public/fonts` (A9) | `t_9199fd50` | `@dev` |
 | P6 | `[SUGESTÃO]` | Índice `revision_events(created_at DESC)` para o `recentActivity` (hoje `SCAN` + TEMP B-TREE) (A10) | `t_e372832b` | `@dev` |
 | P7 | `[SUGESTÃO]` | Churn de lockfile: `@emnapi/{core,runtime}` removidos do lock do `oxide-wasm32-wasi` (A11) — **fechado** pelo PR #213 (head `5fc61a6`; parecer `docs/reviews/lockfile-emnapi-review.md`) | `t_6cdb71fd` | `@infra` |
-| P8 | `[SUGESTÃO]` | Toast de sucesso do toggle de manutenção quando a releitura do GET pós-POST falha (A12) | `t_d76bd01a` | `@dev` |
+| P8 | `[SUGESTÃO]` | **Fechada (PR #214, commit `074c6c4`)** — Toast de sucesso do toggle de manutenção quando a releitura do GET pós-POST falha (A12) · parecer `docs/reviews/redesign-shell-dashboard-a12-review.md` | `t_d76bd01a` | `@dev` |
 | P9 | `[SUGESTÃO]` | Mapa de rótulo de papel triplicado (`App`/`AppSidebar`/`LoginScreen`) (A13) | `t_b1c19189` | `@dev` |
 
 ## LGPD

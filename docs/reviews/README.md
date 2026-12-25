@@ -74,6 +74,7 @@
 | paleta-d8 (PR #202) | APROVADO | 1 | 66f05c6..705e55d | 24/12/2026 |
 | redesign-shell-dashboard (PR #206) | APROVADO | 2 | 96d3588..3f77fb6 | 25/12/2026 |
 | lockfile-emnapi (PR #213) | APROVADO | 1 | aa54cbf..5fc61a6 | 25/12/2026 |
+| redesign-shell-dashboard-a12 (PR #214) | APROVADO | 1 | aa54cbf..074c6c4 | 25/12/2026 |
 
 ## Referências
 
