@@ -23,6 +23,13 @@ interface MaintenanceErrorInfo {
 /** Fallback de mensagem do estado `Indisponível` (UX §4). */
 const UNAVAILABLE_MESSAGE = 'Não foi possível verificar o modo manutenção agora.';
 
+/**
+ * Aviso quando o `POST` foi aceito (200) mas a releitura do `GET` falhou: o
+ * estado exibido é `Indisponível` e não há toast de sucesso (achado A12).
+ */
+const UNCONFIRMED_AFTER_TOGGLE_MESSAGE =
+  'A mudança foi enviada, mas não foi possível confirmar o estado agora. Use "Tentar de novo" para reler.';
+
 /** Passo a passo exibido quando o toggle não está configurado no ambiente. */
 const ENV_HINT =
   'Defina CLOUDFLARE_API_TOKEN, CLOUDFLARE_ZONE_ID e CLOUDFLARE_MAINTENANCE_RULE_ID no ambiente do CMS para habilitar o toggle.';
@@ -41,6 +48,16 @@ function describeCloudflareDetail(error: ApiError): string | undefined {
     parts.push(`Código de erro da Cloudflare: ${cfCode}`);
   }
   return parts.length > 0 ? parts.join(' · ') : undefined;
+}
+
+/**
+ * Aviso quando a releitura pós-POST confirmou um estado diferente do alvo
+ * (ex.: a Cloudflare ainda não refletiu a mudança) — nunca anuncia sucesso.
+ */
+function describeToggleMismatch(observedEnabled: boolean): string {
+  return `A mudança foi enviada, mas a releitura ainda mostra "${
+    observedEnabled ? 'Em manutenção' : 'Site no ar'
+  }". Tente novamente.`;
 }
 
 /**
@@ -94,7 +111,8 @@ export interface SidebarMaintenanceToggleProps {
  *   navegação).
  * - Clique no switch **nunca** dispara `POST`: abre `InlineConfirm`; o `POST
  *   /api/webmaster/maintenance/toggle` só sai com `{ enabled, confirm: true }`.
- * - Após o `POST` relê o `GET` (sem otimismo) antes do toast de sucesso.
+ * - Após o `POST` relê o `GET` (sem otimismo) antes do toast de sucesso; se a
+ *   releitura falhar (ou não confirmar o estado alvo), avisa sem anunciar sucesso.
  *
  * @param props Gate RBAC (`canManage`) e estado `collapsed` da sidebar.
  * @returns O bloco de manutenção, ou `null` sem permissão.
@@ -125,26 +143,32 @@ export function SidebarMaintenanceToggle({
   /**
    * Lê o estado da API. `silent` mantém o bloco visível (usado após o toggle,
    * quando queremos reler o estado real sem piscar `Verificando…`).
+   *
+   * @param silent Evita o estado `Verificando…` durante a releitura.
+   * @returns O estado confirmado (`configured: true`), ou `null` quando a leitura
+   *   falhou, não está configurada ou o componente desmontou (bloco vai para `Indisponível`).
    */
-  const load = useCallback(async (silent = false) => {
+  const load = useCallback(async (silent = false): Promise<MaintenanceState | null> => {
     if (!silent) setPhase('loading');
     try {
       const next = await cmsApi.getMaintenance();
-      if (!mountedRef.current) return;
+      if (!mountedRef.current) return null;
       if (!next || next.configured !== true) {
         // Sem envs configuradas (ou resposta incompleta): o controle não é operável.
         setState(next ?? null);
         setErrorInfo({ message: UNAVAILABLE_MESSAGE, hint: ENV_HINT });
         setPhase('error');
-        return;
+        return null;
       }
       setState(next);
       setPhase('ready');
+      return next;
     } catch (err) {
-      if (!mountedRef.current) return;
+      if (!mountedRef.current) return null;
       const info = describeMaintenanceError(err);
       setErrorInfo({ message: info.message, hint: info.hint, detail: info.detail });
       setPhase('error');
+      return null;
     }
   }, []);
 
@@ -174,14 +198,24 @@ export function SidebarMaintenanceToggle({
     setBusy(true);
     try {
       await cmsApi.toggleMaintenance(target);
-      // Relê o estado REAL da fonte de verdade antes de anunciar o sucesso.
-      await load(true);
-      notify({
-        message: target
-          ? 'Modo manutenção ATIVADO. O portal público agora redireciona para /manutencao.'
-          : 'Modo manutenção desativado. O portal público voltou ao normal.',
-        tone: 'success',
-      });
+      // Relê o estado REAL da fonte de verdade antes de anunciar o sucesso (sem otimismo).
+      const reloaded = await load(true);
+      if (!mountedRef.current) return;
+      if (reloaded?.enabled === target) {
+        notify({
+          message: target
+            ? 'Modo manutenção ATIVADO. O portal público agora redireciona para /manutencao.'
+            : 'Modo manutenção desativado. O portal público voltou ao normal.',
+          tone: 'success',
+        });
+      } else if (reloaded) {
+        // A releitura funcionou, mas não confirmou o alvo: o bloco já mostra o estado real.
+        notify({ message: describeToggleMismatch(reloaded.enabled === true), tone: 'error' });
+      } else {
+        // POST 200, mas a releitura falhou: estado Indisponível + aviso próprio, sem sucesso.
+        setErrorInfo({ message: UNCONFIRMED_AFTER_TOGGLE_MESSAGE });
+        notify({ message: UNCONFIRMED_AFTER_TOGGLE_MESSAGE, tone: 'error' });
+      }
     } catch (err) {
       const info = describeMaintenanceError(err);
       setErrorInfo({ message: info.message, hint: info.hint, detail: info.detail });
