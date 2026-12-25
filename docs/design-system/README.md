@@ -2,9 +2,10 @@
 documento: design-system
 escopo: "apps/web — CMS editorial (estudemarxismo/cms)"
 status: vigente
-decisao_d8: "aprovada (paleta v2.3.0 do site) — implementação pendente @dev"
+decisao_d8: "implementada (paleta v2.3.0 do site) — issue #200, PR #202, commit 0e3f8cc, v0.14.0 (24/12/2026)"
 fonte_da_verdade: apps/web/src/index.css
 data: 20/12/2026
+atualizado: 24/12/2026
 mantido_por: "@ui-ux"
 ---
 
@@ -43,20 +44,20 @@ para *fluxo e teclado*; (4) ADRs para *decisão* e sua justificativa.
 
 ## 1. Tokens de cor
 
-Declarados em `:root` (`apps/web/src/index.css:15-32`). O bloco de tokens vai de `:16` a `:31`; `color-scheme: light`
-em `:32` **isola** o CMS do modo escuro do sistema (o escuro só existe no *preview* de conteúdo — §1.6).
+Declarados em `:root` (`apps/web/src/index.css:16-41`). O bloco de tokens vai de `:17` a `:39`; `color-scheme: light`
+em `:40` **isola** o CMS do modo escuro do sistema (o escuro só existe no *preview* de conteúdo — §1.6).
 
 ### 1.1 Superfícies e tinta
 
 | Token | Valor | Uso canônico | Contraste medido | Ref |
 | :--- | :--- | :--- | :--- | :--- |
-| `--bg-paper` | `#FAF6EF` | Fundo da aplicação (`body`) | — | `index.css:16`, uso em `:37` |
-| `--surface-card` | `#FDFBF7` | Hover de linha de lista, superfície alternada | — | `index.css:17` |
-| `--surface-pure` | `#FFFFFF` | Cartões (`.cms-card`) e fundo de controles (`.cms-input`) | — | `index.css:18` |
-| `--surface-subtle` | `#F3ECE1` | Faixas/realces discretos | — | `index.css:19` |
-| `--ink` | `#1A1918` | Texto primário | **16,30:1** sobre `--bg-paper` | `index.css:20` |
-| `--ink-secondary` | `#3D3A36` | Texto de apoio, ícones de ação | **10,50:1** sobre `--bg-paper` | `index.css:21` |
-| `--ink-muted` | `#665F57` | Texto terciário (metadados, contadores, placeholders) | **5,84:1** sobre `--bg-paper` · **6,29:1** sobre `--surface-pure` · **5,36:1** sobre `--surface-subtle` | `index.css:22` |
+| `--bg-paper` | `#f2f2f0` | Fundo da aplicação (`body`) | — | `index.css:17`, uso em `:45` |
+| `--surface-card` | `#fafafa` | Hover de linha de lista, superfície alternada | — | `index.css:18` |
+| `--surface-pure` | `#fafafa` | Cartões (`.cms-card`) e fundo de controles (`.cms-input`) | — | `index.css:19` |
+| `--surface-subtle` | `#e9e9e5` | Faixas/realces discretos | — | `index.css:20` |
+| `--ink` | `#191918` | Texto primário | **15,70:1** sobre `--bg-paper` | `index.css:21` |
+| `--ink-secondary` | `#585751` | Texto de apoio, ícones de ação | **6,47:1** sobre `--bg-paper` | `index.css:22` |
+| `--ink-muted` | `#67665f` | Texto terciário (metadados, contadores, placeholders) | **5,14:1** sobre `--bg-paper` · **5,52:1** sobre `--surface-pure` · **4,74:1** sobre `--surface-subtle` | `index.css:23` |
 
 > Contraste mínimo exigido (WCAG 2.2 AA): **4,5:1** texto normal · **3:1** componente de UI / texto grande.
 > `--ink-muted` é o **piso** de texto: nada mais claro que ele pode carregar informação textual.
@@ -65,78 +66,80 @@ em `:32` **isola** o CMS do modo escuro do sistema (o escuro só existe no *prev
 
 | Token | Valor | Uso canônico | Contraste medido | Ref |
 | :--- | :--- | :--- | :--- | :--- |
-| `--accent` | `#C41E3A` | Ação primária, link, `aria-invalid` de foco, indicador de aba ativa | **5,42:1** sobre `--bg-paper` · **5,84:1** sobre `--surface-pure` | `index.css:23` |
-| `--accent-hover` | `#9B162D` | Hover/pressed de ação primária | — (mais escuro ⇒ mais contraste) | `index.css:24` |
-| `--accent-soft` | `rgb(196 30 58 / 0.09)` | Fundo de chip, hover de ícone-ação, realce discreto | — (fundo decorativo) | `index.css:25` |
-| `accent-color` | `var(--accent)` | `<input type="checkbox/radio">` nativo | — | `index.css:39` |
+| `--accent` | `#9e1526` | Ação primária, link, `aria-invalid` de foco, indicador de aba ativa | **7,24:1** sobre `--bg-paper` · **7,77:1** sobre `--surface-pure` | `index.css:24` |
+| `--accent-hover` | `#7a0f1c` | Hover/pressed de ação primária | — (mais escuro ⇒ mais contraste) | `index.css:25` |
+| `--accent-soft` | `rgb(158 21 38 / 0.09)` | Fundo de chip, hover de ícone-ação, realce discreto | — (fundo decorativo) | `index.css:26` |
+| `--on-accent` | `#faf6ef` | Texto/ícone sobre preenchimento `--accent` e sobre os destrutivos (`red-700`/`rose-700`/`emerald-700`) | **7,53:1** sobre `--accent` · **10,19:1** sobre `--accent-hover` | `index.css:27` |
+| `accent-color` | `var(--accent)` | `<input type="checkbox/radio">` nativo | — | `index.css:47` |
 
-**Anel de foco** (contrato único, §7.1): `outline: 2px solid var(--accent)` + `box-shadow: 0 0 0 3px rgb(196 30 58 / 0.14)`
-para controles de texto (`.cms-input:focus-visible`, `index.css:131-135`). Nunca remover `outline` sem
+**Anel de foco** (contrato único, §7.1): `outline: 2px solid var(--accent)` + `box-shadow: 0 0 0 3px rgb(158 21 38 / 0.14)`
+para controles de texto (`.cms-input:focus-visible`, `index.css:139-143`). Nunca remover `outline` sem
 substituto visível ≥ 3:1 contra as duas superfícies adjacentes.
 
 ### 1.3 Bordas
 
 | Token | Valor | Uso canônico | Contraste medido | Ref |
 | :--- | :--- | :--- | :--- | :--- |
-| `--border-hairline` | `#E6DFD5` | Divisores e contorno de cartão (`.cms-card`) | 1,32:1 sobre branco — **decorativo, nunca delimita controle** | `index.css:26`, uso `:111` |
-| `--border-strong` | `#CFC6B8` | Hover de contorno de cartão/botão secundário | 1,69:1 — **decorativo** | `index.css:27` |
-| `--border-control` | `#8C8275` | **Borda de input/select/textarea** (`.cms-input`) | **3,77:1** sobre `--surface-pure` ✅ (SC 1.4.11) | `index.css:28`, uso `:119` |
-| `--border-control-hover` | `#5E564C` | Hover de input | — (mais escuro) | `index.css:29`, uso `:128` |
+| `--border-hairline` | `#c8c8c2` | Divisores e contorno de cartão (`.cms-card`) | 1,61:1 sobre `--surface-pure` — **decorativo, nunca delimita controle** | `index.css:28`, uso `:119` |
+| `--border-strong` | `#a9a9a2` | Hover de contorno de cartão/botão secundário | 2,26:1 — **decorativo** | `index.css:29` |
+| `--border-control` | `#898884` | **Borda de input/select/textarea** (`.cms-input`) | **3,40:1** sobre `--surface-pure` ✅ (SC 1.4.11) · **3,17:1** sobre `--bg-paper` | `index.css:32`, uso `:127` |
+| `--border-control-hover` | `#585751` | Hover de input | — (mais escuro) | `index.css:33`, uso `:136` |
 
 > **Regra herdada de A-03** (`../auditoria-ux-formularios.md:71`): a borda de controle **é** `--border-control`,
-> não `--border-hairline`. Um input com borda *hairline* reprova WCAG 1.4.11 (1,32:1). Ao criar qualquer
+> não `--border-hairline`. Um input com borda *hairline* reprova WCAG 1.4.11 (1,61:1). Ao criar qualquer
 > controle novo, use `--border-control`.
 
 ### 1.4 Sombras (elevação)
 
 | Token | Valor | Uso | Ref |
 | :--- | :--- | :--- | :--- |
-| `--shadow-card` | `0 1px 3px rgb(26 25 24 / 0.04), 0 1px 2px rgb(26 25 24 / 0.02)` | `.cms-card` | `index.css:30`, uso `:113` |
-| `--shadow-popover` | `0 10px 28px rgb(26 25 24 / 0.12), 0 2px 6px rgb(26 25 24 / 0.06)` | Popover/lista flutuante | `index.css:31` |
+| `--shadow-card` | `0 1px 3px rgb(25 25 24 / 0.04), 0 1px 2px rgb(25 25 24 / 0.02)` | `.cms-card` | `index.css:38`, uso `:121` |
+| `--shadow-popover` | `0 10px 28px rgb(25 25 24 / 0.12), 0 2px 6px rgb(25 25 24 / 0.06)` | Popover/lista flutuante | `index.css:39` |
 
 Elevação **nunca** substitui contraste: um elemento elevado continua precisando de borda ou superfície
 distinta para ser percebido (sombras de 4% são imperceptíveis em telas ruins).
 
-### 1.5 Cores semânticas de estado — *gap declarado*
+### 1.5 Cores semânticas de estado — *parcial*
 
-O CMS **não tem tokens semânticos** (`success` / `warning` / `error` / `info`). Na prática usa classes
-literais do Tailwind, o que é uma dívida de DS (não um padrão):
+O D8 criou o trio de **erro** consumido pelo `.cms-input[aria-invalid]` (`--state-error`, `--state-error-strong`,
+`--state-error-soft`, `index.css:35-37`). `success` / `warning` / `info` e a migração das classes literais do
+Tailwind por tela seguem dívida de DS (item 13 do §8.4 — D8-R3, card próprio):
 
-| Semântica | O que o código usa hoje | Onde (exemplos) | Token alvo (D8, §8.4 item 13) |
+| Semântica | O que o código usa hoje | Onde (exemplos) | Token alvo (§8.4 item 13) |
 | :--- | :--- | :--- | :--- |
-| Erro / destrutivo | `red-50`/`red-700` (58/50 ocorrências), `#B91C1C`+`#FEF2F2` no `.cms-input[aria-invalid]` | `index.css:139-145`, `forms/InlineConfirm.tsx:96` | `--state-error` |
+| Erro / destrutivo | `--state-error`/`--state-error-soft`/`--state-error-strong` no `.cms-input[aria-invalid]`; `red-50`/`red-700` nos botões destrutivos (texto em `--on-accent`) | `index.css:35-37`, `:145-154`, `forms/InlineConfirm.tsx:96` | `--state-error` |
 | Recusa editorial | `rose-200`/`rose-700`/`rose-50` | `forms/RejectReasonPanel.tsx:50-96` | `--state-error` (tom de recusa) |
 | Atenção / conflito | `amber-200`/`amber-900` | `SiteCatalogFeedback.tsx` (`PublishConflictBanner`) | `--state-warning` |
 | Informação / publish | `sky-50`/`sky-900` | `App.tsx:1794-1801` (botão Publicar via PR) | `--state-info` |
 | Sucesso | `emerald-700` | banners de sync/publicação | `--state-success` |
 
-Até a implementação do D8, a regra é: **cor de estado nunca é o único sinal** — sempre ícone + texto
+Regra (independente do D8): **cor de estado nunca é o único sinal** — sempre ícone + texto
 (WCAG 1.4.1). Isso já é a prática do `SiteCatalogFeedback` (banner com ícone e mensagem).
 
 ### 1.6 Temas do *preview* de conteúdo (isolados do `:root`)
 
-O preview do editor (`MdxPreview.tsx:641-643`, classe `preview-theme-${theme}`) tem paleta **própria** —
+O preview do editor (`MdxPreview.tsx:643-645`, classe `preview-theme-${theme}`) tem paleta **própria** —
 ele simula o portal, não o CMS. Escopo `color-scheme: only light|dark` para não herdar o SO.
 
 | Classe | Tokens | Ref | Alinhado ao site v2.3.0? |
 | :--- | :--- | :--- | :--- |
-| `.preview-theme-papel` | `--pv-bg #FAF6EF` · `--pv-surface #FFFFFF` · `--pv-ink #1A1918` · `--pv-muted #5C5751` · `--pv-border #E6DFD5` · `--pv-accent #C41E3A` | `index.css:64-77` | ❌ **divergente** (paleta v2.2.1) |
-| `.preview-theme-escuro` | `--pv-bg #100F0A` · `--pv-surface #1A1915` · `--pv-ink #F5F0EB` · `--pv-muted #A8A29A` · `--pv-border #2F2C26` · `--pv-accent #E85D75` | `index.css:79-91` | ✅ **idêntico** ao tema *Arquivo* do site |
-| `.preview-theme-sepia` | `--pv-bg #F2E6CE` · `--pv-surface #FAF2E1` · `--pv-ink #2A2118` · `--pv-muted #695744` · `--pv-border #D6C3A1` · `--pv-accent #B31B34` | `index.css:93-105` | ❌ **divergente** |
+| `.preview-theme-papel` | `--pv-bg #f2f2f0` · `--pv-surface #fafafa` · `--pv-ink #191918` · `--pv-muted #67665f` · `--pv-border #c8c8c2` · `--pv-accent #9e1526` | `index.css:73-85` | ✅ **idêntico** ao tema *Papel* do site (D8, `0e3f8cc`) |
+| `.preview-theme-escuro` | `--pv-bg #100F0A` · `--pv-surface #1A1915` · `--pv-ink #F5F0EB` · `--pv-muted #A8A29A` · `--pv-border #2F2C26` · `--pv-accent #E85D75` | `index.css:87-99` | ✅ **idêntico** ao tema *Arquivo* do site |
+| `.preview-theme-sepia` | `--pv-bg #fbf5e6` · `--pv-surface #f4ebd6` · `--pv-ink #2c241b` · `--pv-muted #635647` · `--pv-border #dfd3ba` · `--pv-accent #a81831` | `index.css:101-113` | ✅ **idêntico** ao tema *Sépia* do site (D8, `0e3f8cc`) |
 
-> O tema **escuro** já coincide byte a byte com o site; **papel** e **sépia** não. Ou seja: o revisor que
-> confere no tema escuro vê o site real; nos outros dois vê uma aproximação. Correção na §8.4.
+> Os três temas espelham o site desde o D8 (`0e3f8cc`, `v0.14.0`): o revisor vê no preview o que o leitor vê.
+> Pior par de texto do preview: accent do escuro `#E85D75` sobre `#100F0A` = **5,71:1** (§7.1).
 
 ## 2. Tipografia
 
 Famílias declaradas no `@theme` do Tailwind 4 (`apps/web/src/index.css:4-9`) — o `@theme` é o que
-gera as classes `font-*`; o `body` aplica `--font-sans` (`index.css:35-40`).
+gera as classes `font-*`; o `body` aplica `--font-sans` (`index.css:43-48`).
 
 | Variável | Família (com fallback real) | Papel | Onde é usada | Ref |
 | :--- | :--- | :--- | :--- | :--- |
 | `--font-display` | `"Fraunces", Georgia, Cambria, serif` | Títulos de tela (`h2` de seção), nome de documento | `App.tsx:1330` (`font-display text-2xl`), `:1548` | `index.css:5` |
-| `--font-serif` | `"Source Serif 4", Georgia, Cambria, "Times New Roman", serif` | **Conteúdo editorial** (corpo do texto, preview, editor rico) | `.cms-richtext-content` (`index.css:407`), `MdxPreview` | `index.css:6` |
-| `--font-sans` | `"IBM Plex Sans", ui-sans-serif, system-ui, -apple-system, sans-serif` | **Interface** (labels, botões, tabelas, mensagens) | `body` (`index.css:36`) | `index.css:7` |
+| `--font-serif` | `"Source Serif 4", Georgia, Cambria, "Times New Roman", serif` | **Conteúdo editorial** (corpo do texto, preview, editor rico) | `.cms-richtext-content` (`index.css:415`), `MdxPreview` | `index.css:6` |
+| `--font-sans` | `"IBM Plex Sans", ui-sans-serif, system-ui, -apple-system, sans-serif` | **Interface** (labels, botões, tabelas, mensagens) | `body` (`index.css:44`) | `index.css:7` |
 | `--font-mono` | `"IBM Plex Mono", ui-monospace, SFMono-Regular, Menlo, monospace` | Dados técnicos: SHA, versão, contador de tempo, caminho de arquivo | `AppVersionFooter`, `PublishProgressBanner` (`SiteCatalogFeedback.tsx:445`) | `index.css:8` |
 
 ### Regras de uso
@@ -153,7 +156,7 @@ gera as classes `font-*`; o `body` aplica `--font-sans` (`index.css:35-40`).
    `text-base` 16/24 · `text-lg` 18/28 · `text-xl` 20/28 · `text-2xl` 24/32. Não existem tamanhos
    customizados no CSS do CMS: qualquer `text-[13px]` é desvio e deve ser `text-sm`.
 6. **Medida de leitura** do corpo editorial: `--font-serif` a `1.03rem`/`1.75` (`.cms-richtext-content`,
-   `index.css:406-409`), largura máxima controlada pelo container (split view 50/50, §6).
+   `index.css:414-417`), largura máxima controlada pelo container (split view 50/50, §6).
 
 ## 3. Espaçamento, raio e layout
 
@@ -163,19 +166,19 @@ Passos usados na prática: `1` 4px · `2` 8px · `2.5` 10px · `3` 12px · `3.5`
 
 | Contexto | Valor | Ref |
 | :--- | :--- | :--- |
-| Padding interno de cartão (`.cms-card`) | **16px (`p-4`, padrão — 10×) · 24px (`p-6`, conteúdo denso — 7×)**; `p-3`/`p-5`/`p-7`/`p-8` são casos isolados (dívida) | `TextAnalysisEditor.tsx:1758` (`p-4`), `StructureDraftEditor.tsx:603` (`p-5`), `index.css:109-114` |
+| Padding interno de cartão (`.cms-card`) | **16px (`p-4`, padrão — 10×) · 24px (`p-6`, conteúdo denso — 7×)**; `p-3`/`p-5`/`p-7`/`p-8` são casos isolados (dívida) | `TextAnalysisEditor.tsx:1758` (`p-4`), `StructureDraftEditor.tsx:603` (`p-5`), `index.css:117-122` |
 | Padding de lista (linha de rascunho) | `px-5 py-4` (20/16px) | `App.tsx:1557` |
 | Gaps de grade de formulário | `gap-4`/`gap-5` (16/20px) | `TextAnalysisEditor.tsx:2614` |
 | Separação entre seções de página | `space-y-5` (20px) | `App.tsx:1517` |
-| Altura mínima de controle em toque | **2.75rem (44px)** | `index.css:198-206` (`@media (pointer: coarse)`) |
+| Altura mínima de controle em toque | **2.75rem (44px)** | `index.css:206-214` (`@media (pointer: coarse)`) |
 
 **Raio** — três degraus, sem exceção:
 
 | Elemento | Raio | Ref |
 | :--- | :--- | :--- |
-| Cartão / superfície grande | `0.75rem` (12px) | `.cms-card` `index.css:110` |
-| Controle (input, botão, popover de lista) | `0.5rem` (8px) | `.cms-input` `index.css:118` |
-| Chip / pílula / botão-ícone pequeno | `0.375rem`–`rounded-full` | `.mdx-chip-termo` `index.css:500`, ícone-ação `App.tsx:1760` |
+| Cartão / superfície grande | `0.75rem` (12px) | `.cms-card` `index.css:118` |
+| Controle (input, botão, popover de lista) | `0.5rem` (8px) | `.cms-input` `index.css:126` |
+| Chip / pílula / botão-ícone pequeno | `0.375rem`–`rounded-full` | `.mdx-chip-termo` `index.css:508`, ícone-ação `App.tsx:1760` |
 
 **Layout do shell (sticky footer)** — decisão registrada em `../padroes-componentes-e-decisoes.md` §5:
 `AppShell` é `flex min-h-dvh flex-col` (`App.tsx`, `data-testid="cms-shell"`), `<main>` usa `flex-[1_0_auto]`
@@ -192,18 +195,18 @@ apenas `color`, `background-color`, `border-color`, `box-shadow`, `transform`, `
 
 | Duração | Onde | Ref |
 | :--- | :--- | :--- |
-| `140ms ease` | Cor/borda/sombra de controles (`.cms-input`, `.cms-*`) | `index.css:124`, `:170`, `:222` |
-| `160ms ease` | Track do switch (`.cms-switch`) | `index.css:278` |
-| `180ms ease-out` | Entrada de toast (`cms-toast-in`) | `index.css:363-375` |
-| `180ms ease` / `160ms ease` | Chevron e `transform` do acordeão | `index.css:346`, `:350` |
-| `200ms ease` | Expansão do acordeão (`block-size`) | `index.css:356` |
-| `1.4s ease-in-out infinite` | Barra **indeterminada** do publish (`cms-progress-slide`) | `index.css:382-392` |
+| `140ms ease` | Cor/borda/sombra de controles (`.cms-input`, `.cms-*`) | `index.css:132`, `:178`, `:230` |
+| `160ms ease` | Track do switch (`.cms-switch`) | `index.css:286` |
+| `180ms ease-out` | Entrada de toast (`cms-toast-in`) | `index.css:371-383` |
+| `180ms ease` / `160ms ease` | Chevron e `transform` do acordeão | `index.css:354`, `:358` |
+| `200ms ease` | Expansão do acordeão (`block-size`) | `index.css:364` |
+| `1.4s ease-in-out infinite` | Barra **indeterminada** do publish (`cms-progress-slide`) | `index.css:390-400` |
 
 ### Reduced motion — dois contratos que não podem ser quebrados
 
 1. Tudo que é `no-preference` está dentro de `@media (prefers-reduced-motion: no-preference)`
-   (`index.css:340-394`): com `reduce`, o acordeão abre sem animar e o toast aparece direto.
-2. A barra indeterminada do publish, com `reduce`, vira **barra cheia e estática** (`index.css:396-400`) —
+   (`index.css:348-411`): com `reduce`, o acordeão abre sem animar e o toast aparece direto.
+2. A barra indeterminada do publish, com `reduce`, vira **barra cheia e estática** (`index.css:404-408`) —
    o progresso continua comunicado por texto (`Publicando…` + contador `m:ss`), nunca só pelo movimento.
    Componentes que usam `animate-pulse`/`animate-spin` **sempre** carregam `motion-reduce:animate-none`
    (ex.: `App.tsx:1797`).
@@ -281,7 +284,7 @@ Célula vazia = **o componente não declara esse estado** — se a tela dele pre
 
 | Componente | Loading | Empty | Error | Success | Read-only / Disabled |
 | :--- | :--- | :--- | :--- | :--- | :--- |
-| `FormField` | — | — | inline + `aria-invalid`/`aria-describedby` | — | inputs `disabled` (cursors `not-allowed`, `index.css:55-61`) |
+| `FormField` | — | — | inline + `aria-invalid`/`aria-describedby` | — | inputs `disabled` (cursors `not-allowed`, `index.css:63-69`) |
 | `ValidationSummary` | — | — | `role="alert"` + links de foco | — | — |
 | `SegmentedRadioGroup` | — | — | `aria-invalid` + erro inline | — | opção `disabled` |
 | `AutocompleteInput` | — (lista síncrona) | lista sem resultado | `aria-invalid` + erro inline | — | `disabled` |
@@ -357,19 +360,21 @@ Autoridade: `../padroes-componentes-e-decisoes.md` §2.3–§2.6 e ADR-0007. Aqu
 
 | Par | Razão | Mínimo | Situação |
 | :--- | ---: | :--- | :--- |
-| `--ink` / `--bg-paper` | 16,30:1 | 4,5:1 | ✅ AAA |
-| `--ink-secondary` / `--bg-paper` | 10,50:1 | 4,5:1 | ✅ AAA |
-| `--ink-muted` / `--bg-paper` | 5,84:1 | 4,5:1 | ✅ AA |
-| `--ink-muted` / `--surface-pure` | 6,29:1 | 4,5:1 | ✅ AA |
-| `--ink-muted` / `--surface-subtle` | 5,36:1 | 4,5:1 | ✅ AA |
-| `--accent` / `--bg-paper` | 5,42:1 | 4,5:1 | ✅ AA |
-| `--accent` / `--surface-pure` | 5,84:1 | 4,5:1 | ✅ AA |
-| `--surface-pure` (texto branco) / `--accent` | 5,84:1 | 4,5:1 | ✅ AA |
-| `--border-control` / `--surface-pure` | 3,77:1 | 3:1 | ✅ AA (1.4.11) |
-| `--border-hairline` / `--surface-pure` | 1,32:1 | 3:1 (se delimitar controle) | ⚠️ **decorativo apenas** |
+| `--ink` / `--bg-paper` | 15,70:1 | 4,5:1 | ✅ AAA |
+| `--ink-secondary` / `--bg-paper` | 6,47:1 | 4,5:1 | ✅ AA |
+| `--ink-muted` / `--bg-paper` | 5,14:1 | 4,5:1 | ✅ AA |
+| `--ink-muted` / `--surface-pure` | 5,52:1 | 4,5:1 | ✅ AA |
+| `--ink-muted` / `--surface-subtle` | 4,74:1 | 4,5:1 | ✅ AA |
+| `--accent` / `--bg-paper` | 7,24:1 | 4,5:1 | ✅ AAA |
+| `--accent` / `--surface-pure` | 7,77:1 | 4,5:1 | ✅ AAA |
+| `--on-accent` / `--accent` | 7,53:1 | 4,5:1 | ✅ AAA |
+| `--on-accent` / `--accent-hover` | 10,19:1 | 4,5:1 | ✅ AAA |
+| `--border-control` / `--surface-pure` | 3,40:1 | 3:1 | ✅ AA (1.4.11) |
+| `--border-control` / `--bg-paper` | 3,17:1 | 3:1 | ✅ AA (1.4.11) |
+| `--border-hairline` / `--surface-pure` | 1,61:1 | 3:1 (se delimitar controle) | ⚠️ **decorativo apenas** |
 
 Método: luminância relativa WCAG 2.x (fórmula `0.2126R+0.7152G+0.0722B` após linearização). Os números acima
-foram calculados a partir dos hex do `index.css` em 20/12/2026 — se um token mudar, **recalcule** (o D8 §8.5
+foram calculados a partir dos hex do `index.css` em 24/12/2026 (tokens da v2.3.0, pós-D8) — se um token mudar, **recalcule** (o D8 §8.5
 exige isso no PR).
 
 ### 7.2 Inventário de live regions
@@ -403,7 +408,7 @@ exige isso no PR).
 
 - `prefers-reduced-motion` (§4) — obrigatório em qualquer animação nova.
 - `@media (pointer: coarse)` — `font-size: max(1rem, 1em)` (evita auto-zoom iOS) e `min-height: 2.75rem`
-  em `.cms-input`/`.cms-segmented-option` (`index.css:198-206`).
+  em `.cms-input`/`.cms-segmented-option` (`index.css:206-214`).
 - `forced-colors` não é tratado hoje (gap P2; o `outline` nativo sobrevive, mas os tokens não).
 
 ### 7.5 Gate automatizado (estado atual e o que falta)
@@ -427,13 +432,15 @@ verificação de contraste automatizada.
 
 ## 8. Decisão D8 — o CMS adota a paleta v2.3.0 do site
 
-**Status:** aprovada na Onda 2 do plano v2. **Implementação:** pendente, `@dev`, em card próprio.
-Este documento **registra a decisão e o mapa**; não altera código.
+**Status:** aprovada na Onda 2 do plano v2. **Implementação:** concluída nos itens 1–12 e 14 — issue `#200`,
+PR `#202` (squash `0e3f8cc`, `v0.14.0`), parecer [`../reviews/paleta-d8-review.md`](../reviews/paleta-d8-review.md)
+(`APROVADO`, 24/12/2026).
+O item 13 (cores semânticas por tela) segue fora do escopo do D8 (D8-R3, card próprio).
 
 ### 8.1 Contexto
 
 O CMS nasceu com a paleta do site **v2.2.1** (creme `#FAF6EF`, carmim `#C41E3A`) — comentário em
-`index.css:11-14` diz literalmente "Alinhado a estudemarxismo.com.br v2.2.1". Em 17/12/2026 o site mudou
+`index.css:11-15` dizia literalmente "Alinhado a estudemarxismo.com.br v2.2.1" (até o D8; hoje o mesmo comentário aponta a v2.3.0 e o §8.3). Em 17/12/2026 o site mudou
 para a **v2.3.0** ("Opção 3", cinza-papel + carmim profundo, zero branco puro —
 `estudemarxismo-site/src/styles/global.css:10-15`). Resultado:
 
@@ -461,7 +468,7 @@ Consequências de escopo:
 Valores do site: `estudemarxismo-site/src/styles/global.css:16-40` (Papel), `:103-135` (Arquivo/Escuro),
 `:148-178` (Sépia). Contraste recalculado para os pares críticos.
 
-| Token CMS | Hoje (v2.2.1) | **Alvo (v2.3.0)** | Origem no site | Contraste novo |
+| Token CMS | Antes (v2.2.1) | **Alvo (v2.3.0)** | Origem no site | Contraste novo |
 | :--- | :--- | :--- | :--- | :--- |
 | `--bg-paper` | `#FAF6EF` | **`#f2f2f0`** | `--color-bg` | — |
 | `--surface-card` | `#FDFBF7` | **`#fafafa`** | `--color-bg-elevated` | — |
@@ -473,12 +480,14 @@ Valores do site: `estudemarxismo-site/src/styles/global.css:16-40` (Papel), `:10
 | `--accent` | `#C41E3A` | **`#9e1526`** | `--color-accent` | **7,24:1** |
 | `--accent-hover` | `#9B162D` | **`#7a0f1c`** | `--color-accent-hover` | — |
 | `--accent-soft` | `rgb(196 30 58 / .09)` | **`rgb(158 21 38 / .09)`** | derivado de `--color-accent` | — |
-| *(novo)* `--on-accent` | — (`text-white` em 23 lugares) | **`#faf6ef`** | `--color-accent-ink` | **7,53:1** sobre `#9e1526` ✅ |
+| *(novo)* `--on-accent` | — (`text-white` em 25 lugares) | **`#faf6ef`** | `--color-accent-ink` | **7,53:1** sobre `#9e1526` ✅ |
 | `--border-hairline` | `#E6DFD5` | **`#c8c8c2`** | `--color-border` | 1,50:1 — decorativo |
 | `--border-strong` | `#CFC6B8` | **`#a9a9a2`** | `--color-border-strong` | 2,11:1 — decorativo |
 | `--border-control` | `#8C8275` | **`#898884`** ⚠️ derivado | `color-mix(in srgb, var(--color-ink-secondary) 70%, var(--color-bg-elevated))` | **3,40:1** elevado · **3,17:1** papel ✅ |
 | `--border-control-hover` | `#5E564C` | **`#585751`** | `--color-ink-secondary` | **6,47:1** (hover sempre mais forte que o repouso) |
 | `--shadow-card` / `--shadow-popover` | base `rgb(26 25 24 / …)` | **base `rgb(25 25 24 / …)`** | `--color-ink` `#191918` | — |
+
+**Estado atual:** a coluna *Alvo* é o `:root` vigente desde `0e3f8cc` (`index.css:17-39`); *Antes* é histórico.
 
 **Por que a borda de controle é derivada:** nenhum token de borda do site atinge 3:1
 (`--color-border` 1,50:1 · `--color-border-strong` 2,11:1) — são **decorativos** no portal, onde input
@@ -495,31 +504,34 @@ superfícies onde aparece (`#fafafa` do cartão e `#f2f2f0` do papel). A mistura
 | *escuro* | **sem mudança** (`#100F0A`/`#1A1915`/`#F5F0EB`/`#A8A29A`/`#2F2C26`/`#E85D75`) |
 | *sépia* | bg `#fbf5e6` · surface `#f4ebd6` · ink `#2c241b` · muted `#635647` · border `#dfd3ba` · accent `#a81831` · accent-soft `rgb(168 24 49 / .09)` |
 
-### 8.4 Pontos de código para o `@dev` (não implementados aqui)
+### 8.4 Pontos de código do D8 — implementados em `0e3f8cc` (exceto o item 13)
 
-Alteração **exclusivamente de cor**; nenhuma mudança de layout, componente ou contrato.
+Alteração **exclusivamente de cor**; nenhuma mudança de layout, componente ou contrato. Itens 1–12 e 14 aplicados no PR `#202` (issue `#200`, squash `0e3f8cc`, `v0.14.0`; parecer `docs/reviews/paleta-d8-review.md`); o item 13 segue pendente (D8-R3).
 
 | # | Arquivo:linha | O que muda |
 | :-: | :--- | :--- |
-| 1 | `apps/web/src/index.css:11-14` | Comentário de cabeçalho: `v2.2.1` → `v2.3.0` (e citar este doc) |
-| 2 | `apps/web/src/index.css:16-31` | Os 11 tokens de cor + sombras do mapa §8.3 (inclui `--on-accent` novo) |
-| 3 | `apps/web/src/index.css:65-76` | `.preview-theme-papel`: os 7 `--pv-*` para o tema Papel v2.3.0 |
-| 4 | `apps/web/src/index.css:79-90` | `.preview-theme-escuro`: **verificar, não alterar** (já idêntico ao site) |
-| 5 | `apps/web/src/index.css:93-104` | `.preview-theme-sepia`: os 7 `--pv-*` para o tema Sépia v2.3.0 |
-| 6 | `apps/web/src/index.css:134` | Anel de foco do `.cms-input`: `rgb(196 30 58 / .14)` → `rgb(158 21 38 / .14)` |
-| 7 | `apps/web/src/index.css:139-145` | Estado inválido do input: `#B91C1C`/`#FEF2F2`/`#991B1B` → tokens semânticos (§1.5) |
-| 8 | `apps/web/src/index.css:184` | Anel do segmentado marcado: `rgb(196 30 58 / .2)` → accent novo |
-| 9 | `apps/web/src/index.css:296` | Thumb do switch `#FFFFFF` → `var(--surface-pure)` (política zero-branco) |
-| 10 | `apps/web/src/index.css:499-511` | `.mdx-chip-termo`: `#8E1B2B`/`rgb(196 30 58 / .16/.35)` → `var(--accent-hover)`/accent novo |
+| 1 | `apps/web/src/index.css:11-15` | Comentário de cabeçalho: `v2.2.1` → `v2.3.0` (e citar este doc) |
+| 2 | `apps/web/src/index.css:17-39` | Os 11 tokens de cor + sombras do mapa §8.3 (inclui `--on-accent` novo) |
+| 3 | `apps/web/src/index.css:73-85` | `.preview-theme-papel`: os 7 `--pv-*` para o tema Papel v2.3.0 |
+| 4 | `apps/web/src/index.css:87-99` | `.preview-theme-escuro`: **verificar, não alterar** (já idêntico ao site) |
+| 5 | `apps/web/src/index.css:101-113` | `.preview-theme-sepia`: os 7 `--pv-*` para o tema Sépia v2.3.0 |
+| 6 | `apps/web/src/index.css:142` | Anel de foco do `.cms-input`: `rgb(196 30 58 / .14)` → `rgb(158 21 38 / .14)` |
+| 7 | `apps/web/src/index.css:145-154` | Estado inválido do input: `#B91C1C`/`#FEF2F2`/`#991B1B` → tokens semânticos (§1.5) |
+| 8 | `apps/web/src/index.css:192` | Anel do segmentado marcado: `rgb(196 30 58 / .2)` → accent novo |
+| 9 | `apps/web/src/index.css:304` | Thumb do switch `#FFFFFF` → `var(--surface-pure)` (política zero-branco) |
+| 10 | `apps/web/src/index.css:502-520` | `.mdx-chip-termo`: `#8E1B2B`/`rgb(196 30 58 / .16/.35)` → `var(--accent-hover)`/accent novo |
 | 11 | `apps/web/src/components/ConnectionsGraph.tsx:169,184,221,263` | `bg-[#C41E3A]`, `bg-[#FAF6EF]`, `fill '#C41E3A'`, `stroke="#FAF6EF"` → tokens (`var(--accent)`/`var(--bg-paper)`) |
-| 12 | `apps/web/src/App.tsx:868,947,1343` · `TextAnalysisEditor.tsx:1451,1470` · `RichMdxEditor.tsx:1317,1534,1676,1766,1940,2199` · `Webmaster{Navigation,Footer,Categories,Faq}Panel.tsx:344,543,417,235,363` · `UsersView.tsx:275` · `StructureDraftEditor.tsx:523` · `FilesView.tsx:187,368` · `forms/InlineConfirm.tsx:96,123` · `forms/RejectReasonPanel.tsx:98` | `text-white` sobre `bg-[var(--accent)]`/`bg-red-700` → `text-[var(--on-accent)]` (23 ocorrências; nas destrutivas, `--on-accent` também passa) |
-| 13 | `apps/web/src/index.css:25-31` (dentro do `:root`) | Adicionar `--state-success/warning/error/info` (site `global.css:37-40`) e migrar `red-*`/`rose-*`/`amber-*`/`sky-*`/`emerald-*` **por tela**, começando por `SiteCatalogFeedback` e `InlineConfirm` |
+| 12 | `apps/web/src/App.tsx:852,931,1323` · `components/TextAnalysisEditor.tsx:1484,1503` · `components/RichMdxEditor.tsx:1317,1534,1676,1766,1940,2199` · `components/WebmasterNavigationPanel.tsx:371,574` · `components/WebmasterFooterPanel.tsx:444` · `components/WebmasterCategoriesPanel.tsx:256` · `components/WebmasterFaqPanel.tsx:390` · `components/UsersView.tsx:275` · `components/StructureDraftEditor.tsx:523` · `components/FilesView.tsx:187,368` · `components/forms/InlineConfirm.tsx:96,123` · `components/forms/RejectReasonPanel.tsx:98` · `components/review/ReviewThread.tsx:276` · `components/review/ReviewWorkspace.tsx:423` | `text-white` sobre `bg-[var(--accent)]`/`bg-red-700` → `text-[var(--on-accent)]` (**25 ocorrências**, 14 arquivos; nas destrutivas, `--on-accent` também passa) |
+| 13 | `apps/web/src/index.css:35-37` (dentro do `:root`) | **Não implementado no D8** (D8-R3, card próprio). O item 7 criou só `--state-error`/`--state-error-strong`/`--state-error-soft`; falta `--state-success/warning/info` (site `global.css:37-40`) e migrar `red-*`/`rose-*`/`amber-*`/`sky-*`/`emerald-*` **por tela**, começando por `SiteCatalogFeedback` e `InlineConfirm` |
 | 14 | `apps/web/tests/a11y.test.tsx` | Nada a mudar no teste; rodar e confirmar que o snapshot de contraste/e2e continua verde |
 
-**Novo teste sugerido (para o mesmo card de D8):** `apps/web/tests/design-tokens.test.ts` — espelho do
-teste do site (`estudemarxismo-site/tests/unit/design-tokens.test.ts:14`), que falha se: (a) aparecer
-`#fff`/`#ffffff` em `apps/web/src`; (b) os `--pv-*` divergirem da tabela do §8.3; (c) algum par textual
-cair abaixo de 4,5:1. É o que impede o drift voltar.
+**Fora da lista original do §8.4, exigidos pelo critério §8.5.1 (zero branco puro):** `components/MdxPreview.tsx:132` (`'#FFFFFF'` → `var(--pv-bg)` no termo selecionado) e `components/TimelineIsotypePreview.tsx:96,142` (`var(--surface-pure, #fff)` → `var(--surface-pure)`).
+
+**Teste anti-drift (criado no card D8):** `apps/web/tests/design-tokens.test.ts` — espelho do
+teste do site (`estudemarxismo-site/tests/unit/design-tokens.test.ts:14`), 11 casos que falham se: (a) aparecer
+`#fff`/`#ffffff` em `apps/web/src`; (b) o `:root` ou os `--pv-*` dos 3 temas divergirem do mapa §8.3; (c) algum par
+textual cair abaixo de 4,5:1 (calculado do próprio CSS) ou a borda de controle abaixo de 3:1; (d) `text-white` voltar
+ou o uso de `--on-accent` sumir; `ConnectionsGraph` sem tokens; itens 1, 6–10 e 7. É o que impede o drift voltar.
 
 ### 8.5 Critérios de aceite da implementação (para o review do card @dev)
 
@@ -560,10 +572,10 @@ cair abaixo de 4,5:1. É o que impede o drift voltar.
 
 | # | Pendência | Sev. | Dono | Onde |
 | :-: | :--- | :-: | :--- | :--- |
-| P-1 | Paleta v2.3.0 não implementada (§8.4) | P1 | `@dev` (card D8) | `index.css`, `ConnectionsGraph.tsx`, `App.tsx` |
-| P-2 | Sem tokens semânticos de estado (§1.5) | P1 | `@dev` + este doc | `index.css:58` |
+| P-1 | **Resolvida** no D8 (`#200`, `0e3f8cc`, `v0.14.0`): paleta v2.3.0 implementada (§8.4 itens 1–12 e 14) | — | — | §8.4 |
+| P-2 | Sem tokens semânticos de estado completos (§1.5) — só `--state-error*` (item 7 do §8.4) | P1 | `@dev` + este doc | `index.css:35-37` |
 | P-3 | Empty state ausente: `UsersView`, `Webmaster{Categories,Footer,Navigation}Panel` | P1 | `@ui-ux` (doc) → `@dev` | §5.4 |
 | P-4 | Loading da lista de rascunhos é texto solto, sem skeleton (`App.tsx:1520`) | P2 | `@dev` | §5.4 |
 | P-5 | axe do CMS em WCAG **2.1**, `color-contrast` só em e2e de 2 telas | P1 | `@dev`/`@sec` | §7.5 |
 | P-6 | Sem tratamento de `forced-colors` | P2 | `@dev` | §7.4 |
-| P-7 | `text-white` (23×) e hex de marca fora do token (§8.4 itens 11-12) | P2 | `@dev` (junto do D8) | §8.4 |
+| P-7 | **Resolvida** no D8: `text-white` 25× → 0 e hex de marca em tokens (§8.4 itens 11-12) | — | — | §8.4 |
