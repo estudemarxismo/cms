@@ -2,8 +2,9 @@ name: GATE 2 — parecer @sec
 
 # Verificação TÉCNICA do GATE 2 (metodologia v2): um PR que mexe em código precisa
 # de `docs/reviews/<feature>-review.md` com `verdict: APROVADO` cobrindo o head.
-# Nasce em modo REPORT-ONLY (não está em `required_status_checks` do ruleset
-# `protege-main`) — o PO decide quando virar blocking.
+# É BLOCKING desde 26/12/2026 (decisão D1 do PO): o contexto `GATE 2 — parecer
+# @sec` está em `required_status_checks` do ruleset `protege-main` e o modo
+# padrão é `enforce` (nasceu report-only em 24/12/2026).
 # Fundamentação e operação: `docs/runbooks/gate2-review-check.md`.
 
 on:
@@ -25,11 +26,13 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     env:
-      # report  = NUNCA falha o job: emite annotation + step summary. Default.
-      # enforce = falha (exit 1) quando falta o parecer. Para virar BLOQUEANTE
-      #           ainda é preciso exigir este check em `required_status_checks`
-      #           do ruleset `protege-main` (mudança de settings = OK do PO).
-      GATE2_MODE: report
+      # enforce = falha (exit 1) quando falta o parecer. É o modo padrão desde
+      #           26/12/2026 (decisão D1): como o contexto `GATE 2 — parecer
+      #           @sec` está em `required_status_checks` do ruleset
+      #           `protege-main`, o FAIL BLOQUEIA o merge (isenção: rótulo
+      #           `gate2-exempt`).
+      # report  = NUNCA falha o job: emite annotation + step summary (rollback).
+      GATE2_MODE: enforce
       GATE2_TARGET_REF: origin/main
       PR_NUMBER: ${{ github.event.pull_request.number }}
       BASE_SHA: ${{ github.event.pull_request.base.sha }}
