@@ -176,6 +176,98 @@ describe('SidebarMaintenanceToggle — Modo manutenção na sidebar (#198 R7)', 
     );
   });
 
+  it('POST 200 + releitura do GET 503 ⇒ sem toast de sucesso, "Indisponível" e "Tentar de novo" relê até recuperar', async () => {
+    const calls: Call[] = [];
+    let gets = 0;
+    let enabled = false;
+    stubApi(calls, {
+      getMaintenance: () => {
+        gets += 1;
+        if (gets === 2) {
+          // A releitura pós-POST falha, embora o POST tenha respondido 200.
+          return mockJson(
+            { error: 'CLOUDFLARE_API_ERROR', message: 'Cloudflare indisponível', cfCode: 1001 },
+            503,
+          );
+        }
+        return mockJson({ enabled, configured: true, ruleId: 'rule-1' });
+      },
+      toggle: (body) => {
+        enabled = Boolean((body as { enabled?: boolean }).enabled);
+        return mockJson({ enabled, configured: true, ruleId: 'rule-1' });
+      },
+    });
+    await openSidebarToggle();
+    await screen.findByText('Site no ar');
+
+    fireEvent.click(screen.getByTestId('maintenance-toggle'));
+    const confirm = await screen.findByTestId('maintenance-confirm');
+    fireEvent.click(within(confirm).getByRole('button', { name: 'Ativar manutenção' }));
+
+    // POST 200, mas a releitura falhou: estado Indisponível + aviso próprio, sem toast de sucesso.
+    const unavailable = await screen.findByTestId('sidebar-maintenance-unavailable');
+    expect(unavailable).toHaveTextContent('Indisponível');
+    expect(unavailable).toHaveTextContent(
+      'A mudança foi enviada, mas não foi possível confirmar o estado agora.',
+    );
+    expect(unavailable).toHaveTextContent('Use "Tentar de novo" para reler.');
+    expect(within(unavailable).queryByTestId('maintenance-toggle')).not.toBeInTheDocument();
+    expect(calls.filter((c) => c.url === '/api/webmaster/maintenance')).toHaveLength(2);
+    expect(
+      calls.filter((c) => c.url === '/api/webmaster/maintenance/toggle' && c.method === 'POST'),
+    ).toHaveLength(1);
+
+    const toast = await screen.findByRole('region', { name: 'Notificações' });
+    expect(toast).not.toHaveTextContent('Modo manutenção ATIVADO');
+    expect(toast.querySelector('[data-toast-tone="success"]')).toBeNull();
+    expect(toast.querySelector('[data-toast-tone="error"]')).not.toBeNull();
+    expect(toast).toHaveTextContent(
+      'A mudança foi enviada, mas não foi possível confirmar o estado agora.',
+    );
+
+    // "Tentar de novo" relê o GET (sem novo POST) e mostra o estado real confirmado.
+    fireEvent.click(within(unavailable).getByRole('button', { name: 'Tentar de novo' }));
+    const status = await screen.findByTestId('maintenance-status');
+    await waitFor(() => expect(status).toHaveAttribute('data-state', 'ready'));
+    expect(status).toHaveAttribute('data-enabled', 'true');
+    expect(status).toHaveTextContent('Em manutenção');
+    expect(screen.getByTestId('maintenance-toggle')).toHaveAttribute('aria-checked', 'true');
+    expect(calls.filter((c) => c.url === '/api/webmaster/maintenance')).toHaveLength(3);
+    expect(
+      calls.filter((c) => c.url === '/api/webmaster/maintenance/toggle' && c.method === 'POST'),
+    ).toHaveLength(1);
+  });
+
+  it('releitura confirma estado diferente do alvo ⇒ sem toast de sucesso e switch no estado real', async () => {
+    const calls: Call[] = [];
+    stubApi(calls, {
+      // A releitura pós-POST devolve o estado anterior (o alvo não foi confirmado).
+      getMaintenance: () => mockJson({ enabled: false, configured: true, ruleId: 'rule-1' }),
+      toggle: () => mockJson({ enabled: true, configured: true, ruleId: 'rule-1' }),
+    });
+    await openSidebarToggle();
+    await screen.findByText('Site no ar');
+
+    fireEvent.click(screen.getByTestId('maintenance-toggle'));
+    const confirm = await screen.findByTestId('maintenance-confirm');
+    fireEvent.click(within(confirm).getByRole('button', { name: 'Ativar manutenção' }));
+
+    const toast = await screen.findByRole('region', { name: 'Notificações' });
+    await waitFor(() => expect(toast.querySelector('[data-toast-tone="error"]')).not.toBeNull());
+    expect(toast).not.toHaveTextContent('Modo manutenção ATIVADO');
+    expect(toast.querySelector('[data-toast-tone="success"]')).toBeNull();
+    expect(toast).toHaveTextContent(
+      'A mudança foi enviada, mas a releitura ainda mostra "Site no ar". Tente novamente.',
+    );
+
+    // Sem otimismo: o bloco reflete o estado real da fonte de verdade.
+    const status = screen.getByTestId('maintenance-status');
+    expect(status).toHaveAttribute('data-state', 'ready');
+    expect(status).toHaveAttribute('data-enabled', 'false');
+    expect(status).toHaveTextContent('Site no ar');
+    expect(screen.getByTestId('maintenance-toggle')).toHaveAttribute('aria-checked', 'false');
+  });
+
   it('não configurado (configured:false) ⇒ estado "Indisponível" com dica de env e sem switch', async () => {
     const calls: Call[] = [];
     stubApi(calls, {

@@ -38,6 +38,10 @@ CMS estiver em beta — ver
 
 ## [Unreleased]
 
+### Corrigido
+
+- **Toast de sucesso do toggle de Modo manutenção mesmo quando a releitura do GET pós-POST falha (achado A12 do parecer `redesign-shell-dashboard`, card `t_d76bd01a`, refs #198):** em `handleConfirmToggle` (`apps/web/src/components/shell/SidebarMaintenanceToggle.tsx`) o `load(true)` engolia o erro do `GET /api/webmaster/maintenance` (virava `Indisponível`) e o toast de sucesso disparava do mesmo jeito — o operador via "Modo manutenção ATIVADO" e "Indisponível" ao mesmo tempo. Agora `load` devolve o estado confirmado (`MaintenanceState | null`) e o toast de sucesso só sai quando a releitura confirma o estado alvo; se a releitura falha depois do `POST` 200, o bloco segue em `Indisponível` com o aviso próprio ("A mudança foi enviada, mas não foi possível confirmar o estado agora. Use "Tentar de novo" para reler.") e um toast de erro, sem toast de sucesso; se a releitura funciona mas mostra o estado anterior, um toast de erro avisa a divergência e o switch fica no estado real (sem otimismo). Testes novos em `apps/web/tests/webmaster-maintenance.test.tsx`: `POST` 200 + `GET` 503 ⇒ `Indisponível` sem toast de sucesso e `Tentar de novo` relê até recuperar (sem novo `POST`); releitura divergente ⇒ sem toast de sucesso e switch no estado real.
+
 ## [0.15.0] - 2026-12-25
 
 ### Adicionado
