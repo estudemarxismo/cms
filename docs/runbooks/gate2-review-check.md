@@ -40,15 +40,17 @@ código, como já é a prática) e também no diff do próprio PR.
 
 | `GATE2_MODE` | Comportamento | Bloqueia merge? |
 | :--- | :--- | :--- |
-| `report` (**default**) | nunca falha o job; emite `::warning` + step summary | não |
-| `enforce` | `exit 1` quando falta o parecer | só se o check estiver em `required_status_checks` |
+| `report` | nunca falha o job; emite `::warning` + step summary | não |
+| `enforce` (**default**) | `exit 1` quando falta o parecer | sim — o check está em `required_status_checks` |
 
-O check nasce em **report-only**: não está no ruleset. Tornar bloqueante exige
-**duas** mudanças, ambas com OK explícito do PO:
+O check nasceu em **report-only** e virou **bloqueante** em 26/12/2026 (decisão
+D1 do PO). As duas mudanças exigidas foram aplicadas:
 
-1. `GATE2_MODE: enforce` no workflow;
+1. `GATE2_MODE: enforce` no workflow (este PR);
 2. `GATE 2 — parecer @sec` na lista `required_status_checks` do ruleset
-   `protege-main` (ver §Diff do ruleset abaixo).
+   `protege-main` pelo `@maestro` (ver §Diff do ruleset abaixo).
+
+`report` continua disponível como rollback/depuração, mas exige mudar o workflow.
 
 ## Validação (histórico real)
 
@@ -78,13 +80,10 @@ Execuções do script contra o histórico deste repositório:
   histórico da `main`: casar parecer por SHA só funciona contra o head vivo do
   PR (é o caso de uso) — nunca contra a `main`.
 
-## Diff do ruleset (NÃO aplicado — depende do OK do PO)
+## Diff do ruleset (aplicado em 26/12/2026 — decisão D1 do PO)
 
 ```text
-PATCH /repos/estudemarxismo/<repo>/rulesets/<id>
--  "required_approving_review_count": 0
-+  "required_approving_review_count": 0            (decisão do PO; ver análise)
-   ...
+PATCH /repos/estudemarxismo/cms/rulesets/30055286
    "required_status_checks": [
      ...existentes...,
 +    { "context": "GATE 2 — parecer @sec" }
