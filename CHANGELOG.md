@@ -38,6 +38,10 @@ CMS estiver em beta — ver
 
 ## [Unreleased]
 
+### Alterado
+
+- **Limpeza dos WOFF2 órfãos do `Fraunces` + anti-drift dos assets de fonte (issue #198, achado A9 do parecer `docs/reviews/redesign-shell-dashboard-review.md`):** removidos `apps/web/public/fonts/fraunces-latin-normal-400-700.woff2` e `fraunces-latin-ext-normal-400-700.woff2`, que o build copiava para `dist/fonts/` sem `@font-face` correspondente em `apps/web/src/fonts.css` desde a troca do `--font-display` para `Archivo` (U4); o comentário de `apps/web/src/index.css:413` deixa de citar `Fraunces` (a regra usa `var(--font-serif)`, Source Serif 4). Teste anti-drift novo `apps/web/tests/font-assets.test.ts` iguala `public/fonts/*.woff2` ao conjunto de `url(/fonts/…)` do `fonts.css` nos dois sentidos (asset órfão ou `@font-face` apontando para arquivo ausente falha).
+
 ## [0.15.0] - 2026-12-25
 
 ### Adicionado

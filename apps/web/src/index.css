@@ -410,7 +410,7 @@ body {
   }
 }
 
-/* Editor Rico WYSIWYG (TipTap / ProseMirror) — tipografia editorial Source Serif 4 + Fraunces */
+/* Editor Rico WYSIWYG (TipTap / ProseMirror) — tipografia editorial Source Serif 4 */
 .cms-richtext-content {
   min-height: 24rem;
   font-family: var(--font-serif);
