@@ -12,6 +12,7 @@ import { migration0010StructureWorkflowStatus } from './0010_structure_workflow_
 import { migration0011CopyrightAudit } from './0011_copyright_audit.js';
 import { migration0012FooterStructureSeed } from './0012_footer_structure_seed.js';
 import { migration0013FaqStructureSeed } from './0013_faq_structure_seed.js';
+import { migration0014RevisionEventsCreatedAtIndex } from './0014_revision_events_created_at_index.js';
 import {
   computeLegacyMigrationChecksum,
   computeMigrationChecksum,
@@ -33,6 +34,7 @@ export const ALL_MIGRATIONS: readonly MigrationDefinition[] = [
   migration0011CopyrightAudit,
   migration0012FooterStructureSeed,
   migration0013FaqStructureSeed,
+  migration0014RevisionEventsCreatedAtIndex,
 ];
 
 function hasTable(sqlite: DatabaseSync, tableName: string): boolean {

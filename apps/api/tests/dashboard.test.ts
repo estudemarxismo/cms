@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { createApp } from '../src/app.js';
 import { createDatabase } from '../src/db/client.js';
+import { buildRecentActivityQuery } from '../src/routes/dashboard.js';
 
 /**
  * Contrato de `GET /api/dashboard/summary` (spec `docs/specs/redesign-shell-dashboard.md`
@@ -61,6 +62,7 @@ interface SummaryResponse {
 }
 
 interface Harness {
+  db: ReturnType<typeof createDatabase>['db'];
   sqlite: ReturnType<typeof createDatabase>['sqlite'];
   close: () => void;
   req: (
@@ -96,7 +98,7 @@ function setupApp(): Harness {
     });
   }
 
-  return { sqlite: ctx.sqlite, close: ctx.close, req };
+  return { db: ctx.db, sqlite: ctx.sqlite, close: ctx.close, req };
 }
 
 /** Cria o usuário via API (users) e devolve o id real do banco. */
@@ -712,6 +714,48 @@ describe('GET /api/dashboard/summary — LGPD e trilha (R6/B9)', () => {
         error: 'DASHBOARD_SUMMARY_FAILED',
         message: 'Não foi possível carregar o resumo do painel. Tente novamente.',
       });
+    } finally {
+      h.close();
+    }
+  });
+});
+
+describe('GET /api/dashboard/summary — EXPLAIN QUERY PLAN do recentActivity (A10, índice 0014)', () => {
+  /** Plano real do SQLite para o SQL do drizzle (mesma query da rota). */
+  function explainPlan(h: Harness, role: 'escritor' | 'revisor' | 'webmaster'): string[] {
+    const { sql, params } = buildRecentActivityQuery(h.db, { id: 'sessao-qualquer', role }).toSQL();
+    const rows = h.sqlite
+      .prepare(`EXPLAIN QUERY PLAN ${sql}`)
+      .all(...(params as (string | number | null)[])) as { detail: string }[];
+    return rows.map((row) => row.detail);
+  }
+
+  it('revisor/webmaster: usa idx_revision_events_created_at, sem SCAN revision_events nem TEMP B-TREE', () => {
+    const h = setupApp();
+    try {
+      for (const role of ['revisor', 'webmaster'] as const) {
+        const plan = explainPlan(h, role);
+        // Sem o índice (migração 0014) o plano é `SCAN revision_events` + `USE TEMP B-TREE FOR ORDER BY`.
+        expect(
+          plan.some((step) =>
+            /SCAN revision_events USING (COVERING )?INDEX idx_revision_events_created_at/.test(step),
+          ),
+        ).toBe(true);
+        expect(plan.some((step) => /^SCAN revision_events(?! USING)/.test(step))).toBe(false);
+        expect(plan.some((step) => step.includes('USE TEMP B-TREE'))).toBe(false);
+      }
+    } finally {
+      h.close();
+    }
+  });
+
+  it('escritor: o recorte por autor continua indexado (sem SCAN); o TEMP B-TREE é do conjunto próprio', () => {
+    const h = setupApp();
+    try {
+      const plan = explainPlan(h, 'escritor');
+      expect(plan.some((step) => step.includes('idx_content_revisions_author'))).toBe(true);
+      expect(plan.some((step) => step.includes('idx_revision_events_content_rev'))).toBe(true);
+      expect(plan.some((step) => /^SCAN revision_events(?! USING)/.test(step))).toBe(false);
     } finally {
       h.close();
     }

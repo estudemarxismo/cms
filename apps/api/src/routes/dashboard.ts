@@ -262,6 +262,56 @@ async function loadPublishRequestMap(
 }
 
 /**
+ * Monta a consulta de `recentActivity`: os 6 eventos mais recentes de
+ * `revision_events` (fonte exclusiva), com o nome do ator (`users.name`) e o
+ * título do rascunho/página relacionado. O escritor só vê eventos de revisões
+ * criadas por ele (`content_revisions.created_by = sessão`); revisor e
+ * webmaster têm escopo global.
+ *
+ * Extraída do handler para o teste de regressão do achado A10
+ * (`dashboard.test.ts`) rodar `EXPLAIN QUERY PLAN` no SQL real do drizzle,
+ * sem duplicar a consulta — o índice `idx_revision_events_created_at`
+ * (migração 0014) é o que evita `SCAN` + `TEMP B-TREE` no escopo global.
+ *
+ * @param db Banco do CMS.
+ * @param user Sessão autenticada (`id` e `role`; nunca vêm de query string).
+ * @returns Query drizzle ordenada por `created_at DESC` e limitada a 6 linhas.
+ * @example
+ * ```ts
+ * const rows = await buildRecentActivityQuery(db, user).all();
+ * ```
+ */
+export function buildRecentActivityQuery(
+  db: CmsDatabase,
+  user: { id: string; role: UserRole },
+) {
+  const eventQuery = db
+    .select({
+      id: revisionEvents.id,
+      eventType: revisionEvents.eventType,
+      actorId: revisionEvents.actorId,
+      fromStatus: revisionEvents.fromStatus,
+      toStatus: revisionEvents.toStatus,
+      note: revisionEvents.note,
+      createdAt: revisionEvents.createdAt,
+      actorName: users.name,
+      contentTitle: contentRevisions.title,
+      pageTitle: pageRevisions.title,
+    })
+    .from(revisionEvents)
+    .leftJoin(users, eq(revisionEvents.actorId, users.id))
+    .leftJoin(contentRevisions, eq(revisionEvents.contentRevisionId, contentRevisions.id))
+    .leftJoin(pageRevisions, eq(revisionEvents.pageRevisionId, pageRevisions.id));
+
+  const scoped =
+    user.role === 'escritor'
+      ? eventQuery.where(eq(contentRevisions.createdBy, user.id))
+      : eventQuery;
+
+  return scoped.orderBy(desc(revisionEvents.createdAt)).limit(RECENT_ACTIVITY_LIMIT);
+}
+
+/**
  * Router do dashboard montado em `/api/dashboard` (autenticado).
  *
  * Rota única: `GET /summary` — **sem parâmetros**; papel e id vêm só da sessão
@@ -378,32 +428,7 @@ export function createDashboardRouter({ db, logger }: DashboardRouterOptions) {
         .all();
 
       // --- recentActivity: exclusivamente revision_events; ator só por users.name.
-      const eventQuery = db
-        .select({
-          id: revisionEvents.id,
-          eventType: revisionEvents.eventType,
-          actorId: revisionEvents.actorId,
-          fromStatus: revisionEvents.fromStatus,
-          toStatus: revisionEvents.toStatus,
-          note: revisionEvents.note,
-          createdAt: revisionEvents.createdAt,
-          actorName: users.name,
-          contentTitle: contentRevisions.title,
-          pageTitle: pageRevisions.title,
-        })
-        .from(revisionEvents)
-        .leftJoin(users, eq(revisionEvents.actorId, users.id))
-        .leftJoin(contentRevisions, eq(revisionEvents.contentRevisionId, contentRevisions.id))
-        .leftJoin(pageRevisions, eq(revisionEvents.pageRevisionId, pageRevisions.id));
-
-      const eventRows = await (
-        user.role === 'escritor'
-          ? eventQuery.where(eq(contentRevisions.createdBy, user.id))
-          : eventQuery
-      )
-        .orderBy(desc(revisionEvents.createdAt))
-        .limit(RECENT_ACTIVITY_LIMIT)
-        .all();
+      const eventRows = await buildRecentActivityQuery(db, user).all();
 
       const recentActivity: DashboardRecentActivityItem[] = eventRows.map((row) => ({
         id: row.id,

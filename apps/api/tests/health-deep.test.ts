@@ -115,7 +115,7 @@ describe('Fase 4.6 (#56) — /api/health profundo', () => {
     const ctx = createDatabase(join(newTempDir('cms-health-mig-'), 'cms.db'));
     try {
       // Simula um banco que não recebeu as últimas migrações.
-      ctx.sqlite.exec(`DELETE FROM schema_migrations WHERE version IN ('0010', '0011', '0012', '0013');`);
+      ctx.sqlite.exec(`DELETE FROM schema_migrations WHERE version IN ('0010', '0011', '0012', '0013', '0014');`);
       const app = quietApp({ db: ctx.db });
 
       const { res, body } = await fetchHealth(app);
@@ -125,7 +125,7 @@ describe('Fase 4.6 (#56) — /api/health profundo', () => {
       expect(body.checks.db.ok).toBe(true);
       expect(body.checks.migrations).toMatchObject({
         ok: false,
-        pending: ['0010', '0011', '0012', '0013'],
+        pending: ['0010', '0011', '0012', '0013', '0014'],
         lastApplied: '0009',
       });
     } finally {
