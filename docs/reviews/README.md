@@ -75,6 +75,7 @@
 | redesign-shell-dashboard (PR #206) | APROVADO | 2 | 96d3588..3f77fb6 | 25/12/2026 |
 | lockfile-emnapi (PR #213) | APROVADO | 1 | aa54cbf..5fc61a6 | 25/12/2026 |
 | mdxpreview-contrast-a8 (PR #212) | APROVADO | 1 | aa54cbf..e879bd6d | 25/12/2026 |
+| a10-revision-events-index (PR #211) | APROVADO | 1 | aa54cbf..e4eeb7c | 25/12/2026 |
 
 ## Referências
 
