@@ -223,7 +223,7 @@ Fechadas nesta rodada: P1 (`t_505b83c3` — A3, A4), P2 (`t_0c971e2a` — A5), P
 | P6 | `[SUGESTÃO]` | Índice `revision_events(created_at DESC)` para o `recentActivity` (hoje `SCAN` + TEMP B-TREE) (A10) | `t_e372832b` | `@dev` |
 | P7 | `[SUGESTÃO]` | Churn de lockfile: `@emnapi/{core,runtime}` removidos do lock do `oxide-wasm32-wasi` (A11) | `t_6cdb71fd` | `@infra` |
 | P8 | `[SUGESTÃO]` | Toast de sucesso do toggle de manutenção quando a releitura do GET pós-POST falha (A12) | `t_d76bd01a` | `@dev` |
-| P9 | `[SUGESTÃO]` | Mapa de rótulo de papel triplicado (`App`/`AppSidebar`/`LoginScreen`) (A13) | `t_b1c19189` | `@dev` |
+| P9 | `[SUGESTÃO]` | Mapa de rótulo de papel triplicado (`App`/`AppSidebar`/`LoginScreen`) (A13) — **fechado** pelo PR #215 (head `7177df8`; parecer `docs/reviews/a13-role-labels-review.md`) | `t_b1c19189` | `@dev` |
 
 ## LGPD
 
