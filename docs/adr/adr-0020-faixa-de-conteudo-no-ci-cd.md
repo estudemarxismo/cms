@@ -1,8 +1,8 @@
 # ADR-0020 — Faixa de conteúdo no CI/CD do site: isenção content-only no GATE 2, escopo nos scans, preview único, deploy por artefato e auto-merge do PR do CMS
 
-- **Status:** Proposto
+- **Status:** Aprovado (25/12/2026)
 - **Data:** 25/12/2026
-- **Aprovação:** — (Proposto; aguarda ratificação do PO no GATE 1 da spec `pipeline-conteudo`)
+- **Aprovação:** PO no GATE 1 da spec `pipeline-conteudo` (site#107), em 25/12/2026
 - **Card Kanban:** `t_9f056b95` (tenant `estudemarxismo`)
 - **Issues relacionadas:** site `#107`
 - **Autores:** @arq (Tech Squad)
@@ -76,7 +76,7 @@ O ruleset `protege-main` exige 8 contextos (`Qualidade & Segurança`, `E2E & A11
 
 | # | Ponto | Estado |
 | :--- | :--- | :--- |
-| D1 | `require_extra_approval_for_unattributed_changes: true` no ruleset: se o PR do app exigir aprovação extra, o auto-merge não fecha — aceitar mexer no parâmetro do ruleset, usar `gate2-exempt` ou merge manual? | **aberta — GATE 1** |
-| D2 | Guard de build rejeitando HTML cru/`import` fora da allowlist de componentes em `src/content/**` (mitigação do MDX executável) | **aberta — GATE 1** (se aceito, card próprio) |
-| D3 | Estender `!cancelled() &&` aos `if:` de `quality`/`e2e`/`lighthouse` do `ci.yml` (fail-closed no caminho de código) | **aberta — GATE 1** (sugestão `DT-nn`) |
-| D4 | Allowlist de extensão dentro de `src/content/**` e `public/media/**` (refinamento fail-safe sobre o texto do PO) | **aberta — GATE 1** |
+| D1 | `require_extra_approval_for_unattributed_changes: true` no ruleset: se o PR do app exigir aprovação extra, o auto-merge não fecha — aceitar mexer no parâmetro do ruleset, usar `gate2-exempt` ou merge manual? | **decidida no GATE 1 (25/12/2026)** — verificar no 1º PR assistido (V6); se o parâmetro bloquear o PR do app, o PO desliga `require_extra_approval_for_unattributed_changes` no ruleset (não alterar o ruleset neste PR) |
+| D2 | Guard de build rejeitando HTML cru/`import` fora da allowlist de componentes em `src/content/**` (mitigação do MDX executável) | **decidida no GATE 1 (25/12/2026)** — aceito: card próprio para o guard (fora do diff desta feature) |
+| D3 | Estender `!cancelled() &&` aos `if:` de `quality`/`e2e`/`lighthouse` do `ci.yml` (fail-closed no caminho de código) | **decidida no GATE 1 (25/12/2026)** — adiada (DT): não estender `!cancelled()` aos `if:` do `ci.yml` agora |
+| D4 | Allowlist de extensão dentro de `src/content/**` e `public/media/**` (refinamento fail-safe sobre o texto do PO) | **decidida no GATE 1 (25/12/2026)** — ratificada (P1 da spec `pipeline-conteudo`) |
