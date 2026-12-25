@@ -39,6 +39,10 @@ CMS estiver em beta — ver
 
 ## [Unreleased]
 
+### Adicionado
+
+- **Auto-merge (squash) do PR de conteúdo no publish do CMS (spec `pipeline-conteudo` §7.2, ADR-0020 §2.6, estudemarxismo/site#107):** `GitHubPublisherClient.enableAutoMerge(prNumber, mergeMethod = 'SQUASH')` (`apps/api/src/git/github-app.ts`) obtém o `node_id` do PR por REST (`GET /repos/{owner}/{repo}/pulls/{n}`) e dispara a mutation GraphQL `enablePullRequestAutoMerge(input: {pullRequestId, mergeMethod: SQUASH})`; **nunca lança** — HTTP ≠ 2xx, `errors[]` do GraphQL (ex.: `allow_auto_merge=false` no repo, o kill-switch global), PR sem `node_id` ou erro de rede viram `{ enabled: false, reason }` (reason truncado, sem token). O publish de conteúdo (`apps/api/src/routes/publish.ts`) chama o método **1×** logo após `createPullRequest` (inclusive quando o PR é reutilizado), em `try/catch` próprio: sucesso loga `publish.auto_merge_armed` (`info`), falha loga `publish.auto_merge_failed` (`warn` com o `reason`) e o publish **segue** 200/`published: true` com `prStatus: open` (resposta inalterada). As rotas `webmaster-*.ts` (PR de `src/data/*.ts` = código) **não** chamam `enableAutoMerge` (R11). Testes: `apps/api/tests/github-app.test.ts` (mutation/variáveis, `errors[]`, HTTP 5xx, PR 404, sem `node_id`, erro de rede, `createPullRequest` sem `/graphql`) e `apps/api/tests/publish-automerge.test.ts` (chamada 1× após o PR, PR reutilizado, `enabled:false` e throw não derrubam o publish, nenhuma rota webmaster arma, guard estático). Runbook: `docs/runbooks/github-app.md` §5.1 (pré-requisito `allow_auto_merge=true` em `estudemarxismo/site` e como desligar). O stub E2E (`apps/api/src/git/e2e-mock-github.ts`) implementa o novo método do contrato.
+
 ## [0.15.1] - 2026-12-25
 
 ### Alterado

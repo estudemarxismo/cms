@@ -112,6 +112,54 @@ async function stageImageVariants(
   }
 }
 
+/**
+ * Arma o auto-merge (squash) do PR recém-aberto/reutilizado pelo publish de conteúdo.
+ *
+ * **Nunca lança e nunca altera a resposta do publish.** `enableAutoMerge` já é
+ * não-fatal por contrato (`{ enabled, reason }`); este helper isola o `try/catch`
+ * (um cliente fora do contrato não derruba o publish) e registra
+ * `publish.auto_merge_armed` (`info`) ou `publish.auto_merge_failed` (`warn` com o
+ * `reason`, que o cliente trunca e nunca traz token).
+ *
+ * @param options.githubClient Cliente GitHub do publicador.
+ * @param options.logger Logger raiz (ausente → silencioso).
+ * @param options.prNumber Número do PR (novo ou reutilizado).
+ * @param options.draftSlug Slug do rascunho (contexto do log).
+ * @returns `true` quando o auto-merge foi armado; `false` em qualquer falha.
+ * @example
+ * ```ts
+ * await armAutoMerge({ githubClient, logger, prNumber: pr.number, draftSlug: 'mais-valia' });
+ * ```
+ */
+async function armAutoMerge(options: {
+  githubClient: GitHubPublisherClient;
+  logger?: Logger;
+  prNumber: number;
+  draftSlug: string;
+}): Promise<boolean> {
+  const { githubClient, logger, prNumber, draftSlug } = options;
+  try {
+    const result = await githubClient.enableAutoMerge(prNumber, 'SQUASH');
+    if (result.enabled) {
+      logger?.info('publish.auto_merge_armed', { prNumber, draftSlug, mergeMethod: 'SQUASH' });
+      return true;
+    }
+    logger?.warn('publish.auto_merge_failed', {
+      prNumber,
+      draftSlug,
+      reason: result.reason ?? 'motivo não informado',
+    });
+    return false;
+  } catch (error) {
+    logger?.warn('publish.auto_merge_failed', {
+      prNumber,
+      draftSlug,
+      reason: error instanceof Error ? error.message : String(error),
+    });
+    return false;
+  }
+}
+
 /** Registro de rascunho resolvido (conteúdo ou página), não nulo. */
 type DraftRecord = NonNullable<Awaited<ReturnType<typeof findDraftRecordById>>>;
 
@@ -1175,6 +1223,16 @@ export function createPublishRouter(options: PublishRouterOptions) {
           rmSync(variantStagingDir, { recursive: true, force: true });
         }
       }
+
+      // Auto-merge (squash) do PR de conteúdo (ADR-0020 §2.6 / spec `pipeline-conteudo`
+      // §7.2, site#107): armado logo após abrir/reusar o PR, **não-fatal** — falha vira
+      // `warn` e o publish segue (resposta e `prStatus` inalterados).
+      await armAutoMerge({
+        githubClient,
+        logger: options.logger,
+        prNumber: pr.number,
+        draftSlug: record.draft.slug,
+      });
 
       // Etapa 0.3 (#38) + Errata 2 (ADR-0010): o bookkeeping é gravado em UMA transação
       // (que reavalia a versão como 1ª instrução). `commitPublishBookkeeping` devolve a
