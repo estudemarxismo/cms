@@ -79,6 +79,7 @@
 | a9-fraunces-woff2 (PR #209) | APROVADO | 1 | aa54cbf..49ccd7e | 25/12/2026 |
 | a10-revision-events-index (PR #211) | APROVADO | 1 | aa54cbf..e4eeb7c | 25/12/2026 |
 | a13-role-labels (PR #215) | APROVADO | 1 | aa54cbf..7177df8 | 25/12/2026 |
+| followups-consolidado (PR #226) | APROVADO | 1 | 9507eb5..a2e2f725 | 25/12/2026 |
 
 ## Referências
 
