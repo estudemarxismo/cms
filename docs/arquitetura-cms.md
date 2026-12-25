@@ -980,26 +980,32 @@ autenticação), registrado ao lado de `/api/health` (`apps/api/src/routes/maint
   login, o `fetch` da página recebe a página HTML (não o JSON) e o redirect **nunca** acontece.
   Enquanto o host `central.estudemarxismo.com.br` exigir Access em `/api/*`, o gate fica inerte.
 
-#### Modo manutenção — UI na Área do Webmaster (`apps/web`)
+#### Modo manutenção — toggle na sidebar (`apps/web`)
 
-O painel **"Modo manutenção do site"** (`apps/web/src/components/WebmasterMaintenancePanel.tsx`)
-vive na **Área do Webmaster** (`App.tsx`, seção `webmaster`) e só é renderizado para
+O controle **"Modo manutenção do site"** vive no **pé da sidebar** (`SidebarMaintenanceToggle`,
+`apps/web/src/components/shell/SidebarMaintenanceToggle.tsx:106`) — movido da **Área do Webmaster**
+no redesign do shell (`#198`, ADR-0019), substituindo o antigo `WebmasterMaintenancePanel` (arquivo
+removido). É montado por `React.lazy` (`App.tsx:92-96`) dentro de um `Suspense` no slot
+`maintenanceSlot` da `AppSidebar` (`App.tsx:1026-1031`, `:1054-1059`) e só é renderizado para
 `permissions.canManageWebmaster` (defesa em profundidade — o `POST` já é webmaster-only no
-backend). Ele:
+backend); com `canManage=false` nada é buscado nem renderizado (`SidebarMaintenanceToggle.tsx:152-157`). Ele:
 
-- exibe o **estado real** lido de `GET /api/webmaster/maintenance`: **"ATIVO"** (destaque
-  vermelho/âmbar + `ShieldAlert`) vs. **"inativo"** (`ShieldCheck`), e **"não configurado"**
-  quando `configured:false` — com a instrução das envs `CLOUDFLARE_*` e **sem** quebrar a tela;
-- aplica a mudança **somente após confirmação inline** (`InlineConfirm` banner), avisando que
-  todo o portal público passará a redirecionar para `/manutencao`;
+- exibe o **estado real** lido de `GET /api/webmaster/maintenance`: **"Em manutenção"** (ponto
+  âmbar) vs. **"Site no ar"** (ponto verde), **"Verificando…"** enquanto lê, e **"Indisponível"**
+  quando o `GET` falha ou `configured:false` — com o `hint` das envs `CLOUDFLARE_*`, o
+  `detalhe da Cloudflare` (`502`) e o botão **"Tentar de novo"**, sem travar a navegação;
+- aplica a mudança **somente após confirmação inline** (`InlineConfirm` em `layout="banner"`),
+  avisando que todo o portal público passará a redirecionar para `/manutencao`;
 - **relê** o `GET` após o `POST` do toggle (nunca assume o estado otimista: a fonte de verdade é
-  a regra na Cloudflare) e dá feedback por `Toast` + banner persistente acionável em `503
-  MAINTENANCE_NOT_CONFIGURED` (com o `hint`) e `502 CLOUDFLARE_API_ERROR`.
+  a regra na Cloudflare) e só então anuncia o sucesso por `Toast`; `503
+  MAINTENANCE_NOT_CONFIGURED` (com o `hint`) e `502 CLOUDFLARE_API_ERROR` (com o detalhe
+  redigido + `cfCode`) viram estado `Indisponível` persistente + toast de erro.
+- O deep-link legado `?wm=maintenance` abre o Webmaster na aba `header` e foca o toggle (D2).
 
 Métodos do cliente tipado: `cmsApi.getMaintenance()` / `cmsApi.toggleMaintenance(enabled)` em
 `apps/web/src/lib/api.ts`. Testes RTL em
-`apps/web/tests/webmaster-maintenance.test.tsx` (RBAC, estado real, confirmação cancelável,
-503 sem quebrar).
+`apps/web/tests/sidebar-maintenance.test.tsx` (RBAC, confirmação obrigatória, estado real,
+503/502 sem quebrar).
 
 #### CRUD + workflow da estrutura do site (Issue #51 / ADR-0012)
 

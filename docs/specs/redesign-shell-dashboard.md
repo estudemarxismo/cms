@@ -1,6 +1,6 @@
 ---
 feature: redesign-shell-dashboard
-status: aprovado
+status: implementado
 area: frontend
 risco_provisorio: baixo
 risco_efetivo: baixo
@@ -251,3 +251,4 @@ stateDiagram-v2
 | 24/12/2026 | draft | Spec criada após aprovação do protótipo no FigCraft (12 comentários resolvidos) | `#198`, `adr-0019` |
 | 24/12/2026 | draft | Revisão do `@arq` para o GATE 1: evidências `path:line` conferidas contra a `main` (`1eb6231`), STRIDE §5 completo (6 linhas), `risco_efetivo: baixo` (triagem 5×false), `?view=` removido do endpoint (P3), `recentActivity` restrita a `revision_events` (P4), códigos 401/403/503 reais do `authMiddleware`, casos B8–B10 e critérios de aceite por arquivo de teste real | `#198`, `adr-0019` |
 | 26/12/2026 | aprovado | GATE 1 aprovado pelo PO — aprovado ⭐; P1 → D8 antes (issue `#200`), P2/D1/D2 adotadas, P3/P4 ratificadas, U2/U3/U4/U8/R1/R4 decididas | `#198`, PR `#199`, `66f05c6` |
+| 25/12/2026 | implementado | GATE 2 — merge `2c03950` (PR #206); revisão rodada 2 `APROVADO` (PR #207, `eaf83d5`) | `#198` |

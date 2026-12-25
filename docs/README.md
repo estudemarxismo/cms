@@ -76,7 +76,7 @@ Toda **decisão global** de arquitetura, modelagem de dados, UX/UI ou padrão de
 | [adr/adr-0016-copyright-mia.md](./adr/adr-0016-copyright-mia.md) | ADR-0016 — Copyright auditável: `fonte_origem` canônica (`mia`/`autoral`/`outro`), `obra_terceiros`, revisão de direitos com responsável e data e regras no `shared` (bloqueio no publish) (**Proposto**, 20/12/2026; ref. #52). |
 | [adr/adr-0017-revisao-editorial-thread-diff.md](./adr/adr-0017-revisao-editorial-thread-diff.md) | ADR-0017 — Revisão editorial no CMS: thread de comentários com resolução, diff server-side rascunho × publicado (campo e linha) e `prStatus`/`ciStatus` no rascunho (**Proposto**, 20/12/2026; ref. #15 — BE entregue, FE pendente). |
 | [adr/adr-0018-release-shared-tag-no-sha-revisado.md](./adr/adr-0018-release-shared-tag-no-sha-revisado.md) | ADR-0018 — Release do `@estudemarxismo/shared`: tag anotada no SHA aprovado da `main` (nunca em branch), tag imutável, ledger `RELEASES.md` e publish só pelo `release.yml` (não supersede o ADR-0001) (**Proposto**, 20/12/2026; ref. #85). |
-| [adr/adr-0019-redesign-shell-sidebar-dashboard.md](./adr/adr-0019-redesign-shell-sidebar-dashboard.md) | ADR-0019 — Redesign do shell do CMS: barra lateral colapsável, Home dashboard (híbrido A+C, sem Favoritos), fonte `Archivo`, toggle de manutenção na sidebar e limpeza de jargão técnico (**Proposto**, 24/12/2026; ref. `#198`). |
+| [adr/adr-0019-redesign-shell-sidebar-dashboard.md](./adr/adr-0019-redesign-shell-sidebar-dashboard.md) | ADR-0019 — Redesign do shell do CMS: barra lateral colapsável, Home dashboard (híbrido A+C, sem Favoritos), fonte `Archivo`, toggle de manutenção na sidebar e limpeza de jargão técnico (**Aceito**, 26/12/2026; ref. `#198`). |
 
 ## Metodologia v2 — artefatos por etapa (specs · UX · reviews)
 
@@ -118,7 +118,7 @@ O histórico curado do CMS vive em [`../CHANGELOG.md`](../CHANGELOG.md), no form
 
 - **Fonte única da verdade:** os campos `version` de [`package.json`](../package.json) (raiz),
   [`apps/api/package.json`](../apps/api/package.json) e [`apps/web/package.json`](../apps/web/package.json)
-  são mantidos **alinhados** (hoje **`0.14.0`**), em sincronia com o `package-lock.json`. O `version`
+  são mantidos **alinhados** (hoje **`0.15.0`**), em sincronia com o `package-lock.json`. O `version`
   do lock acompanha os manifests (`npm version <tipo> --no-git-tag-version` atualiza os três
   `package.json` **e** o lock; se o npm reescrever flags `peer`/`dev` alheias ao nosso diff, edite só
   as linhas de `version` à mão para manter o lock limpo).

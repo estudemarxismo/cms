@@ -3,9 +3,10 @@ documento: design-system
 escopo: "apps/web — CMS editorial (estudemarxismo/cms)"
 status: vigente
 decisao_d8: "implementada (paleta v2.3.0 do site) — issue #200, PR #202, commit 0e3f8cc, v0.14.0 (24/12/2026)"
+redesign_shell: "implementado (shell com sidebar + Home dashboard) — issue #198, PR #206, commit 2c03950, v0.15.0 (25/12/2026)"
 fonte_da_verdade: apps/web/src/index.css
 data: 20/12/2026
-atualizado: 24/12/2026
+atualizado: 25/12/2026
 mantido_por: "@ui-ux"
 ---
 
@@ -137,17 +138,19 @@ gera as classes `font-*`; o `body` aplica `--font-sans` (`index.css:43-48`).
 
 | Variável | Família (com fallback real) | Papel | Onde é usada | Ref |
 | :--- | :--- | :--- | :--- | :--- |
-| `--font-display` | `"Fraunces", Georgia, Cambria, serif` | Títulos de tela (`h2` de seção), nome de documento | `App.tsx:1330` (`font-display text-2xl`), `:1548` | `index.css:5` |
+| `--font-display` | `"Archivo", ui-sans-serif, system-ui, sans-serif` | Títulos de tela (`h2` de seção), nome de documento | `App.tsx:1269` (`font-display text-2xl`), `:1296` | `index.css:5` |
 | `--font-serif` | `"Source Serif 4", Georgia, Cambria, "Times New Roman", serif` | **Conteúdo editorial** (corpo do texto, preview, editor rico) | `.cms-richtext-content` (`index.css:415`), `MdxPreview` | `index.css:6` |
 | `--font-sans` | `"IBM Plex Sans", ui-sans-serif, system-ui, -apple-system, sans-serif` | **Interface** (labels, botões, tabelas, mensagens) | `body` (`index.css:44`) | `index.css:7` |
 | `--font-mono` | `"IBM Plex Mono", ui-monospace, SFMono-Regular, Menlo, monospace` | Dados técnicos: SHA, versão, contador de tempo, caminho de arquivo | `AppVersionFooter`, `PublishProgressBanner` (`SiteCatalogFeedback.tsx:445`) | `index.css:8` |
+
+> `--font-display` é **`Archivo`** desde a #198 (U4) — o mesmo WOFF2 OFL do portal v2.3.0, self-hosted (subset `latin`, `wght` 400–900, `wdth` 62–125%, `apps/web/src/fonts.css:3-14`), no lugar de `Fraunces`; zero chamada externa.
 
 ### Regras de uso
 
 1. **Serif é conteúdo, sans é controle.** Texto que o escritor escreve (e o leitor lê) usa `font-serif`;
    tudo que é chrome (label, botão, filtro, aviso) usa `font-sans`. Não misture dentro do mesmo bloco.
 2. **Nunca use `font-display` em `h3`/label** — display é hierarquia de tela, não de seção; repetir
-   Fraunces em tudo achata a hierarquia e aumenta a carga visual.
+   Archivo em tudo achata a hierarquia e aumenta a carga visual.
 3. **Mono só para dado verificável** (SHA, versão, `m:ss`, tamanho de arquivo). Mono em prosa reduz
    legibilidade e é reservado para "isto é um valor exato".
 4. **Sem `font-size` abaixo de 12px** (`text-xs`) para texto informativo; `10px` existe apenas em
@@ -254,13 +257,13 @@ Exportados pelo barrel `forms/index.ts` (o que o `AGENTS.md` §3.2 torna obrigat
 | **`ToastProvider`** | Fila de toast (máx. 4), `role="region"` + live region `polite`, pausa no hover/foco, erro dura 6,5s / sucesso 5s | Success/Error | `ToastProvider.tsx:99`, `:114`, `:138-143` |
 | **`useFocusTrap`** | Prende `Tab`/`Shift+Tab` em diálogo e devolve foco ao gatilho | — | `lib/focus-trap.ts` (contrato em `../padroes-componentes-e-decisoes.md` §2.6) |
 | **`DraftHistoryTimeline`** | Diálogo do histórico: `role="dialog"` + `aria-modal` + focus trap + `Esc` | Empty · Error | `DraftHistoryTimeline.tsx:130`, `:159`, `:175-177`, `:258`, `:263` |
-| **`AppVersionFooter`** | Rodapé com `v<semver> · <sha> · <data>` (mono); `shrink-0` no fluxo | — | `AppVersionFooter.tsx`, `../padroes-componentes-e-decisoes.md` §5 |
+| **`AppVersionFooter`** | Rodapé da sidebar (desde a #198; era o último filho do shell) com status textual (`Sistema no ar` / `Sistema indisponível` / `Verificando sistema…`) + `v<semver>` e tooltip `Versão · commit · data` | Status (`data-testid="api-status"`) | `AppVersionFooter.tsx:60`, `:82-85`, `:104`, `:127`; `../padroes-componentes-e-decisoes.md` §5 |
 
 **Regra de ouro do feedback** (`../padroes-componentes-e-decisoes.md` §2.7, ADR-0009): sucesso =
 banner **transitório** com o número real; erro = banner **persistente** com ação; operação em andamento =
 botão `disabled` + `aria-busy` + spinner inline. Nunca `%` falso: o publish é um `POST` único.
 
-### 5.3 Editores e painéis
+### 5.3 Editores, painéis e shell
 
 | Componente | Papel | Estados | Ref |
 | :--- | :--- | :--- | :--- |
@@ -275,7 +278,13 @@ botão `disabled` + `aria-busy` + spinner inline. Nunca `%` falso: o publish é 
 | **`WebmasterFaqPanel`** | Grupos + perguntas (âncora, eyebrow, link opcional) | `loading`/`ready`/`error` · **Empty** (`:327`) | `WebmasterFaqPanel.tsx:45`, `:227-230`, `:327` |
 | **`WebmasterFooterPanel`** | Colunas do rodapé + textos institucionais + preview + publish | `loading` só na 1ª carga (`:275`) · Error (validação) | `WebmasterFooterPanel.tsx:82`, `:275-278`, `:423` |
 | **`WebmasterNavigationPanel`** | Menus/cabeçalho + CTA + preview + publish | `loading` só na 1ª carga (`:204`) · Error (link inválido) | `WebmasterNavigationPanel.tsx:37`, `:204-207`, `:350` |
-| **`WebmasterMaintenancePanel`** | Toggle de manutenção com `role="switch"` + confirmação inline + releitura do estado real | `loading` · Error (502/503) · Success (toast) | `WebmasterMaintenancePanel.tsx:237-251`, `:319` |
+| **`AppSidebar`** | Sidebar do shell (256px expandida / 64px trilho) com grupos `CONTEÚDO`/`PUBLICAÇÃO`/`SITE`/`ADMINISTRAÇÃO` (`role="group"` + `aria-label`), item ativo com `aria-current="page"`, badge só com contagem > 0 e rodapé de versão/usuário | Loading (badge em `animate-pulse`) · Read-only (item ativo perde `aria-current` com editor aberto) | `shell/AppSidebar.tsx:121`, `:204-269`, `:246-260`, `:282-320` |
+| **`AppTopbar`** | Barra superior (56px): `☰` móvel (`aria-expanded`), trilha `<nav aria-label="Trilha de navegação">`, busca rápida (`role="search"`, `Enter` aplica) e o botão único `+ Novo Conteúdo` | — | `shell/AppTopbar.tsx:60`, `:76`, `:112-141`, `:143-153` |
+| **`SidebarMaintenanceToggle`** | Toggle de manutenção no pé da sidebar (`role="switch"` + `aria-checked` + `aria-describedby`, `InlineConfirm` em banner antes do `POST`, releitura do `GET` antes do toast) | `loading` (`Verificando…`) · Error (`Indisponível` + `Tentar de novo`) · Success (status `Site no ar`/`Em manutenção` + toast) | `shell/SidebarMaintenanceToggle.tsx:106`, `:211-218`, `:219-272`, `:287-306`, `:310-329` |
+| **`DashboardHome`** | Home pós-login (lazy): saudação, lente `Revisor \| Webmaster` (só `webmaster`, client-side), 4 KPIs, fila `Precisa de você`, `Acesso rápido`, `Meus rascunhos recentes` e `Atividade recente` (só `revision_events`) | `loading` (skeleton `aria-busy`) · Empty (fila/rascunhos/atividade) · Error (`role="alert"` + `Tentar de novo`) | `dashboard/DashboardHome.tsx:259`, `:299`, `:331-339`, `:400-420`, `:516`, `:592` |
+| **`IconActionButton`** | Botão-ícone minimalista com tooltip acessível: `aria-label` idêntico ao tooltip (WCAG 2.5.3), `Esc` dispensa o tooltip | — | `ui/IconActionButton.tsx:72`, `:94-104`, `:106-115`, `:133-142` |
+
+> `WebmasterMaintenancePanel` — o toggle de manutenção que vivia na **Área do Webmaster** (abas da `#153`) — foi **removido** na `#198` (PR #206, squash `2c03950`; ADR-0019): a aba `Modo manutenção` saiu do `tablist` do `WebmasterTabs` (hoje 4 abas estruturais: `header`, `footer`, `categories`, `faq`) e o controle passou ao `SidebarMaintenanceToggle`, no pé da sidebar (só `canManageWebmaster`); `?wm=maintenance` abre `header` e foca o toggle.
 
 ### 5.4 Matriz de estados consolidada
 
@@ -300,9 +309,13 @@ Célula vazia = **o componente não declara esse estado** — se a tela dele pre
 | `WebmasterFaqPanel` | "Carregando o FAQ…" (`:230`) | "Nenhum grupo com perguntas ainda." (`:327`) | banner + retry | toast | `canManage=false` |
 | `WebmasterFooterPanel` | "Carregando o rodapé…" (`:278`) | **ausente** (gap P1) | validação + banner | toast de publish | `canManage=false` |
 | `WebmasterNavigationPanel` | "Carregando o cabeçalho…" (`:207`) | **ausente** (gap P1) | 400 `NAVIGATION_VALIDATION_ERROR` na UI | toast | `canManage=false` |
-| `WebmasterMaintenancePanel` | "Carregando…" (`:319`) | — | 502/503 com `hint` do backend | toast + releitura | `canManage=false` |
+| `SidebarMaintenanceToggle` | “Verificando…” (`:211-218`, bloco com `aria-busy` `:202`) | — (`configured:false` e falha do `GET` caem em `Indisponível`, `:134-139`) | `Indisponível` + `hint` das envs e `Detalhe da Cloudflare` (502) + `Tentar de novo` (`:219-272`); falha do `POST` ⇒ toast + `Indisponível` (`:185-189`) | status `● Site no ar` / `● Em manutenção` relido do `GET` (`:275-286`) + toast (`:179-184`) | `canManage=false` ⇒ nada renderizado nem buscado (`:152-157`) |
+| `AppSidebar` | badge em `animate-pulse` até o resumo chegar (`:246-251`) | — | — | — | editor aberto ⇒ item ativo sem `aria-current` (`:224-232`); trilho 64px só com ícone + `aria-label` (`:233`) |
+| `AppTopbar` | — | — | — | — | busca (`role="search"`) oculta em `< 768px` (`:112-115`); `+ Novo Conteúdo` mostra só `Novo` em `< 640px` (`:151-152`) |
+| `DashboardHome` | skeleton dos blocos (`home-loading`, `aria-busy`, `motion-reduce`, `:207-230`) | fila vazia (`home-action-empty`, `:420`), rascunhos (`home-recent-drafts-empty`, `:516`), atividade (`home-activity-empty`, `:592`) | `role="alert"` + `Tentar de novo` (`home-error` `:331-339`) | KPIs/fila/rascunhos/atividade (`:299`) + `Ver PR` quando `prUrl` existe (`:440-447`) | lente `Revisor ↔ Webmaster` só para `webmaster` (`:314-328`); item `pr_open` sem URL não renderiza link |
+| `IconActionButton` | — | — | — | — | `disabled` no botão / `aria-disabled` no link (`:123`, `:135`); tooltip em hover/`:focus-visible`, `Esc` dispensa (`:58-62`, `:86-92`) |
 | `UsersView` | — | **ausente** (gap P1) | inline | toast | — |
-| Lista de rascunhos (`App.tsx`) | texto "Carregando rascunhos..." (`:1520`) — **sem skeleton** (gap P2) | "Nenhum rascunho encontrado para os filtros atuais." + CTA textual (`:1524-1530`) | banner de publish + toast | banner transitório | `pr_open` → "Visualizar" |
+| Lista de rascunhos (`App.tsx`) | skeleton de 4 linhas (`animate-pulse` + `motion-reduce:animate-none`, `data-testid="drafts-loading"`) (`:1476-1485`) | "Nenhum rascunho encontrado para os filtros atuais." + botão `Limpar filtros` (`:1486-1505`) | banner de publish + toast | banner transitório | `pr_open` → "Visualizar" |
 | Lista do acervo (`SiteCatalogView`) | `CatalogLoadingSkeleton` | "Nenhum item publicado encontrado para os filtros selecionados." (`:468`) | `SyncErrorBanner` | `SyncSuccessBanner` | — |
 | `FilesView` | — | "Nenhum arquivo encontrado nesta categoria." (`:337`) | inline | toast | — |
 
@@ -390,6 +403,7 @@ exige isso no PR).
 | `FilterBar` contador | — | `polite` | filtro aplicado | `FilterBar.tsx:42` |
 | `FormField` contador de caracteres | — | `polite` | limite próximo | `FormField.tsx:131` |
 | Reordenação de lista (`StructureEditor`, painéis) | `status` | `polite` | move ↑/↓ | `../padroes-componentes-e-decisoes.md` §1 |
+| `DashboardHome` (erro do resumo) | `alert` | implícito | falha do `GET /api/dashboard/summary` | `dashboard/DashboardHome.tsx:331-339` |
 
 **Regra:** um anúncio por evento. Não anuncie o mesmo erro em banner + toast + `alert` simultaneamente.
 
@@ -400,6 +414,8 @@ exige isso no PR).
 | `Tab` / `Shift+Tab` | global | ciclo normal; preso dentro de diálogo |
 | `Enter` / `Espaço` | elementos não nativos (`ConnectionsGraph`) | ativa o nó (checa `isComposing`) |
 | `Ctrl+Enter` (`Cmd+Enter`) | editor | salvar (equivalente ao botão) |
+| `Ctrl+B` (`Cmd+B`) | global, **fora de campo editável** | colapsa/expande a sidebar; ignorado em `input`/`textarea`/`contenteditable` (não briga com o negrito do TipTap) — `App.tsx:419-435` |
+| `Ctrl+\\` (`Cmd+\\`) | global | colapsa/expande a sidebar em qualquer contexto — `App.tsx:419-435` |
 | `Esc` | global | cadeia da §6.1 |
 | `↑`/`↓` | autocomplete | navega opções |
 | `Backspace` | `TagAutocompleteField` com input vazio | **não** remove chip |
@@ -415,14 +431,12 @@ exige isso no PR).
 
 | Item | Estado | Ref |
 | :--- | :--- | :--- |
-| axe em jsdom | tags **WCAG 2.1** (`wcag2a`, `wcag2aa`, `wcag21a`, `wcag21aa`) | `apps/web/tests/helpers/a11y.ts:16-20` |
-| axe `color-contrast` | **desligado** no jsdom (sem layout/pintura) | `tests/helpers/a11y.ts:27-31` |
-| axe em navegador real (e2e) | só **login + listagem** | `e2e/editorial-flow.spec.ts:311,327` |
-| Cobertura de telas | preview 3 temas, estúdio, painel, drawer (`tests/a11y.test.tsx:123`, `a11y-keyboard.test.tsx:77`) | — |
+| axe em jsdom | tags **WCAG 2.1 A/AA + WCAG 2.2 AA** (`wcag2a`, `wcag2aa`, `wcag21a`, `wcag21aa`, `wcag22aa`) | `apps/web/tests/helpers/a11y.ts:19-22` |
+| axe `color-contrast` | **desligado** no jsdom (sem layout/pintura) | `tests/helpers/a11y.ts:34-36` |
+| axe em navegador real (e2e) | **login**, **listagem de rascunhos**, **Área do Webmaster** (4 abas), `ValidationSummary` (2.5.8), **Home** (sidebar 256↔64px + drawer móvel) e **editor** (sidebar 64px, `Preview` OFF/ON) — tag `wcag22aa` + prova de que `target-size` rodou (`passes`) | `e2e/editorial-flow.spec.ts:381`, `:397`, `:417`, `:470`, `:532`, `:576` (`expectNoBlockingViolations` `:117-142`) |
+| Cobertura de telas (jsdom) | preview 3 temas, estúdio, painel, drawer; **Home** (expandida/colapsada), drawer móvel e botões-ícone (`IconActionButton`); abas do Webmaster; workspace de Revisão; editores estruturados (trilha, glossário, timeline) | `tests/a11y.test.tsx:129`, `:166`, `:207`, `:229`, `:373`, `:384`, `:398`, `:416`; `a11y-keyboard.test.tsx:251`, `:278`; `webmaster-tabs.test.tsx:525`; `review-workspace.test.tsx:490` |
 
-**Gaps P1 a fechar (com issue própria, fora do escopo deste doc):** subir as tags para WCAG **2.2**
-(`wcag22aa`) e rodar axe de contraste em Webmaster / Revisão / Equipe — hoje essas telas não têm
-verificação de contraste automatizada.
+**Gaps P1 a fechar (com issue própria, fora do escopo deste doc):** o jsdom não mede pixels — contraste e `2.5.8` (alvo ≥ 24 px) só têm evidência no e2e em Chromium e na verificação manual registrada em `docs/arquitetura-cms.md` (2.4.11, 2.5.7, 2.5.8, 3.2.6, 3.3.7 e 3.3.8); Acervo, Arquivos e Equipe seguem sem auditoria `axe` automatizada.
 
 ### 7.6 Critérios AA que todo componente novo deve declarar
 
@@ -575,7 +589,7 @@ ou o uso de `--on-accent` sumir; `ConnectionsGraph` sem tokens; itens 1, 6–10 
 | P-1 | **Resolvida** no D8 (`#200`, `0e3f8cc`, `v0.14.0`): paleta v2.3.0 implementada (§8.4 itens 1–12 e 14) | — | — | §8.4 |
 | P-2 | Sem tokens semânticos de estado completos (§1.5) — só `--state-error*` (item 7 do §8.4) | P1 | `@dev` + este doc | `index.css:35-37` |
 | P-3 | Empty state ausente: `UsersView`, `Webmaster{Categories,Footer,Navigation}Panel` | P1 | `@ui-ux` (doc) → `@dev` | §5.4 |
-| P-4 | Loading da lista de rascunhos é texto solto, sem skeleton (`App.tsx:1520`) | P2 | `@dev` | §5.4 |
-| P-5 | axe do CMS em WCAG **2.1**, `color-contrast` só em e2e de 2 telas | P1 | `@dev`/`@sec` | §7.5 |
+| P-4 | **Resolvida** na #198 (`2c03950`): lista de rascunhos com skeleton (`App.tsx:1476-1485`) e vazio com `Limpar filtros` (`:1486-1505`) | — | — | §5.4 |
+| P-5 | **Resolvida** na #198 (`2c03950`): axe em jsdom com `wcag22aa` (`a11y.ts:19-22`), e2e em 6 estados (login, Rascunhos, Webmaster 4 abas, `ValidationSummary`, Home/sidebar/drawer, editor) exigindo `target-size` em `passes` (`e2e/editorial-flow.spec.ts:117-142`); `color-contrast` segue só no e2e/manual (jsdom não pinta) e Acervo/Arquivos/Equipe ainda não têm audit `axe` | P1 | `@dev`/`@sec` | §7.5 |
 | P-6 | Sem tratamento de `forced-colors` | P2 | `@dev` | §7.4 |
 | P-7 | **Resolvida** no D8: `text-white` 25× → 0 e hex de marca em tokens (§8.4 itens 11-12) | — | — | §8.4 |
