@@ -29,7 +29,6 @@ import {
   type Draft,
   type EditorialStatus,
   type MeResponse,
-  type UserRole,
 } from '@estudemarxismo/shared';
 import { DeferredBoundary } from './components/DeferredBoundary.js';
 import { AppSidebar, type SidebarNavEntry } from './components/shell/AppSidebar.js';
@@ -46,6 +45,7 @@ import { useWebmasterDeepLink } from './components/useWebmasterDeepLink.js';
 import { PublishFeedbackBanner, PublishProgressBanner } from './components/SiteCatalogFeedback.js';
 import { ApiError, DRAFTS_PAGE_SIZE, cmsApi, describePublishError, onAuthFailure, resolvePublishExpectedVersion, type DashboardSummaryResponse, type DraftListItem } from './lib/api.js';
 import { useFocusTrap } from './lib/focus-trap.js';
+import { roleLabel } from './lib/role-labels.js';
 import { readSidebarCollapsed, writeSidebarCollapsed } from './lib/shell-preferences.js';
 import {
   STATUS_BADGE_STYLES,
@@ -157,12 +157,6 @@ const CONTENT_LABELS: Record<ContentType, string> = {
 
 // Issue #15 — os mapas de rótulo/cor do status editorial saíram para
 // `lib/editorial-status.ts` (fonte única usada pela listagem e pela revisão).
-
-const ROLE_DISPLAY: Record<UserRole, string> = {
-  escritor: 'Escritor',
-  revisor: 'Editor',
-  webmaster: 'Webmaster',
-};
 
 function formatListDate(iso: string | null | undefined): string {
   if (!iso) return '—';
@@ -551,7 +545,7 @@ function AppShell() {
       setActiveSection('home');
       setStatusFilter('all');
       notify({
-        message: `Sessão iniciada como ${nextSession.user.name} (${ROLE_DISPLAY[nextSession.user.role]}).`,
+        message: `Sessão iniciada como ${nextSession.user.name} (${roleLabel(nextSession.user.role)}).`,
         tone: 'success',
       });
     } catch (err) {

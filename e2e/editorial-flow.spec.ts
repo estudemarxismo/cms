@@ -112,21 +112,16 @@ async function loginAsWebmaster(page: Page): Promise<void> {
 /**
  * Auditoria axe-core (WCAG 2.2 AA) em navegador real: zero violações
  * sérias/críticas e prova de que `target-size` (`wcag22aa`) realmente rodou.
- * `exclude` só deve ser usado para defeito pré-existente rastreado em card.
+ * Sem exclusões: qualquer nó da página entra na medição (inclusive contraste).
  */
-async function expectNoBlockingViolations(
-  page: Page,
-  state: string,
-  options: { exclude?: string } = {},
-): Promise<void> {
-  let builder = new AxeBuilder({ page }).withTags([
+async function expectNoBlockingViolations(page: Page, state: string): Promise<void> {
+  const builder = new AxeBuilder({ page }).withTags([
     'wcag2a',
     'wcag2aa',
     'wcag21a',
     'wcag21aa',
     'wcag22aa',
   ]);
-  if (options.exclude) builder = builder.exclude(options.exclude);
   const results = await builder.analyze();
   const blocking = results.violations.filter(
     (violation) => violation.impact === 'serious' || violation.impact === 'critical',
@@ -139,6 +134,48 @@ async function expectNoBlockingViolations(
     results.passes.map((rule) => rule.id),
     `A regra target-size (wcag22aa) não rodou em "${state}" — auditoria sem poder de detecção.`,
   ).toContain('target-size');
+}
+
+/**
+ * Mede no Chromium a razão de contraste WCAG 2.x do texto `text` contra o
+ * primeiro fundo opaco acima dele, compondo a `opacity` acumulada dos
+ * ancestrais na cor de frente (é o mecanismo do achado A8: `opacity-60` no
+ * rótulo levava `--ink-muted` de 5,52:1 para 2,47:1).
+ */
+async function measureTextContrast(
+  page: Page,
+  text: string,
+): Promise<{ ratio: number; fg: string; bg: string; opacity: number }> {
+  return page.getByText(text, { exact: true }).evaluate((el) => {
+    const channels = (value: string): number[] => (value.match(/[\d.]+/g) ?? []).map(Number);
+    const luminance = (rgb: number[]): number => {
+      const [r, g, b] = rgb.map((c) => {
+        const s = c / 255;
+        return s <= 0.03928 ? s / 12.92 : ((s + 0.055) / 1.055) ** 2.4;
+      });
+      return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+    };
+    let background: number[] | null = null;
+    let opacity = 1;
+    for (let node: Element | null = el; node; node = node.parentElement) {
+      const style = getComputedStyle(node);
+      opacity *= Number(style.opacity);
+      if (!background) {
+        const [r, g, b, a = 1] = channels(style.backgroundColor);
+        if (a === 1) background = [r, g, b];
+      }
+    }
+    const bg = background ?? [255, 255, 255];
+    const [fr, fg, fb] = channels(getComputedStyle(el).color);
+    const blended = [fr, fg, fb].map((c, i) => c * opacity + bg[i] * (1 - opacity));
+    const [hi, lo] = [luminance(blended), luminance(bg)].sort((x, y) => y - x);
+    return {
+      ratio: (hi + 0.05) / (lo + 0.05),
+      fg: `rgb(${blended.map(Math.round).join(', ')})`,
+      bg: `rgb(${bg.join(', ')})`,
+      opacity: Number(opacity.toFixed(2)),
+    };
+  });
 }
 
 async function listMyDrafts(page: Page): Promise<Array<{ id: string; status: string; slug: string; title: string }>> {
@@ -596,13 +633,19 @@ test('a11y (axe-core): editor com sidebar auto-colapsada (64px), Preview OFF/ON 
   await expect(page.getByRole('textbox', { name: 'Editor rico do conteúdo' })).toBeVisible();
   await expect(page.getByTestId('mdx-preview-surface')).toBeVisible();
 
-  // Preview ligado: o único achado é o contraste 2,47:1 pré-existente do rótulo
-  // "Exibir Original" desabilitado (MdxPreview, achado A8 do review do #206, card
-  // t_055d0192 — fora do range deste PR). O exclude é desse nó específico; o resto
-  // do editor + Preview segue auditado. Remova-o quando o A8 for corrigido.
-  await expectNoBlockingViolations(page, 'Editor · Preview ligado', {
-    exclude: '.opacity-60 > span',
-  });
+  // Preview ligado: inclui o rótulo "Exibir Original" desabilitado do MdxPreview
+  // (achado A8 do review do #206, corrigido no card t_055d0192) — sem exclusão,
+  // o axe mede o contraste (color-contrast) de todo o editor + Preview.
+  await expectNoBlockingViolations(page, 'Editor · Preview ligado');
+
+  // A8 (card t_055d0192): rascunho sem bloco + Paralelo → switch desabilitado; o
+  // rótulo "Exibir Original" mede ≥ 4,5:1 no Chromium (--ink-muted cheio sobre
+  // --surface-card #fafafa = 5,52:1; com opacity-60 caía para 2,47:1).
+  const labelContrast = await measureTextContrast(page, 'Exibir Original');
+  expect(
+    labelContrast.ratio,
+    `Contraste de "Exibir Original": ${labelContrast.ratio.toFixed(2)}:1 (fg ${labelContrast.fg} sobre bg ${labelContrast.bg}, opacity ${labelContrast.opacity})`,
+  ).toBeGreaterThanOrEqual(4.5);
 
   // Preview desligado: o editor inteiro fica sem o MdxPreview e passa limpo.
   await previewToggle.click();
