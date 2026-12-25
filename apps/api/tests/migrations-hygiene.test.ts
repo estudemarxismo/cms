@@ -8,6 +8,7 @@ import { migration0004RevisionTrackStepsUniqueOrder } from '../src/db/migrations
 import { migration0005DropRolePermissions } from '../src/db/migrations/0005_drop_role_permissions.js';
 import { migration0007DropDeadUsersLastLoginAt } from '../src/db/migrations/0007_drop_dead_users_last_login_at.js';
 import { migration0008PerfIndexes } from '../src/db/migrations/0008_perf_indexes.js';
+import { migration0014RevisionEventsCreatedAtIndex } from '../src/db/migrations/0014_revision_events_created_at_index.js';
 import { ALL_MIGRATIONS, runMigrations } from '../src/db/migrations/runner.js';
 import {
   computeLegacyMigrationChecksum,
@@ -321,6 +322,41 @@ describe('Fase 4.8 (#58) — Higiene técnica do migrator', () => {
       try {
         expect(() => migration0008PerfIndexes.up(ctx.sqlite)).not.toThrow();
         expect(() => migration0008PerfIndexes.up(ctx.sqlite)).not.toThrow();
+      } finally {
+        ctx.close();
+      }
+    });
+  });
+
+  describe('migração 0014 — índice revision_events(created_at DESC) para o recentActivity (#198, A10)', () => {
+    const INDEX_NAME = 'idx_revision_events_created_at';
+
+    it('cria o índice (created_at DESC) numa base nova (aplicada pelo runner)', () => {
+      const dbPath = newTempDbPath('cms-rev-events-idx-');
+      const ctx = createDatabase(dbPath);
+      try {
+        const row = ctx.sqlite
+          .prepare("SELECT sql FROM sqlite_master WHERE type = 'index' AND name = ?")
+          .get(INDEX_NAME) as { sql: string } | undefined;
+        expect(row?.sql).toMatch(/ON revision_events\(\s*created_at DESC\s*\)/i);
+
+        const versions = (
+          ctx.sqlite.prepare('SELECT version FROM schema_migrations ORDER BY version').all() as {
+            version: string;
+          }[]
+        ).map((m) => m.version);
+        expect(versions).toContain('0014');
+      } finally {
+        ctx.close();
+      }
+    });
+
+    it('a 0014 é idempotente (re-executar não lança)', () => {
+      const dbPath = newTempDbPath('cms-rev-events-idx-idem-');
+      const ctx = createDatabase(dbPath);
+      try {
+        expect(() => migration0014RevisionEventsCreatedAtIndex.up(ctx.sqlite)).not.toThrow();
+        expect(() => migration0014RevisionEventsCreatedAtIndex.up(ctx.sqlite)).not.toThrow();
       } finally {
         ctx.close();
       }

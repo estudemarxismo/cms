@@ -87,6 +87,27 @@ aqui é a **paginação** (`limit`/`offset`, ver §5).
 | Contribuidores | `SCAN … USING INDEX uq_contributors_active_slug` | idem |
 | Templates | `SCAN content_templates` + `TEMP B-TREE` | `SCAN content_templates USING INDEX idx_content_templates_type_name` |
 
+### 3.6 Dashboard — `recentActivity` (`GET /api/dashboard/summary`, issue #198)
+
+Achado A10 do parecer `docs/reviews/redesign-shell-dashboard-review.md`: a consulta dos
+6 eventos mais recentes (`revision_events ORDER BY created_at DESC LIMIT 6`, montada em
+`buildRecentActivityQuery`) não tinha índice por `created_at` — os índices da 0001 são
+compostos por alvo (`(content_item_id|page_id|content_revision_id|page_revision_id,
+created_at DESC)`). A migração **`0014_revision_events_created_at_index`** adiciona
+`idx_revision_events_created_at` (aditivo, `IF NOT EXISTS`) em
+`revision_events(created_at DESC)`:
+
+| Escopo | ANTES | DEPOIS |
+| :--- | :--- | :--- |
+| revisor/webmaster | `SCAN revision_events` + `USE TEMP B-TREE FOR ORDER BY` | `SCAN revision_events USING INDEX idx_revision_events_created_at` |
+| escritor (`created_by = ?`) | `SEARCH content_revisions USING INDEX idx_content_revisions_author` + `SEARCH revision_events USING INDEX idx_revision_events_content_rev` + `USE TEMP B-TREE FOR ORDER BY` | idem (o recorte é o conjunto do próprio autor; o índice novo não muda o plano) |
+
+A regressão fica em `apps/api/tests/dashboard.test.ts` (`EXPLAIN QUERY PLAN` no SQL real
+do drizzle): sem o índice, o teste do plano global falha. Medido na sonda do parecer
+(50 requisições por papel; 1.000 revisões, 1.000 `content_items` [500 publicados],
+3.000 `revision_events`), o `p95` do endpoint fica em ~1–2 ms — alvo `< 80 ms`
+(spec §3.2).
+
 ## 4. Payload enxuto das listagens (Issue #70)
 
 A listagem `GET /api/drafts` **não** devolve mais o corpo MDX (`bodyMdx`) — que é o
