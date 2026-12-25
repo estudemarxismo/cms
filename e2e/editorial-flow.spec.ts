@@ -364,7 +364,7 @@ test('a11y (axe-core): listagem autenticada de rascunhos sem violações sérias
   expect(blocking, `Violações sérias/críticas de a11y na listagem:\n${report}`).toHaveLength(0);
 });
 
-test('a11y (axe-core): Área do Webmaster (5 abas) com WCAG 2.2 AA em navegador real', async ({
+test('a11y (axe-core): Área do Webmaster (4 abas) com WCAG 2.2 AA em navegador real', async ({
   page,
 }) => {
   // O webmaster é semeado no boot com o nome default do seed — localiza pelo e-mail fixture.
@@ -376,7 +376,7 @@ test('a11y (axe-core): Área do Webmaster (5 abas) com WCAG 2.2 AA em navegador 
     .click();
   await expect(mainNav(page)).toBeVisible();
   await mainNav(page).getByRole('button', { name: 'Webmaster' }).click();
-  await expect(page.getByTestId('webmaster-maintenance-panel')).toBeVisible();
+  await expect(page.getByTestId('webmaster-navigation-panel')).toBeVisible();
 
   const expectNoBlockingViolations = async (state: string): Promise<void> => {
     const results = await new AxeBuilder({ page })
@@ -423,7 +423,7 @@ test('a11y (axe-core): ValidationSummary com ≥2 itens (Categorias vazias) sem 
   // Estado de erro que o seed canônico (6 categorias com descrição) nunca produz: com o
   // catálogo vazio (instalação nova / migração sem seed) o summary renderiza 7 itens
   // (1 "sem categorias" + 6 canônicas ausentes). Era aqui que os links de 16 px falhavam
-  // `target-size` (2.5.8 AA) — o e2e de 5 abas audita só o estado válido.
+  // `target-size` (2.5.8 AA) — o e2e de 4 abas audita só o estado válido.
   await page.route(/\/api\/catalog\/categories$/, (route) =>
     route.fulfill({
       status: 200,
@@ -439,7 +439,7 @@ test('a11y (axe-core): ValidationSummary com ≥2 itens (Categorias vazias) sem 
     .click();
   await expect(mainNav(page)).toBeVisible();
   await mainNav(page).getByRole('button', { name: 'Webmaster' }).click();
-  await expect(page.getByTestId('webmaster-maintenance-panel')).toBeVisible();
+  await expect(page.getByTestId('webmaster-navigation-panel')).toBeVisible();
 
   await page.getByRole('tab', { name: 'Categorias' }).click();
   const panel = page.getByTestId('webmaster-categories-panel');
