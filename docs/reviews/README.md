@@ -73,6 +73,7 @@
 | push-protection-publish-422-followups (PR #186) | APROVADO | 3 | e707be8..326357d | 24/12/2026 |
 | paleta-d8 (PR #202) | APROVADO | 1 | 66f05c6..705e55d | 24/12/2026 |
 | redesign-shell-dashboard (PR #206) | APROVADO | 2 | 96d3588..3f77fb6 | 25/12/2026 |
+| a9-fraunces-woff2 (PR #209) | APROVADO | 1 | aa54cbf..49ccd7e | 25/12/2026 |
 
 ## Referências
 
