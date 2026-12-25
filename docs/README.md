@@ -76,6 +76,7 @@ Toda **decisão global** de arquitetura, modelagem de dados, UX/UI ou padrão de
 | [adr/adr-0016-copyright-mia.md](./adr/adr-0016-copyright-mia.md) | ADR-0016 — Copyright auditável: `fonte_origem` canônica (`mia`/`autoral`/`outro`), `obra_terceiros`, revisão de direitos com responsável e data e regras no `shared` (bloqueio no publish) (**Proposto**, 20/12/2026; ref. #52). |
 | [adr/adr-0017-revisao-editorial-thread-diff.md](./adr/adr-0017-revisao-editorial-thread-diff.md) | ADR-0017 — Revisão editorial no CMS: thread de comentários com resolução, diff server-side rascunho × publicado (campo e linha) e `prStatus`/`ciStatus` no rascunho (**Proposto**, 20/12/2026; ref. #15 — BE entregue, FE pendente). |
 | [adr/adr-0018-release-shared-tag-no-sha-revisado.md](./adr/adr-0018-release-shared-tag-no-sha-revisado.md) | ADR-0018 — Release do `@estudemarxismo/shared`: tag anotada no SHA aprovado da `main` (nunca em branch), tag imutável, ledger `RELEASES.md` e publish só pelo `release.yml` (não supersede o ADR-0001) (**Proposto**, 20/12/2026; ref. #85). |
+| [adr/adr-0019-redesign-shell-sidebar-dashboard.md](./adr/adr-0019-redesign-shell-sidebar-dashboard.md) | ADR-0019 — Redesign do shell do CMS: barra lateral colapsável, Home dashboard (híbrido A+C, sem Favoritos), fonte `Archivo`, toggle de manutenção na sidebar e limpeza de jargão técnico (**Proposto**, 24/12/2026; ref. `#198`). |
 
 ## Metodologia v2 — artefatos por etapa (specs · UX · reviews)
 
