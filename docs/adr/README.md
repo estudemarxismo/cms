@@ -26,7 +26,7 @@ Os documentos em `docs/` descrevem o **estado atual** (arquitetura, DER, identid
 
 ## Índice de ADRs
 
-**17 ADRs** (0001–0017). O próximo número livre é `0018`.
+**19 ADRs** (0001–0019). O próximo número livre é `0020`.
 
 | ADR | Título | Status | Data |
 | :--- | :--- | :--- | :--- |
@@ -48,6 +48,7 @@ Os documentos em `docs/` descrevem o **estado atual** (arquitetura, DER, identid
 | [adr-0016](./adr-0016-copyright-mia.md) | Copyright auditável — proveniência canônica (`fonte_origem`), `obra_terceiros` e revisão de direitos com responsável e data | Proposto | 20/12/2026 |
 | [adr-0017](./adr-0017-revisao-editorial-thread-diff.md) | Revisão editorial no CMS — thread de comentários com resolução, diff rascunho × publicado e `prStatus`/`ciStatus` | Proposto | 20/12/2026 |
 | [adr-0018](./adr-0018-release-shared-tag-no-sha-revisado.md) | Release do `@estudemarxismo/shared`: tag anotada no SHA aprovado da `main` (nunca em branch), tag imutável, ledger `RELEASES.md` e publish só pelo `release.yml` (não supersede o ADR-0001) | Proposto | 20/12/2026 |
+| [adr-0019](./adr-0019-redesign-shell-sidebar-dashboard.md) | Redesign do shell do CMS: barra lateral colapsável, Home dashboard (híbrido A+C), fonte `Archivo` e toggle de manutenção na sidebar | Proposto | 24/12/2026 |
 
 ## Como criar um ADR
 
