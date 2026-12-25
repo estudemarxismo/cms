@@ -39,6 +39,10 @@ CMS estiver em beta — ver
 
 ## [Unreleased]
 
+### Segurança
+
+- **GATE 2 à prova de forja — executa o check do ref base, nunca da árvore do PR (`t_37f37a63`, espelha `site#113`/PR #114):** o job `GATE 2 — parecer @sec` fazia checkout do **merge ref** e rodava `node scripts/check-gate2-review.mjs` — o **próprio código do PR**. Um PR podia substituir o script por `process.exit(0)` e ver o check **obrigatório** verde (contexto em `required_status_checks` do ruleset `protege-main`), sem parecer `APROVADO`. O passo passa a materializar `scripts/` do ref base confiável (`GATE2_TARGET_REF` = `origin/main`) num diretório temporário (`git archive`) e a rodar o gate de lá — *fail-closed* se o ref não tiver o arquivo. Invariante em `apps/api/tests/gate2-anti-forja.test.ts`; runbook `docs/runbooks/gate2-review-check.md` (§Anti-forja, §Limites conhecidos, com a dívida residual: o arquivo de workflow ainda vem do PR em `pull_request`).
+
 ## [0.15.1] - 2026-12-25
 
 ### Alterado
