@@ -93,7 +93,7 @@ export function InlineConfirm({
             data-testid={confirmTestId}
             disabled={disabled}
             onClick={onConfirm}
-            className="rounded-lg bg-red-700 px-3 py-1.5 text-xs font-semibold text-white transition-colors hover:bg-red-800 disabled:opacity-50"
+            className="rounded-lg bg-red-700 px-3 py-1.5 text-xs font-semibold text-[var(--on-accent)] transition-colors hover:bg-red-800 disabled:opacity-50"
           >
             {confirmLabel}
           </button>
@@ -120,7 +120,7 @@ export function InlineConfirm({
           data-testid={confirmTestId}
           disabled={disabled}
           onClick={onConfirm}
-          className="rounded bg-red-700 px-2 py-0.5 font-semibold text-white hover:bg-red-800 disabled:opacity-50"
+          className="rounded bg-red-700 px-2 py-0.5 font-semibold text-[var(--on-accent)] hover:bg-red-800 disabled:opacity-50"
         >
           {confirmLabel}
         </button>

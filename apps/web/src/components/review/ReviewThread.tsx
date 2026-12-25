@@ -273,7 +273,7 @@ export function ReviewThread({
             type="submit"
             disabled={submitting}
             aria-busy={submitting}
-            className="inline-flex items-center gap-1.5 rounded-lg bg-[var(--accent)] px-3.5 py-2 text-xs font-semibold text-white transition-colors hover:bg-[var(--accent-hover)] disabled:opacity-60"
+            className="inline-flex items-center gap-1.5 rounded-lg bg-[var(--accent)] px-3.5 py-2 text-xs font-semibold text-[var(--on-accent)] transition-colors hover:bg-[var(--accent-hover)] disabled:opacity-60"
           >
             <Send className="h-3.5 w-3.5" aria-hidden="true" />
             {submitting ? 'Comentando…' : 'Comentar'}

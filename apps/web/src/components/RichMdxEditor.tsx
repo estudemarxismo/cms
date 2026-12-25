@@ -1314,7 +1314,7 @@ export function RichMdxEditor({
   const pillBtnClass = (active: boolean) =>
     `inline-flex items-center gap-1 rounded-full border px-2.5 py-1 text-xs font-medium transition-colors disabled:opacity-45 ${
       active
-        ? 'border-[var(--accent)] bg-[var(--accent)] text-white'
+        ? 'border-[var(--accent)] bg-[var(--accent)] text-[var(--on-accent)]'
         : 'border-[var(--border-hairline)] bg-[var(--surface-pure)] text-[var(--ink-secondary)] hover:border-[var(--accent)] hover:text-[var(--accent)]'
     }`;
 
@@ -1531,7 +1531,7 @@ export function RichMdxEditor({
               type="button"
               title="Aplicar link (Ctrl+Enter)"
               onClick={handleApplyLink}
-              className="rounded-lg bg-[var(--accent)] px-3 py-2 font-semibold text-white hover:bg-[var(--accent-hover)]"
+              className="rounded-lg bg-[var(--accent)] px-3 py-2 font-semibold text-[var(--on-accent)] hover:bg-[var(--accent-hover)]"
             >
               Aplicar
             </button>
@@ -1673,7 +1673,7 @@ export function RichMdxEditor({
               type="button"
               title="Salvar termo (Ctrl+Enter)"
               onClick={handleSaveTermo}
-              className="rounded-lg bg-[var(--accent)] px-3.5 py-1.5 font-semibold text-white hover:bg-[var(--accent-hover)]"
+              className="rounded-lg bg-[var(--accent)] px-3.5 py-1.5 font-semibold text-[var(--on-accent)] hover:bg-[var(--accent-hover)]"
             >
               {editingTermPos !== null ? 'Atualizar termo' : 'Inserir termo'}
             </button>
@@ -1763,7 +1763,7 @@ export function RichMdxEditor({
               type="button"
               title="Inserir nota (Ctrl+Enter)"
               onClick={handleInsertFootnote}
-              className="rounded-lg bg-[var(--accent)] px-3.5 py-1.5 font-semibold text-white hover:bg-[var(--accent-hover)]"
+              className="rounded-lg bg-[var(--accent)] px-3.5 py-1.5 font-semibold text-[var(--on-accent)] hover:bg-[var(--accent-hover)]"
             >
               Inserir nota
             </button>
@@ -1937,7 +1937,7 @@ export function RichMdxEditor({
               type="button"
               title="Inserir no texto (Ctrl+Enter)"
               onClick={handleInsertParallelBlock}
-              className="rounded-lg bg-[var(--accent)] px-3.5 py-1.5 font-semibold text-white hover:bg-[var(--accent-hover)]"
+              className="rounded-lg bg-[var(--accent)] px-3.5 py-1.5 font-semibold text-[var(--on-accent)] hover:bg-[var(--accent-hover)]"
             >
               Inserir no texto
             </button>
@@ -2196,7 +2196,7 @@ export function RichMdxEditor({
               type="button"
               title="Inserir mídia incorporada (Ctrl+Enter)"
               onClick={handleInsertEmbed}
-              className="rounded-lg bg-[var(--accent)] px-3.5 py-1.5 font-semibold text-white hover:bg-[var(--accent-hover)]"
+              className="rounded-lg bg-[var(--accent)] px-3.5 py-1.5 font-semibold text-[var(--on-accent)] hover:bg-[var(--accent-hover)]"
             >
               Inserir mídia incorporada
             </button>

@@ -849,7 +849,7 @@ function AppShell() {
                           disabled={signingInEmail !== null}
                           aria-label={`Entrar como ${candidate.name}`}
                           onClick={() => void handleDevLogin(candidate.email)}
-                          className="inline-flex items-center gap-1.5 rounded-lg bg-[var(--accent)] px-3 py-1.5 text-xs font-semibold text-white transition-colors hover:bg-[var(--accent-hover)] disabled:opacity-60"
+                          className="inline-flex items-center gap-1.5 rounded-lg bg-[var(--accent)] px-3 py-1.5 text-xs font-semibold text-[var(--on-accent)] transition-colors hover:bg-[var(--accent-hover)] disabled:opacity-60"
                         >
                           <LogIn className="h-3.5 w-3.5" aria-hidden="true" />
                           {signingInEmail === candidate.email ? 'Entrando...' : 'Entrar'}
@@ -928,7 +928,7 @@ function AppShell() {
               <div className="pt-1">
                 <a
                   href="/"
-                  className="inline-flex items-center gap-2 rounded-lg bg-[var(--accent)] px-5 py-2.5 text-sm font-semibold text-white transition-colors hover:bg-[var(--accent-hover)]"
+                  className="inline-flex items-center gap-2 rounded-lg bg-[var(--accent)] px-5 py-2.5 text-sm font-semibold text-[var(--on-accent)] transition-colors hover:bg-[var(--accent-hover)]"
                 >
                   <LogIn className="h-4 w-4" aria-hidden="true" />
                   Entrar via Cloudflare Access
@@ -1320,7 +1320,7 @@ function AppShell() {
                 <button
                   type="button"
                   onClick={() => handleCreateNewDraft()}
-                  className="inline-flex items-center gap-1.5 rounded-lg bg-[var(--accent)] px-4 py-2 text-xs font-semibold text-white transition-colors hover:bg-[var(--accent-hover)]"
+                  className="inline-flex items-center gap-1.5 rounded-lg bg-[var(--accent)] px-4 py-2 text-xs font-semibold text-[var(--on-accent)] transition-colors hover:bg-[var(--accent-hover)]"
                 >
                   <Plus className="h-3.5 w-3.5" aria-hidden="true" />
                   Novo Conteúdo

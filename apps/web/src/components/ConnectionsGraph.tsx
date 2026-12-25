@@ -166,7 +166,7 @@ export function ConnectionsGraph({
 
         <div className="flex flex-wrap items-center gap-3 text-xs text-[var(--ink-secondary)]">
           <span className="inline-flex items-center gap-1.5">
-            <span className="h-2.5 w-2.5 rounded-full bg-[#C41E3A]" aria-hidden="true" />
+            <span className="h-2.5 w-2.5 rounded-full bg-[var(--accent)]" aria-hidden="true" />
             Texto atual
           </span>
           <span className="inline-flex items-center gap-1.5">
@@ -181,7 +181,7 @@ export function ConnectionsGraph({
       </div>
 
       <div
-        className="relative bg-[#FAF6EF] p-3"
+        className="relative bg-[var(--bg-paper)] p-3"
         style={{
           backgroundImage: 'radial-gradient(#D8CFC2 1px, transparent 1px)',
           backgroundSize: '18px 18px',
@@ -218,7 +218,7 @@ export function ConnectionsGraph({
           {nodes.map((node) => {
             const isCenter = node.kind === 'center';
             const fill = isCenter
-              ? '#C41E3A'
+              ? 'var(--accent)'
               : node.kind === 'concept'
                 ? '#0C6B58'
                 : '#1E40AF';
@@ -260,7 +260,7 @@ export function ConnectionsGraph({
                 {isSelected && (
                   <circle r={radius + 6} fill="none" stroke={fill} strokeWidth={2} opacity={0.45} />
                 )}
-                <circle r={radius} fill={fill} stroke="#FAF6EF" strokeWidth={2.5} />
+                <circle r={radius} fill={fill} stroke="var(--bg-paper)" strokeWidth={2.5} />
                 <text
                   y={isCenter ? radius + 17 : radius + 14}
                   textAnchor="middle"
