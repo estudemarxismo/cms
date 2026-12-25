@@ -221,7 +221,7 @@ Fechadas nesta rodada: P1 (`t_505b83c3` — A3, A4), P2 (`t_0c971e2a` — A5), P
 | P4 | `[MÉDIO]` | Contraste 2,47:1 do rótulo "Exibir Original" desabilitado no `MdxPreview` (pré-existente, fora do range) (A8) — **fechado** pelo PR #212 (head `e879bd6d`; parecer `docs/reviews/mdxpreview-contrast-a8-review.md`) | `t_055d0192` | `@dev` |
 | P5 | `[SUGESTÃO]` | Remover os 2 woff2 do Fraunces mortos em `apps/web/public/fonts` (A9) | `t_9199fd50` | `@dev` |
 | P6 | `[SUGESTÃO]` | Índice `revision_events(created_at DESC)` para o `recentActivity` (hoje `SCAN` + TEMP B-TREE) (A10) | `t_e372832b` | `@dev` |
-| P7 | `[SUGESTÃO]` | Churn de lockfile: `@emnapi/{core,runtime}` removidos do lock do `oxide-wasm32-wasi` (A11) | `t_6cdb71fd` | `@infra` |
+| P7 | `[SUGESTÃO]` | Churn de lockfile: `@emnapi/{core,runtime}` removidos do lock do `oxide-wasm32-wasi` (A11) — **fechado** pelo PR #213 (head `5fc61a6`; parecer `docs/reviews/lockfile-emnapi-review.md`) | `t_6cdb71fd` | `@infra` |
 | P8 | `[SUGESTÃO]` | Toast de sucesso do toggle de manutenção quando a releitura do GET pós-POST falha (A12) | `t_d76bd01a` | `@dev` |
 | P9 | `[SUGESTÃO]` | Mapa de rótulo de papel triplicado (`App`/`AppSidebar`/`LoginScreen`) (A13) | `t_b1c19189` | `@dev` |
 
