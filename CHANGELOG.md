@@ -38,6 +38,10 @@ CMS estiver em beta — ver
 
 ## [Unreleased]
 
+### Corrigido
+
+- **A11y — contraste do rótulo "Exibir Original" desabilitado no `MdxPreview` (achado A8 do parecer `redesign-shell-dashboard`, card `t_055d0192`, refs #198):** o `<label>` do switch recebia `text-[var(--ink-muted)] opacity-60` quando o rascunho não tem bloco `<TextoParalelo>` (switch `disabled`) e media **2,47:1** sobre `--surface-card` `#fafafa` (`#a2a19d`), abaixo do 4,5:1 do SC 1.4.3 AA; agora o rótulo usa `--ink-muted` **cheio** (`5,52:1` sobre `#fafafa`; ≥ 4,5:1 em `--bg-paper`/`--surface-pure`/`--surface-subtle`, §5 da UX) e o estado desabilitado fica só com o `disabled` do switch (`cursor: not-allowed`). O e2e `editor com sidebar auto-colapsada (64px), Preview OFF/ON e restauração ao fechar` deixou de excluir `.opacity-60 > span` do axe (o helper `expectNoBlockingViolations` não tem mais escape de `exclude`) e mede a razão de contraste no Chromium (`measureTextContrast`, ≥ 4,5:1); `apps/web/tests/mdx-preview-contrast.test.tsx` trava o contrato de classes no jsdom (que não mede contraste).
+
 ## [0.15.0] - 2026-12-25
 
 ### Adicionado

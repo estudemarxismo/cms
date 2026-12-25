@@ -594,9 +594,13 @@ export function MdxPreview({
           </div>
         </div>
 
+        {/* Sem `opacity-*` no rótulo: `--ink-muted` cheio = 5,52:1 sobre a barra
+            (`--surface-card` #fafafa, WCAG 1.4.3 AA); com opacidade caía para 2,47:1.
+            O estado desabilitado fica com o `disabled` do switch (cursor not-allowed).
+            Achado A8 do parecer do #198, card t_055d0192. */}
         <label
           className={`inline-flex items-center gap-2 text-xs font-medium ${
-            parsed.hasParallelPassages ? 'cursor-pointer text-[var(--ink-secondary)]' : 'text-[var(--ink-muted)] opacity-60'
+            parsed.hasParallelPassages ? 'cursor-pointer text-[var(--ink-secondary)]' : 'text-[var(--ink-muted)]'
           }`}
           title={
             parsed.hasParallelPassages
