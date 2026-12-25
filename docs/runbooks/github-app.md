@@ -246,17 +246,22 @@ nada de `publisher_not_configured`.
 ### 5.1 Auto-merge (squash) do PR de conteúdo — site#107
 
 O publish de **conteúdo** (`POST /api/drafts/:id/publish`, `apps/api/src/routes/publish.ts`) chama
-`enableAutoMerge(pr.number, 'SQUASH')` **logo após** `createPullRequest` (PR novo ou reutilizado):
-o cliente (`apps/api/src/git/github-app.ts`) lê o `node_id` do PR via REST
-(`GET /repos/{owner}/{repo}/pulls/{n}`) e dispara a mutation GraphQL
+`enableAutoMerge(pr.number, 'SQUASH')` **depois de o bookkeeping do publish estar persistido**
+(`commitPublishBookkeeping` devolve `null`) e **antes do `200`** — o PR novo ou reutilizado já foi
+aberto por `createPullRequest`; o cliente (`apps/api/src/git/github-app.ts`) lê o `node_id` do PR
+via REST (`GET /repos/{owner}/{repo}/pulls/{n}`) e dispara a mutation GraphQL
 `enablePullRequestAutoMerge(input: {pullRequestId, mergeMethod: SQUASH})` (spec
-`pipeline-conteudo` §7.2, ADR-0020 §2.6).
+`pipeline-conteudo` §7.2, ADR-0020 §2.6 + Errata). **Ordem importa (achado M1 do parecer do
+PR #232):** num 500 não-stale na transação de bookkeeping ou num 409 `STALE_DRAFT` o handler
+retorna antes desse ponto — o PR fica aberto **sem** auto-merge (merge humano), nunca armado sem
+linha em `publish_requests`.
 
 - **Não-fatal por contrato.** Qualquer falha (HTTP ≠ 2xx, `errors[]` do GraphQL, PR sem `node_id`,
   erro de rede) vira `{ enabled: false, reason }`; o publish registra `publish.auto_merge_failed`
   (`warn`, com o `reason` truncado e sem token/segredo) e **segue**: resposta `200`
   (`published: true`), `prStatus: open` e o PR aberto para merge manual. Sucesso registra
-  `publish.auto_merge_armed` (`info`). A resposta do publish não muda.
+  `publish.auto_merge_armed` (`info`). A resposta do publish não muda. O armamento só é
+  tentado no caminho que vai responder `200` (bookkeeping já persistido).
 - **Pré-requisito de implantação:** `allow_auto_merge = true` nas settings do repositório
   **`estudemarxismo/site`** (Settings → General → Pull requests → *Allow auto-merge*; conferir com
   `gh api repos/estudemarxismo/site --jq .allow_auto_merge`). Sem isso a mutation é recusada pelo
@@ -276,7 +281,8 @@ o cliente (`apps/api/src/git/github-app.ts`) lê o `node_id` do PR via REST
 - **Diagnóstico:** `publish.auto_merge_failed` no log (`reason` traz o HTTP e/ou o
   `errors[].message` do GraphQL); no PR do site, `autoMergeRequest.enabledAt` presente = auto-merge
   armado. O webhook de merge (`pull_request.closed`/`merged`) segue marcando `published` venha o
-  merge de quem vier.
+  merge de quem vier. Um publish que respondeu 500/409 **não** traz `publish.auto_merge_armed` nem
+  `publish.auto_merge_failed` — esperado: o armamento só ocorre depois do bookkeeping.
 
 ---
 

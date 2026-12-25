@@ -115,6 +115,11 @@ async function stageImageVariants(
 /**
  * Arma o auto-merge (squash) do PR recém-aberto/reutilizado pelo publish de conteúdo.
  *
+ * Chamado pelo handler **depois** de `commitPublishBookkeeping` devolver `null`
+ * (bookkeeping persistido) e antes do `200`: os desfechos 409 (`STALE_DRAFT`) e 500
+ * (falha não-stale na transação) retornam antes daqui e nunca deixam PR aberto com
+ * auto-merge armado e sem linha em `publish_requests` (achado M1 do parecer do PR #232).
+ *
  * **Nunca lança e nunca altera a resposta do publish.** `enableAutoMerge` já é
  * não-fatal por contrato (`{ enabled, reason }`); este helper isola o `try/catch`
  * (um cliente fora do contrato não derruba o publish) e registra
@@ -1224,16 +1229,6 @@ export function createPublishRouter(options: PublishRouterOptions) {
         }
       }
 
-      // Auto-merge (squash) do PR de conteúdo (ADR-0020 §2.6 / spec `pipeline-conteudo`
-      // §7.2, site#107): armado logo após abrir/reusar o PR, **não-fatal** — falha vira
-      // `warn` e o publish segue (resposta e `prStatus` inalterados).
-      await armAutoMerge({
-        githubClient,
-        logger: options.logger,
-        prNumber: pr.number,
-        draftSlug: record.draft.slug,
-      });
-
       // Etapa 0.3 (#38) + Errata 2 (ADR-0010): o bookkeeping é gravado em UMA transação
       // (que reavalia a versão como 1ª instrução). `commitPublishBookkeeping` devolve a
       // resposta 409 STALE_DRAFT quando a revisão avançou durante o push (compensando o
@@ -1261,6 +1256,20 @@ export function createPublishRouter(options: PublishRouterOptions) {
         }),
       );
       if (staleResponse) return staleResponse;
+
+      // Auto-merge (squash) do PR de conteúdo (ADR-0020 §2.6 + Errata / spec
+      // `pipeline-conteudo` §7.2, site#107): armado só **depois** de o bookkeeping estar
+      // persistido — achado M1 do parecer do PR #232: antes, um 500 não-stale na transação
+      // deixava o PR aberto com auto-merge armado e sem linha em `publish_requests`
+      // (o webhook não reconciliaria e a linha R do STRIDE — "quem publicou isto?" —
+      // deixaria de valer). **Não-fatal:** falha vira `warn` e o publish segue 200
+      // (resposta e `prStatus` inalterados).
+      await armAutoMerge({
+        githubClient,
+        logger: options.logger,
+        prNumber: pr.number,
+        draftSlug: record.draft.slug,
+      });
 
       return c.json({
         published: true,
