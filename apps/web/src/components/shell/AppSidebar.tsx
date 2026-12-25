@@ -13,6 +13,7 @@ import {
 } from 'lucide-react';
 import type { User } from '@estudemarxismo/shared';
 import { AppVersionFooter, type ApiStatus } from '../AppVersionFooter.js';
+import { roleLabel } from '../../lib/role-labels.js';
 
 /** Ordem e rótulo dos grupos da sidebar (UX §4 — microcopy final). */
 export const SIDEBAR_GROUPS = ['CONTEÚDO', 'PUBLICAÇÃO', 'SITE', 'ADMINISTRAÇÃO'] as const;
@@ -76,17 +77,6 @@ const SECTION_ICONS: Record<string, ComponentType<LucideProps>> = {
   webmaster: SlidersHorizontal,
   users: Users,
 };
-
-const DASHBOARD_ROLE_LABELS: Record<User['role'], string> = {
-  escritor: 'Escritor',
-  revisor: 'Editor',
-  webmaster: 'Webmaster',
-};
-
-/** Rótulo do papel exibido ao lado do nome do usuário na sidebar. */
-function roleLabel(role: User['role']): string {
-  return DASHBOARD_ROLE_LABELS[role] ?? role;
-}
 
 /**
  * Barra lateral principal do shell (256px expandida / 64px trilho / drawer
