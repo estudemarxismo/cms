@@ -309,10 +309,9 @@ describe('Tela de Revisão Editorial — fluxo principal (#15)', () => {
     const navReview = await screen.findByRole('button', { name: 'Revisão' });
     fireEvent.click(navReview);
 
-    const reviewButton = await screen.findByRole('button', {
-      name: 'Revisar O Capital — Capítulo 1',
-    });
-    fireEvent.click(reviewButton);
+    // R9 (#198) — ações de linha são botões-ícone; o grupo da linha dá o contexto.
+    const reviewRow = await screen.findByTestId('draft-row-d-15');
+    fireEvent.click(within(reviewRow).getByRole('button', { name: 'Abrir revisão' }));
 
     const workspace = await screen.findByTestId('review-workspace');
     expect(within(workspace).getByTestId('review-title')).toHaveTextContent(

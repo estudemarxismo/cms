@@ -212,6 +212,8 @@ describe('A11y automatizada (axe-core) — #54', () => {
     );
 
     render(<App />);
+    const nav = await screen.findByRole('navigation', { name: 'Seções do CMS' });
+    fireEvent.click(within(nav).getByRole('button', { name: /^Rascunhos/ }));
     await screen.findByTestId('draft-row-d-a11y-1');
 
     const { blocking, all } = await auditA11y(document.body);
@@ -249,8 +251,10 @@ describe('A11y automatizada (axe-core) — #54', () => {
     );
 
     render(<App />);
+    const nav = await screen.findByRole('navigation', { name: 'Seções do CMS' });
+    fireEvent.click(within(nav).getByRole('button', { name: /^Rascunhos/ }));
     const row = await screen.findByTestId('draft-row-d-a11y-1');
-    fireEvent.click(within(row).getByRole('button', { name: 'Ver histórico de A Guerra Civil na França' }));
+    fireEvent.click(within(row).getByRole('button', { name: 'Ver histórico' }));
     const dialog = await screen.findByTestId('draft-history-modal');
     await screen.findByTestId('draft-history-timeline');
 

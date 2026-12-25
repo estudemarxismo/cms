@@ -65,7 +65,7 @@ describe('SiteCatalogView — feedback visual do Sincronizar', () => {
     await waitFor(() =>
       expect(screen.queryByTestId('catalog-loading')).not.toBeInTheDocument(),
     );
-    expect(screen.getByText(/Nenhum item publicado encontrado/i)).toBeInTheDocument();
+    expect(screen.getByText(/Nenhum conteúdo publicado encontrado/i)).toBeInTheDocument();
   });
 
   it('idle → syncing → sucesso: botão disabled + overlay + banner verde com a contagem real', async () => {
@@ -78,10 +78,10 @@ describe('SiteCatalogView — feedback visual do Sincronizar', () => {
     );
 
     renderView();
-    await screen.findByText(/Nenhum item publicado encontrado/i);
+    await screen.findByText(/Nenhum conteúdo publicado encontrado/i);
 
     const button = screen.getByTestId('site-sync-button');
-    expect(button).toHaveTextContent('Sincronizar com GitHub');
+    expect(button).toHaveTextContent('Sincronizar acervo');
     expect(button).not.toBeDisabled();
 
     fireEvent.click(button);
@@ -112,16 +112,19 @@ describe('SiteCatalogView — feedback visual do Sincronizar', () => {
     const banner = await screen.findByTestId('sync-success-banner');
     expect(banner).toHaveAttribute('role', 'status');
     expect(banner).toHaveAttribute('aria-live', 'polite');
-    expect(banner).toHaveTextContent('Acervo atualizado — 7 itens');
+    // UX #198 §4 — `Acervo atualizado ({N} conteúdos publicados · {HH:MM})`, sem commit.
+    expect(banner).toHaveTextContent(
+      /Acervo atualizado \(7 conteúdos publicados · \d{2}:\d{2}\)/,
+    );
     expect(banner).toHaveTextContent('Textos Clássicos: 5');
     expect(banner).toHaveTextContent('Análises & Dossiês: 2');
-    expect(banner).toHaveTextContent('commit abcdef1');
+    expect(banner).not.toHaveTextContent('commit');
     // Coleções zeradas não poluem o resumo.
     expect(banner).not.toHaveTextContent('Glossário: 0');
 
     await waitFor(() => expect(screen.queryByTestId('sync-overlay')).not.toBeInTheDocument());
     expect(button).not.toBeDisabled();
-    expect(button).toHaveTextContent('Sincronizar com GitHub');
+    expect(button).toHaveTextContent('Sincronizar acervo');
 
     const syncCalls = fetchMock.mock.calls.filter(([url]) => String(url) === '/api/site/sync');
     expect(syncCalls).toHaveLength(1);
@@ -135,11 +138,13 @@ describe('SiteCatalogView — feedback visual do Sincronizar', () => {
     );
 
     renderView();
-    await screen.findByText(/Nenhum item publicado encontrado/i);
+    await screen.findByText(/Nenhum conteúdo publicado encontrado/i);
     fireEvent.click(screen.getByTestId('site-sync-button'));
 
     const banner = await screen.findByTestId('sync-success-banner');
-    expect(banner).toHaveTextContent('Acervo sincronizado com GitHub (a1b2c3d).');
+    expect(banner).toHaveTextContent('Acervo atualizado.');
+    expect(banner).not.toHaveTextContent('commit');
+    expect(banner).not.toHaveTextContent('GitHub');
   });
 
   it('idle → syncing → erro: banner vermelho persistente com a mensagem do 502 e "Tentar de novo"', async () => {
@@ -155,7 +160,7 @@ describe('SiteCatalogView — feedback visual do Sincronizar', () => {
     });
 
     renderView();
-    await screen.findByText(/Nenhum item publicado encontrado/i);
+    await screen.findByText(/Nenhum conteúdo publicado encontrado/i);
     fireEvent.click(screen.getByTestId('site-sync-button'));
 
     const alert = await screen.findByTestId('sync-error-banner');
@@ -167,7 +172,7 @@ describe('SiteCatalogView — feedback visual do Sincronizar', () => {
     fireEvent.click(screen.getByTestId('sync-retry-button'));
 
     const success = await screen.findByTestId('sync-success-banner');
-    expect(success).toHaveTextContent('Acervo atualizado — 3 itens');
+    expect(success).toHaveTextContent(/Acervo atualizado \(3 conteúdos publicados · \d{2}:\d{2}\)/);
     expect(screen.queryByTestId('sync-error-banner')).not.toBeInTheDocument();
     expect(attempts).toBe(2);
   });
@@ -181,7 +186,7 @@ describe('SiteCatalogView — feedback visual do Sincronizar', () => {
     );
 
     renderView();
-    await screen.findByText(/Nenhum item publicado encontrado/i);
+    await screen.findByText(/Nenhum conteúdo publicado encontrado/i);
     fireEvent.click(screen.getByTestId('site-sync-button'));
 
     expect(await screen.findByTestId('sync-success-banner')).toBeInTheDocument();
@@ -212,7 +217,7 @@ describe('SiteCatalogView — feedback visual do Sincronizar', () => {
     );
 
     renderView();
-    await screen.findByText(/Nenhum item publicado encontrado/i);
+    await screen.findByText(/Nenhum conteúdo publicado encontrado/i);
     fireEvent.click(screen.getByTestId('site-sync-button'));
 
     expect(await screen.findByTestId('sync-error-banner')).toBeInTheDocument();
@@ -223,6 +228,6 @@ describe('SiteCatalogView — feedback visual do Sincronizar', () => {
 
     expect(screen.getByTestId('sync-error-banner')).toBeInTheDocument();
     // O erro não esconde a lista: o usuário segue navegando no acervo.
-    expect(screen.getByText(/Nenhum item publicado encontrado/i)).toBeInTheDocument();
+    expect(screen.getByText(/Nenhum conteúdo publicado encontrado/i)).toBeInTheDocument();
   });
 });

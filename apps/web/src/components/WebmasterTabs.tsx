@@ -1,25 +1,23 @@
 import { lazy, useEffect, useRef, useState, type ComponentType, type KeyboardEvent } from 'react';
 import { DeferredBoundary } from './DeferredBoundary.js';
 import { TabErrorBoundary } from './TabErrorBoundary.js';
-import { WebmasterMaintenancePanel } from './WebmasterMaintenancePanel.js';
 
 // Issue #153 — code-splitting preservado (Fase 4.7/#57): os 4 editores de estrutura
-// continuam fora do chunk inicial; só o painel de manutenção é síncrono (aba padrão,
-// leve e já no bundle — U3 da UX). Os imports foram movidos do `App.tsx` para cá para
-// encapsular a montagem sob demanda junto do estado das abas.
+// continuam fora do chunk inicial. Issue #198 — a aba `Modo manutenção` saiu do
+// tablist (o controle vive na sidebar — R11/D2); `Cabeçalho e menus` é a padrão.
 
 /**
- * Slugs válidos do deep-link `?wm=<slug>` da Área do Webmaster.
+ * Slugs válidos do deep-link `?wm=<slug>` da Área do Webmaster (4 abas estruturais).
  *
  * @example
  * ```ts
  * const slug: WebmasterTabSlug = 'footer';
  * ```
  */
-export type WebmasterTabSlug = 'maintenance' | 'header' | 'footer' | 'categories' | 'faq';
+export type WebmasterTabSlug = 'header' | 'footer' | 'categories' | 'faq';
 
 /** Slugs das abas com painel carregado por `React.lazy` (fora do chunk inicial). */
-type LazyTabSlug = Exclude<WebmasterTabSlug, 'maintenance'>;
+type LazyTabSlug = WebmasterTabSlug;
 
 /** Props comuns dos 4 painéis sob demanda. */
 interface LazyPanelProps {
@@ -55,15 +53,11 @@ const LAZY_TABS: Record<
   },
 };
 
-/** Ordem canônica das abas (UX §0.2): Operação → Conteúdo do site. */
-const TAB_ORDER: readonly WebmasterTabSlug[] = ['maintenance', 'header', 'footer', 'categories', 'faq'];
-
-/** Abas do grupo *Conteúdo do site* (as 4 carregadas via `lazy`). */
-const SITE_TABS: readonly WebmasterTabSlug[] = ['header', 'footer', 'categories', 'faq'];
+/** Ordem canônica das 4 abas estruturais (UX #198 §0.1 tela 09). */
+const TAB_ORDER: readonly WebmasterTabSlug[] = ['header', 'footer', 'categories', 'faq'];
 
 /** Rótulos finais das abas (microcopy congelada na UX §4). */
 const TAB_LABELS: Record<WebmasterTabSlug, string> = {
-  maintenance: 'Modo manutenção',
   header: 'Cabeçalho e menus',
   footer: 'Rodapé',
   categories: 'Categorias',
@@ -127,22 +121,40 @@ export function readWmParam(): string | null {
 }
 
 /**
- * Parse estrito do deep-link: só os 5 slugs valem; ausente/vazio/desconhecido cai em
- * `maintenance` (determinístico, sem erro — spec B1).
+ * `true` quando o deep-link é o bookmark legado `?wm=maintenance` (D2): o App
+ * abre `Webmaster` na aba `header` e foca o toggle de manutenção da sidebar.
  *
  * @param raw Valor cru de `wm` (tipicamente `readWmParam()`), ou `null`.
- * @returns O slug canônico da aba; `'maintenance'` para todo valor fora dos 5 slugs.
+ * @returns `true` somente para `'maintenance'`.
+ * @example
+ * ```ts
+ * isMaintenanceDeepLink('maintenance'); // true
+ * isMaintenanceDeepLink('footer'); // false
+ * ```
+ */
+export function isMaintenanceDeepLink(raw: string | null): boolean {
+  return raw === 'maintenance';
+}
+
+/**
+ * Parse estrito do deep-link: só os 4 slugs estruturais valem; ausente/vazio/
+ * desconhecido — incluindo o legado `maintenance` — cai em `header` (determinístico,
+ * sem erro — spec R11/B7).
+ *
+ * @param raw Valor cru de `wm` (tipicamente `readWmParam()`), ou `null`.
+ * @returns O slug canônico da aba; `'header'` para todo valor fora dos 4 slugs.
  *
  * @example
  * ```ts
  * parseWebmasterTab('faq'); // 'faq'
- * parseWebmasterTab('outro'); // 'maintenance'
+ * parseWebmasterTab('maintenance'); // 'header'
+ * parseWebmasterTab('outro'); // 'header'
  * ```
  */
 export function parseWebmasterTab(raw: string | null): WebmasterTabSlug {
   return raw !== null && (TAB_ORDER as readonly string[]).includes(raw)
     ? (raw as WebmasterTabSlug)
-    : 'maintenance';
+    : 'header';
 }
 
 /**
@@ -176,29 +188,26 @@ export interface WebmasterTabsProps {
 }
 
 /**
- * Container de abas da Área do Webmaster (issue #153).
+ * Container de abas da Área do Webmaster (issue #153, reorganizado pela #198).
  *
- * - **5 abas** em `role="tablist"`: grupo *Operação* (`maintenance`, aba padrão) e grupo
- *   *Conteúdo do site* (`header`, `footer`, `categories`, `faq`) na ordem da UX §0.2.
- * - **Deep-link `?wm=<slug>`** em query string: ausente/vazio/desconhecido cai em
- *   `maintenance` sem banner de erro e normaliza a URL via `window.history.replaceState`;
- *   trocar de aba atualiza `?wm=` do mesmo modo; ao desmontar (sair da seção) o parâmetro
- *   é removido preservando os demais.
+ * - **4 abas estruturais** em `role="tablist"` (`header`, `footer`, `categories`, `faq`),
+ *   com `Cabeçalho e menus` ativa por padrão (R11). A aba `Modo manutenção` saiu do
+ *   tablist — o controle rápido vive na sidebar (`SidebarMaintenanceToggle`).
+ * - **Deep-link `?wm=<slug>`**: ausente/vazio/desconhecido/`maintenance` cai em `header`
+ *   sem banner de erro e normaliza a URL via `window.history.replaceState`; trocar de aba
+ *   atualiza `?wm=` do mesmo modo; ao desmontar (sair da seção) o parâmetro é removido
+ *   preservando os demais.
  * - **Montagem sob demanda + keep-alive**: só a aba ativa monta o painel na 1ª pintura
- *   (`WebmasterMaintenancePanel` síncrono — U3); os outros 4 usam `React.lazy` +
- *   `DeferredBoundary`. Os 5 wrappers `role="tabpanel"` ficam sempre no DOM (`hidden`
- *   quando inativos, logo `aria-controls` nunca aponta para id inexistente) e cada painel
- *   visitado permanece montado ao alternar de aba.
+ *   (`React.lazy` + `DeferredBoundary`); os 4 wrappers `role="tabpanel"` ficam sempre no
+ *   DOM (`hidden` quando inativos) e cada painel visitado permanece montado ao alternar.
  * - **Teclado/foco**: roving tabindex (`0` só na aba ativa) e `←`/`→`/`Home`/`End` com
  *   wrap-around (ativação automática; o foco permanece no botão da aba).
- * - **Keep-alive seguro (U2)**: os painéis recebem `isActive`; confirmações `InlineConfirm`
- *   pendentes são fechadas ao ocultar a aba, para `Esc` não ser capturado à distância.
- * - **Falha de chunk isolada (B3)**: cada aba lazy tem `TabErrorBoundary` próprio — nav,
+ * - **Falha de chunk isolada (B3)**: cada aba tem `TabErrorBoundary` próprio — nav,
  *   tablist e as outras abas seguem clicáveis; a aba com falha mostra `role="alert"` +
  *   "Tentar de novo" (que recria o `lazy`).
  *
  * @param props.canManage Gate RBAC defensivo (ver `WebmasterTabsProps.canManage`).
- * @returns A barra de abas + os 5 wrappers `tabpanel`, ou `null` sem permissão.
+ * @returns A barra de abas + os 4 wrappers `tabpanel`, ou `null` sem permissão.
  *
  * @example
  * ```tsx
@@ -216,8 +225,8 @@ export function WebmasterTabs({ canManage = false }: WebmasterTabsProps) {
   );
   const tabRefs = useRef<(HTMLButtonElement | null)[]>([]);
 
-  // Normaliza a URL no mount (ausente/vazio/desconhecido ⇒ `?wm=maintenance`) e a mantém
-  // sincronizada a cada troca de aba (replaceState, sem poluir o histórico).
+  // Normaliza a URL no mount (qualquer valor fora dos 4 slugs ⇒ `?wm=header`, inclusive
+  // o legado `maintenance`) e a mantém sincronizada a cada troca de aba (replaceState).
   useEffect(() => {
     if (!canManage) return;
     if (readWmParam() !== activeTab) writeWmParam(activeTab);
@@ -281,50 +290,16 @@ export function WebmasterTabs({ canManage = false }: WebmasterTabsProps) {
     );
   }
 
-  /** Conteúdo interno da aba (montado apenas após a 1ª visita — keep-alive). */
-  function renderPanelContent(slug: WebmasterTabSlug) {
-    const isActive = activeTab === slug;
-    return slug === 'maintenance' ? (
-      <WebmasterMaintenancePanel canManage={canManage} isActive={isActive} />
-    ) : (
-      <LazyTabPanel slug={slug} canManage={canManage} isActive={isActive} />
-    );
-  }
-
   if (!canManage) return null;
 
   return (
     <div className="space-y-4" data-testid="webmaster-tabs">
-      {/* Barra única: Operação × Conteúdo do site (divisor 1 px; grupos com role="none"
-          + rótulos/divisor aria-hidden preservam aria-required-children do tablist). */}
       <div
         role="tablist"
         aria-label="Módulos da Área do Webmaster"
         className="flex flex-wrap items-center gap-x-1 gap-y-1.5 border-b border-[var(--border-hairline)] pb-2"
       >
-        <div role="none" className="flex flex-wrap items-center gap-1">
-          <span
-            aria-hidden="true"
-            className="px-1 font-mono text-[10px] uppercase tracking-wider text-[var(--ink-muted)] sm:text-[11px]"
-          >
-            Operação
-          </span>
-          {renderTab('maintenance')}
-        </div>
-        <span
-          role="none"
-          aria-hidden="true"
-          className="hidden h-5 w-px bg-[var(--border-hairline)] sm:inline-block"
-        />
-        <div role="none" className="flex flex-wrap items-center gap-1">
-          <span
-            aria-hidden="true"
-            className="px-1 font-mono text-[10px] uppercase tracking-wider text-[var(--ink-muted)] sm:text-[11px]"
-          >
-            Conteúdo do site
-          </span>
-          {SITE_TABS.map(renderTab)}
-        </div>
+        {TAB_ORDER.map(renderTab)}
       </div>
 
       {TAB_ORDER.map((slug) => (
@@ -338,7 +313,9 @@ export function WebmasterTabs({ canManage = false }: WebmasterTabsProps) {
           data-testid={`wm-panel-${slug}`}
           className="scroll-mt-20 outline-none focus-visible:outline-2 focus-visible:outline-[var(--accent)]"
         >
-          {visitedTabs.has(slug) ? renderPanelContent(slug) : null}
+          {visitedTabs.has(slug) ? (
+            <LazyTabPanel slug={slug} canManage={canManage} isActive={activeTab === slug} />
+          ) : null}
         </div>
       ))}
     </div>

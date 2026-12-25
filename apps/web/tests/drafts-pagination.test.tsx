@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import '@testing-library/jest-dom/vitest';
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { ROLE_PERMISSIONS, type User } from '@estudemarxismo/shared';
 import { App } from '../src/App.js';
@@ -100,6 +100,9 @@ describe('Fase 6, #70 — paginação da lista de rascunhos no painel', () => {
     );
 
     render(<App />);
+    // #198 — a seção inicial é a Home; a lista de Rascunhos abre pela sidebar.
+    const nav = await screen.findByRole('navigation', { name: 'Seções do CMS' });
+    fireEvent.click(within(nav).getByRole('button', { name: /^Rascunhos/ }));
 
     // Primeira página carregada e renderizada.
     await waitFor(() => expect(screen.getByTestId('draft-row-d-0')).toBeInTheDocument());

@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
-import { Archive, Eye, Pencil, RefreshCw, RotateCcw, Search, Trash2 } from 'lucide-react';
+import { Archive, ExternalLink, Pencil, RefreshCw, RotateCcw, Search, Trash2 } from 'lucide-react';
 import {
   CATEGORY_META,
   CONTENT_TYPES,
@@ -19,6 +19,7 @@ import {
   type SyncFeedback,
 } from './SiteCatalogFeedback.js';
 import { useToast } from './ToastProvider.js';
+import { IconActionButton } from './ui/IconActionButton.js';
 
 const TYPE_LABELS: Record<ContentType, string> = {
   textos: 'Textos Clássicos',
@@ -28,11 +29,16 @@ const TYPE_LABELS: Record<ContentType, string> = {
   timeline: 'Linha do Tempo',
 };
 
+/** Origem pública do portal para o link "Abrir no portal (nova aba)". */
+const SITE_ORIGIN = 'https://estudemarxismo.com.br';
+
 interface SiteCatalogViewProps {
   canSync: boolean;
   canArchive: boolean;
   onDraftCreated: (draft: DraftListItem) => void;
   onOpenCatalogEntry?: (entry: SiteContentEntry) => void;
+  /** Termo da busca rápida da topbar para esta seção (P2/U5 — `{ term, id }`). */
+  searchRequest?: { term: string; id: number } | null;
 }
 
 const OPEN_DRAFT_STATUSES = new Set(['draft', 'in_review', 'changes_requested', 'pr_open']);
@@ -54,15 +60,27 @@ interface SyncSiteResult {
   catalog?: { syncedItems: number; byType?: Partial<Record<ContentType, number>> };
 }
 
+/** Rota pública do item no portal (mesma dos links do site — UX §4). */
+function portalPath(item: SiteContentSummary): string {
+  if (item.type === 'timeline') return `/linha-do-tempo/#${item.slug}`;
+  return `/${item.type}/${item.slug}`;
+}
+
+/** Hora local curta (`HH:MM`) exibida no banner de sucesso do sync. */
+function formatClock(date: Date): string {
+  const hh = String(date.getHours()).padStart(2, '0');
+  const mi = String(date.getMinutes()).padStart(2, '0');
+  return `${hh}:${mi}`;
+}
+
 /**
- * Traduz a resposta do sync em texto para o banner de sucesso: contagem total
- * (`syncedItems`) + detalhamento por coleção quando vier, com fallback para o
- * SHA curto caso o backend não tenha banco (sem `catalog`).
+ * Traduz a resposta do sync em texto para o banner de sucesso (UX #198 §4):
+ * `Acervo atualizado ({N} conteúdos publicados · {HH:MM})` + detalhamento por
+ * coleção (sem `commit`); sem catálogo, o fallback `Acervo atualizado.`.
  */
 function describeSyncResult(res: SyncSiteResult): { message: string; detail?: string } {
-  const shortSha = res.headSha.slice(0, 7);
   if (!res.catalog) {
-    return { message: `Acervo sincronizado com GitHub (${shortSha}).` };
+    return { message: 'Acervo atualizado.' };
   }
 
   const total = res.catalog.syncedItems;
@@ -72,16 +90,35 @@ function describeSyncResult(res: SyncSiteResult): { message: string; detail?: st
     .join(' · ');
 
   return {
-    message: `Acervo atualizado — ${total} ${total === 1 ? 'item' : 'itens'}`,
-    detail: [breakdown, `commit ${shortSha}`].filter(Boolean).join(' · ') || undefined,
+    message: `Acervo atualizado (${total} ${
+      total === 1 ? 'conteúdo publicado' : 'conteúdos publicados'
+    } · ${formatClock(new Date())})`,
+    detail: breakdown || undefined,
   };
 }
 
+/**
+ * Acervo Publicado — espelho do catálogo do portal (`GET /api/site/content/:type`)
+ * com sincronização, cópia editável, arquivamento/exclusão lógica/restauração.
+ *
+ * Redesign #198 (R9/UX §0.1 tela 06): slug legível `/{coleção}/{slug}` no lugar do
+ * caminho físico, ações de linha em `IconActionButton` (tooltip = `aria-label`),
+ * `Criar cópia para edição` consolidando visualizar/editar, `Abrir no portal (nova
+ * aba)` como link externo e microcopy sem jargão (sem "Soft Delete"/commit).
+ *
+ * @param props Permissões de sync/arquivo, callbacks de rascunho e busca da topbar.
+ * @returns A tela do Acervo Publicado (título `h1`, filtros, lista e banners).
+ * @example
+ * ```tsx
+ * <SiteCatalogView canSync canArchive onDraftCreated={handleCreated} />
+ * ```
+ */
 export function SiteCatalogView({
   canSync,
   canArchive,
   onDraftCreated,
   onOpenCatalogEntry,
+  searchRequest = null,
 }: SiteCatalogViewProps) {
   const { notify } = useToast();
   const [selectedType, setSelectedType] = useState<ContentType>('textos');
@@ -110,7 +147,7 @@ export function SiteCatalogView({
       setError(
         err instanceof ApiError
           ? err.message
-          : 'Não foi possível ler o acervo publicado. Sincronize o repositório local.',
+          : 'Não foi possível ler o acervo publicado. Tente novamente.',
       );
       setItems([]);
     } finally {
@@ -121,6 +158,11 @@ export function SiteCatalogView({
   useEffect(() => {
     void loadItems(selectedType);
   }, [selectedType, loadItems]);
+
+  // P2/U5 — `Enter` na busca da topbar aplica o termo ao Acervo quando a seção é a atual.
+  useEffect(() => {
+    if (searchRequest) setSearch(searchRequest.term);
+  }, [searchRequest]);
 
   // O banner de sucesso é transitório: some sozinho depois de alguns segundos.
   // O de erro é persistente (o usuário precisa ler a mensagem acionável e agir).
@@ -142,7 +184,7 @@ export function SiteCatalogView({
     } catch (err) {
       setSyncFeedback({
         tone: 'error',
-        message: err instanceof ApiError ? err.message : 'Falha ao sincronizar com o GitHub.',
+        message: err instanceof ApiError ? err.message : 'Não foi possível atualizar o acervo agora. Tente novamente.',
       });
     } finally {
       setSyncing(false);
@@ -259,10 +301,11 @@ export function SiteCatalogView({
         draft = created.draft;
       }
 
+      // Microcopy final (UX #198 §4) — sem "Soft Delete"/"Git".
       const modeMessages: Record<'archive' | 'soft_delete' | 'restore', string> = {
-        archive: `Rascunho de arquivamento preparado para "${entry.title}" (status: arquivado, arquivo preservado no Git).`,
-        soft_delete: `Rascunho de exclusão lógica (Soft Delete) preparado para "${entry.title}" (status: excluido, arquivo preservado no Git).`,
-        restore: `Rascunho de restauração preparado para "${entry.title}" (status: publicado).`,
+        archive: `Rascunho de arquivamento preparado para “${entry.title}”.`,
+        soft_delete: `Rascunho de exclusão preparado para “${entry.title}”.`,
+        restore: `Rascunho de restauração preparado para “${entry.title}”.`,
       };
       notify({
         message: modeMessages[mode],
@@ -296,12 +339,12 @@ export function SiteCatalogView({
     <div className="space-y-5">
       <div className="flex flex-wrap items-end justify-between gap-4">
         <div>
-          <h2 className="font-display text-2xl font-semibold tracking-tight text-[var(--ink)]">
+          <h1 className="font-display text-2xl font-bold tracking-tight text-[var(--ink)]">
             Acervo Publicado
-          </h2>
+          </h1>
           <p className="mt-1 text-sm text-[var(--ink-muted)]">
-            Clone espelhado de <code>estudemarxismo/site</code>. Abra qualquer item para visualizar
-            — uma cópia em rascunho só será criada se você alterar e salvar.
+            Conteúdos publicados no portal Estude Marxismo. Clique no ícone de edição para abrir uma
+            cópia editável.
           </p>
         </div>
 
@@ -318,7 +361,7 @@ export function SiteCatalogView({
               className={`h-3.5 w-3.5 motion-reduce:animate-none ${syncing ? 'animate-spin' : ''}`}
               aria-hidden="true"
             />
-            {syncing ? 'Sincronizando…' : 'Sincronizar com GitHub'}
+            {syncing ? 'Sincronizando…' : 'Sincronizar acervo'}
           </button>
         )}
       </div>
@@ -421,7 +464,7 @@ export function SiteCatalogView({
                 onChange={(e) => setShowInactive(e.target.checked)}
                 className="h-3.5 w-3.5 accent-[var(--accent)]"
               />
-              Mostrar itens arquivados e excluídos (Soft Delete)
+              Mostrar itens arquivados e excluídos
             </label>
           </div>
         </FilterBar>
@@ -451,22 +494,38 @@ export function SiteCatalogView({
         {loading ? (
           <CatalogLoadingSkeleton />
         ) : synced === false ? (
-          <div role="status" className="border-b border-amber-200 bg-amber-50 px-5 py-4 text-sm">
-            <p className="font-medium text-amber-900">
-              Catálogo ainda não sincronizado — clique em Sincronizar.
-            </p>
+          <div
+            role="status"
+            data-testid="catalog-unsynced"
+            className="border-b border-amber-200 bg-amber-50 px-5 py-4 text-sm"
+          >
+            <p className="font-medium text-amber-900">Acervo ainda não sincronizado.</p>
             <p className="mt-1 text-amber-800">
-              O acervo publicado é um espelho de <code>estudemarxismo/site</code> e ainda não foi
-              clonado neste servidor.{' '}
+              O acervo publicado ainda não foi carregado neste servidor.{' '}
               {canSync
-                ? 'Use o botão "Sincronizar com GitHub" para carregá-lo.'
+                ? 'Use o botão “Sincronizar acervo” para carregá-lo.'
                 : 'Peça a um revisor ou webmaster para sincronizar.'}
             </p>
           </div>
         ) : filtered.length === 0 ? (
-          <p className="p-8 text-center text-sm text-[var(--ink-muted)]">
-            Nenhum item publicado encontrado para os filtros selecionados.
-          </p>
+          <div data-testid="catalog-empty" className="p-8 text-center">
+            <p className="text-sm text-[var(--ink-muted)]">
+              Nenhum conteúdo publicado encontrado para os filtros selecionados.
+            </p>
+            {(Boolean(search.trim()) || categoryFilter !== 'all' || showInactive) && (
+              <button
+                type="button"
+                onClick={() => {
+                  setSearch('');
+                  setCategoryFilter('all');
+                  setShowInactive(false);
+                }}
+                className="mt-3 inline-flex items-center gap-1.5 rounded-lg border border-[var(--border-control)] bg-[var(--surface-pure)] px-3 py-1.5 text-xs font-semibold text-[var(--ink)] transition-colors hover:border-[var(--accent)] hover:text-[var(--accent)]"
+              >
+                Limpar filtros
+              </button>
+            )}
+          </div>
         ) : (
           <ul className="divide-y divide-[var(--border-hairline)]">
             {filtered.map((item) => {
@@ -480,6 +539,7 @@ export function SiteCatalogView({
               return (
                 <li
                   key={item.slug}
+                  data-testid={`catalog-row-${item.slug}`}
                   className="flex flex-wrap items-center justify-between gap-3 px-5 py-3.5 transition-colors hover:bg-[var(--surface-card)]"
                 >
                   <div className="min-w-0 flex-1">
@@ -499,7 +559,7 @@ export function SiteCatalogView({
                       )}
                       {itemStatus === 'excluido' && (
                         <span className="inline-flex items-center rounded-full border border-red-200 bg-red-50 px-2 py-0.5 text-[11px] font-medium text-red-800">
-                          Excluído (Soft Delete)
+                          Excluído
                         </span>
                       )}
                       {itemStatus === 'rascunho' && (
@@ -517,7 +577,9 @@ export function SiteCatalogView({
                           <span aria-hidden="true">·</span>
                         </>
                       )}
-                      <span className="font-mono">{item.slug}</span>
+                      <span className="font-mono" data-testid={`catalog-slug-${item.slug}`}>
+                        /{item.type}/{item.slug}
+                      </span>
                       {catMeta && (
                         <>
                           <span aria-hidden="true">·</span>
@@ -539,72 +601,57 @@ export function SiteCatalogView({
                   >
                     {isConfirmingDelete ? (
                       <InlineConfirm
-                        message="Soft delete?"
+                        message="Excluir este conteúdo do portal? Ele sai do ar, mas o histórico é preservado."
+                        confirmLabel="Excluir"
+                        cancelLabel="Cancelar"
                         disabled={copyingSlug === item.slug}
                         onConfirm={() => void handleCloneToDraft(item, 'soft_delete')}
                         onCancel={() => setConfirmDeleteSlug(null)}
                       />
                     ) : (
                       <>
-                        <button
-                          type="button"
+                        <IconActionButton
+                          icon={Pencil}
+                          label="Criar cópia para edição"
+                          tone="accent"
                           disabled={copyingSlug === item.slug}
-                          title="Visualizar ou editar (só cria cópia se você alterar e salvar)"
-                          aria-label={`Abrir ${item.title}`}
                           onClick={() => void handleCloneToDraft(item, 'edit')}
-                          className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-[var(--border-hairline)] bg-[var(--surface-pure)] text-[var(--ink-secondary)] transition-colors hover:border-[var(--accent)] hover:bg-[var(--accent-soft)] hover:text-[var(--accent)] disabled:opacity-60"
-                        >
-                          <Eye className="h-3.5 w-3.5" aria-hidden="true" />
-                        </button>
+                        />
 
-                        <button
-                          type="button"
-                          disabled={copyingSlug === item.slug}
-                          title="Editar (cria cópia em rascunho ao salvar alterações)"
-                          aria-label={`Editar ${item.title}`}
-                          onClick={() => void handleCloneToDraft(item, 'edit')}
-                          className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-[var(--border-hairline)] bg-[var(--surface-pure)] text-[var(--ink-secondary)] transition-colors hover:border-[var(--accent)] hover:bg-[var(--accent-soft)] hover:text-[var(--accent)] disabled:opacity-60"
-                        >
-                          <Pencil className="h-3.5 w-3.5" aria-hidden="true" />
-                        </button>
+                        <IconActionButton
+                          icon={ExternalLink}
+                          label="Abrir no portal (nova aba)"
+                          href={`${SITE_ORIGIN}${portalPath(item)}`}
+                        />
 
                         {canArchive && !isInactive && (
-                          <button
-                            type="button"
+                          <IconActionButton
+                            icon={Archive}
+                            label="Arquivar"
+                            tone="warning"
                             disabled={copyingSlug === item.slug}
-                            title="Arquivar (Soft Archive — preserva arquivo no Git)"
-                            aria-label={`Arquivar ${item.title}`}
                             onClick={() => void handleCloneToDraft(item, 'archive')}
-                            className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-[var(--border-hairline)] bg-[var(--surface-pure)] text-[var(--ink-secondary)] transition-colors hover:border-amber-300 hover:bg-amber-50 hover:text-amber-900 disabled:opacity-60"
-                          >
-                            <Archive className="h-3.5 w-3.5" aria-hidden="true" />
-                          </button>
+                          />
                         )}
 
                         {canArchive && itemStatus !== 'excluido' && (
-                          <button
-                            type="button"
+                          <IconActionButton
+                            icon={Trash2}
+                            label="Excluir"
+                            tone="muted"
                             disabled={copyingSlug === item.slug}
-                            title="Excluir logicamente do site (Soft Delete — preserva arquivo no Git)"
-                            aria-label={`Excluir ${item.title}`}
                             onClick={() => setConfirmDeleteSlug(item.slug)}
-                            className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-[var(--border-hairline)] bg-[var(--surface-pure)] text-[var(--ink-muted)] transition-colors hover:border-red-300 hover:bg-red-50 hover:text-red-700 disabled:opacity-60"
-                          >
-                            <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
-                          </button>
+                          />
                         )}
 
                         {canArchive && isInactive && (
-                          <button
-                            type="button"
+                          <IconActionButton
+                            icon={RotateCcw}
+                            label="Restaurar"
+                            tone="success"
                             disabled={copyingSlug === item.slug}
-                            title="Restaurar para publicação (status: publicado)"
-                            aria-label={`Restaurar ${item.title}`}
                             onClick={() => void handleCloneToDraft(item, 'restore')}
-                            className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-emerald-200 bg-emerald-50/70 text-emerald-800 transition-colors hover:border-emerald-400 hover:bg-emerald-100 disabled:opacity-60"
-                          >
-                            <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" />
-                          </button>
+                          />
                         )}
                       </>
                     )}

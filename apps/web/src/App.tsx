@@ -1,29 +1,18 @@
-import { lazy, useCallback, useEffect, useRef, useState } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react';
 import {
   Archive,
   ArchiveRestore,
-  BookOpen,
   ChevronDown,
   ClipboardCheck,
   Eye,
-  FileEdit,
-  FolderOpen,
-  GitBranch,
   GitPullRequest,
   History,
-  LogIn,
-  LogOut,
-  Menu,
   MessageSquareWarning,
   Pencil,
-  Plus,
   RotateCcw,
   Search,
   Send,
-  SlidersHorizontal,
   Trash2,
-  Users,
-  X,
   XCircle,
 } from 'lucide-react';
 import {
@@ -43,19 +32,21 @@ import {
   type UserRole,
 } from '@estudemarxismo/shared';
 import { DeferredBoundary } from './components/DeferredBoundary.js';
-import { AppVersionFooter } from './components/AppVersionFooter.js';
+import { AppSidebar, type SidebarNavEntry } from './components/shell/AppSidebar.js';
+import { AppTopbar } from './components/shell/AppTopbar.js';
+import { IconActionButton } from './components/ui/IconActionButton.js';
 import {
   FilterBar,
-  FormField,
   InlineConfirm,
   RejectReasonPanel,
-  buildDescribedBy,
 } from './components/forms/index.js';
 import { ToastProvider, useToast } from './components/ToastProvider.js';
 import { WebmasterTabs } from './components/WebmasterTabs.js';
 import { useWebmasterDeepLink } from './components/useWebmasterDeepLink.js';
 import { PublishFeedbackBanner, PublishProgressBanner } from './components/SiteCatalogFeedback.js';
-import { ApiError, DRAFTS_PAGE_SIZE, cmsApi, describePublishError, onAuthFailure, resolvePublishExpectedVersion, type DraftListItem } from './lib/api.js';
+import { ApiError, DRAFTS_PAGE_SIZE, cmsApi, describePublishError, onAuthFailure, resolvePublishExpectedVersion, type DashboardSummaryResponse, type DraftListItem } from './lib/api.js';
+import { useFocusTrap } from './lib/focus-trap.js';
+import { readSidebarCollapsed, writeSidebarCollapsed } from './lib/shell-preferences.js';
 import {
   STATUS_BADGE_STYLES,
   STATUS_LABELS,
@@ -65,7 +56,6 @@ import {
   publishActionLabel,
   readOnlyStatusNotice,
 } from './lib/editorial-status.js';
-import { isPrimaryActionShortcut } from './lib/shortcuts.js';
 
 // Fase 4.7 (#57) — code-splitting do chunk inicial (entry).
 // As telas e editores pesados saem do bundle carregado na primeira pintura e passam
@@ -94,8 +84,41 @@ const ReviewWorkspace = lazy(() =>
     default: m.ReviewWorkspace,
   })),
 );
+// Issue #198 — Home (dashboard) e toggle de manutenção da sidebar ficam fora do
+// chunk inicial (orçamento de bundle: check:bundle 460 kB brutos / 140 kB gzip).
+const DashboardHome = lazy(() =>
+  import('./components/dashboard/DashboardHome.js').then((m) => ({ default: m.DashboardHome })),
+);
+const SidebarMaintenanceToggle = lazy(() =>
+  import('./components/shell/SidebarMaintenanceToggle.js').then((m) => ({
+    default: m.SidebarMaintenanceToggle,
+  })),
+);
+// Tela de login (tela 11) fora do chunk inicial: só usuários sem sessão a baixam.
+const LoginScreen = lazy(() =>
+  import('./components/LoginScreen.js').then((m) => ({ default: m.LoginScreen })),
+);
 
-type ActiveSection = 'drafts' | 'catalog' | 'files' | 'review' | 'webmaster' | 'users';
+type ActiveSection = 'home' | 'drafts' | 'catalog' | 'files' | 'review' | 'webmaster' | 'users';
+
+/** Títulos de seção exibidos na trilha da topbar (UX `redesign-shell-dashboard.md` §4). */
+const SECTION_TITLES: Record<ActiveSection, string> = {
+  home: 'Início',
+  drafts: 'Meus Rascunhos',
+  catalog: 'Acervo Publicado',
+  files: 'Arquivos e Mídia',
+  review: 'Fila de Revisão',
+  webmaster: 'Área do Webmaster',
+  users: 'Equipe e Permissões',
+};
+
+/** `true` quando o alvo do evento é campo editável (input/textarea/contenteditable). */
+function isEditableTarget(target: EventTarget | null): boolean {
+  const el = target as HTMLElement | null;
+  if (!el || typeof el.tagName !== 'string') return false;
+  const tag = el.tagName.toLowerCase();
+  return tag === 'input' || tag === 'textarea' || tag === 'select' || el.isContentEditable === true;
+}
 
 /** Teto de `limit` da API — usado ao contar arquivados ocultos numa tacada. */
 const ARCHIVED_DRAFTS_COUNT_LIMIT = 500;
@@ -141,13 +164,6 @@ const ROLE_DISPLAY: Record<UserRole, string> = {
   webmaster: 'Webmaster',
 };
 
-function getInitials(name: string): string {
-  const parts = name.trim().split(/\s+/).filter(Boolean);
-  if (parts.length === 0) return 'EM';
-  if (parts.length === 1) return parts[0].slice(0, 2).toUpperCase();
-  return `${parts[0][0]}${parts[parts.length - 1][0]}`.toUpperCase();
-}
-
 function formatListDate(iso: string | null | undefined): string {
   if (!iso) return '—';
   const date = new Date(iso);
@@ -175,9 +191,26 @@ function AppShell() {
   const [devLoginEmail, setDevLoginEmail] = useState('');
   const [devLoginError, setDevLoginError] = useState<string | null>(null);
   const [signingInEmail, setSigningInEmail] = useState<string | null>(null);
-  const [activeSection, setActiveSection] = useState<ActiveSection>('drafts');
-  const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
-  // Issue #153 — `<h2>Área do Webmaster</h2>` recebe o foco ao ENTRAR na seção.
+  const [activeSection, setActiveSection] = useState<ActiveSection>('home');
+  // Issue #198 — shell com sidebar colapsável (256 ↔ 64px) + drawer móvel.
+  const [sidebarPref, setSidebarPref] = useState<boolean>(() => readSidebarCollapsed());
+  const [editorSidebarOverride, setEditorSidebarOverride] = useState<boolean | null>(null);
+  const [drawerOpen, setDrawerOpen] = useState(false);
+  const [topbarSearch, setTopbarSearch] = useState('');
+  const [catalogSearchRequest, setCatalogSearchRequest] = useState<{
+    term: string;
+    id: number;
+  } | null>(null);
+  // Resumo da Home (`GET /api/dashboard/summary`) — badges da sidebar + KPIs.
+  const [summary, setSummary] = useState<DashboardSummaryResponse | null>(null);
+  const [summaryPhase, setSummaryPhase] = useState<'loading' | 'ready' | 'error'>('loading');
+  const [summaryError, setSummaryError] = useState<string | null>(null);
+  // D2 — `?wm=maintenance` abre Webmaster em `header` e foca o toggle da sidebar.
+  const [maintenanceFocusTick, setMaintenanceFocusTick] = useState(0);
+  const [wmMaintenanceAnnounce, setWmMaintenanceAnnounce] = useState(false);
+  const maintenanceRegionRef = useRef<HTMLDivElement | null>(null);
+  const drawerRef = useRef<HTMLDivElement | null>(null);
+  // Issue #153 — título da Área do Webmaster recebe o foco ao ENTRAR na seção.
   const webmasterTitleRef = useRef<HTMLHeadingElement | null>(null);
 
   // Estado do dashboard editorial
@@ -221,8 +254,28 @@ function AppShell() {
   // banner (link do PR no sucesso; mensagem + detalhes + retry no erro).
   const [publishingDraftId, setPublishingDraftId] = useState<string | null>(null);
   const [publishAttempt, setPublishAttempt] = useState<PublishAttempt | null>(null);
-  // Issue #153 — abrir a Área do Webmaster (deep-link `?wm=`); callback estável para o hook.
-  const openWebmasterSection = useCallback(() => setActiveSection('webmaster'), []);
+  // Issue #153/#198 — abrir a Área do Webmaster (deep-link `?wm=`); callback estável
+  // para o hook. `maintenance` (D2) liga o anúncio e agenda o foco no toggle da sidebar.
+  const openWebmasterSection = useCallback((options?: { maintenance?: boolean }) => {
+    setActiveSection('webmaster');
+    if (options?.maintenance) {
+      setWmMaintenanceAnnounce(true);
+      setMaintenanceFocusTick((tick) => tick + 1);
+    }
+  }, []);
+
+  /** Colapsa/expande a sidebar: em editor, override local; fora, persiste a preferência. */
+  const toggleSidebar = useCallback(() => {
+    if (activeDraft) {
+      setEditorSidebarOverride((prev) => !(prev ?? true));
+      return;
+    }
+    setSidebarPref((prev) => {
+      const next = !prev;
+      writeSidebarCollapsed(next);
+      return next;
+    });
+  }, [activeDraft]);
 
   const loadAuthConfig = useCallback(async () => {
     try {
@@ -243,6 +296,8 @@ function AppShell() {
     setEditorInitialTab('editor');
     setEditorDirty(false);
     setPendingEditorLeave(null);
+    // R3 — fechar o editor restaura o estado salvo da sidebar (sem sobrescrever a pref).
+    setEditorSidebarOverride(null);
   }, []);
 
   const redirectToLogin = useCallback(
@@ -259,10 +314,16 @@ function AppShell() {
       setConfirmDeleteId(null);
       setRejectingDraftId(null);
       setRejectReason('');
-      setActiveSection('drafts');
+      setActiveSection('home');
       setStatusFilter('all');
-      setMobileMenuOpen(false);
+      setDrawerOpen(false);
       setDevLoginError(null);
+      setSummary(null);
+      setSummaryPhase('loading');
+      setSummaryError(null);
+      setTopbarSearch('');
+      setCatalogSearchRequest(null);
+      setWmMaintenanceAnnounce(false);
       if (notice !== undefined) {
         setAuthNotice(notice);
       }
@@ -298,7 +359,80 @@ function AppShell() {
     activeSection,
     titleRef: webmasterTitleRef,
     onOpenWebmaster: openWebmasterSection,
+    skipTitleFocus: maintenanceFocusTick > 0,
   });
+
+  // Issue #198 — foco no toggle de manutenção da sidebar no deep-link ?wm=maintenance (D2).
+  useEffect(() => {
+    if (maintenanceFocusTick === 0 || activeSection !== 'webmaster') return;
+    maintenanceRegionRef.current?.focus();
+  }, [maintenanceFocusTick, activeSection]);
+
+  // Resumo da Home: uma leitura por sessão + retry manual no banner de erro (B3).
+  const sessionUserId = session?.user.id ?? null;
+  const loadSummary = useCallback(async () => {
+    setSummaryPhase('loading');
+    setSummaryError(null);
+    try {
+      const data = await cmsApi.getDashboardSummary();
+      if (!data || typeof data !== 'object' || !data.kpis || !data.sidebarBadges) {
+        throw new ApiError(
+          500,
+          'DASHBOARD_SUMMARY_FAILED',
+          'Não foi possível carregar o resumo do painel. Tente novamente.',
+        );
+      }
+      setSummary(data);
+      setSummaryPhase('ready');
+    } catch (err) {
+      setSummary(null);
+      setSummaryError(
+        err instanceof ApiError
+          ? err.message
+          : 'Não foi possível carregar os dados agora. Verifique sua conexão e tente novamente.',
+      );
+      setSummaryPhase('error');
+    }
+  }, []);
+
+  useEffect(() => {
+    if (!sessionUserId) return;
+    void loadSummary();
+  }, [sessionUserId, loadSummary]);
+
+  // Drawer móvel (B6): foco preso (`useFocusTrap`) e `Esc` fecha SÓ o drawer.
+  useFocusTrap(drawerRef, drawerOpen);
+  useEffect(() => {
+    if (!drawerOpen) return;
+    const handleDrawerEsc = (event: KeyboardEvent) => {
+      if (event.key !== 'Escape' || event.isComposing) return;
+      // Hierarquia do `Esc`: InlineConfirm/RejectReason (nível 4) antes do drawer (5b).
+      if (drawerRef.current?.querySelector('[role="alertdialog"]')) return;
+      event.preventDefault();
+      setDrawerOpen(false);
+    };
+    document.addEventListener('keydown', handleDrawerEsc);
+    return () => document.removeEventListener('keydown', handleDrawerEsc);
+  }, [drawerOpen]);
+
+  // D1 — `Ctrl+B` colapsa a sidebar só fora de campo editável; `Ctrl+\` é global.
+  useEffect(() => {
+    if (!session) return;
+    const handleShellShortcut = (event: KeyboardEvent) => {
+      if (event.isComposing || event.altKey || (!event.ctrlKey && !event.metaKey)) return;
+      const key = event.key.toLowerCase();
+      if (key === 'b') {
+        if (isEditableTarget(event.target)) return;
+        event.preventDefault();
+        toggleSidebar();
+      } else if (key === '\\') {
+        event.preventDefault();
+        toggleSidebar();
+      }
+    };
+    document.addEventListener('keydown', handleShellShortcut);
+    return () => document.removeEventListener('keydown', handleShellShortcut);
+  }, [session, toggleSidebar]);
 
   useEffect(() => {
     fetch('/api/health')
@@ -373,8 +507,8 @@ function AppShell() {
   }
 
   function navigateWithEditorGuard(label: string, action: () => void) {
+    setDrawerOpen(false);
     if (activeDraft && editorDirty) {
-      setMobileMenuOpen(false);
       setPendingEditorLeave({ label, action });
       return;
     }
@@ -414,7 +548,7 @@ function AppShell() {
       setAuthNotice(null);
       setDevLoginEmail('');
       closeActiveDraft();
-      setActiveSection('drafts');
+      setActiveSection('home');
       setStatusFilter('all');
       notify({
         message: `Sessão iniciada como ${nextSession.user.name} (${ROLE_DISPLAY[nextSession.user.role]}).`,
@@ -527,13 +661,16 @@ function AppShell() {
     }
   }, [session, activeSection, refreshArchivedCount]);
 
-  function handleCreateNewDraft() {
+  function handleCreateNewDraft(kind?: 'textos' | 'analises') {
     if (!session) return;
     setDashboardError(null);
+    setReviewTarget(null);
+    setDrawerOpen(false);
     const now = new Date().toISOString();
     const suffix = Date.now().toString(36);
     const slug = `novo-conteudo-${suffix}`;
     const virtualKey = `virtual:new:${suffix}`;
+    const targetType: ContentType = kind === 'analises' ? 'analises' : 'textos';
 
     setActiveDraftIsVirtual(true);
     setActiveDraftVirtualOrigin('new');
@@ -541,7 +678,7 @@ function AppShell() {
     setEditorInitialTab('editor');
     setActiveDraft({
       id: virtualKey,
-      targetType: 'textos',
+      targetType,
       slug,
       title: '',
       payload: {
@@ -553,6 +690,7 @@ function AppShell() {
         fonte_nome: 'Redação Estude Marxismo',
         revisao_direitos_autorais: false,
         status: 'rascunho',
+        ...(targetType === 'analises' ? { tipo: 'ensaio' } : {}),
       },
       bodyMdx: '',
       status: 'draft',
@@ -563,6 +701,52 @@ function AppShell() {
       prUrl: null,
       createdAt: now,
       updatedAt: now,
+    });
+  }
+
+  /** Abre um rascunho pelo id (linhas da Home e ação `Corrigir` da fila). */
+  function handleOpenDraftById(draftId: string) {
+    void cmsApi
+      .getDraft(draftId)
+      .then(({ draft }) => {
+        setReviewTarget(null);
+        setActiveDraftIsVirtual(false);
+        setEditorSessionKey(draft.id);
+        setEditorInitialTab('editor');
+        setActiveDraft(draft);
+      })
+      .catch((err: unknown) => {
+        notify({
+          message: err instanceof Error ? err.message : 'Falha ao abrir o rascunho.',
+          tone: 'error',
+        });
+      });
+  }
+
+  /** Navegação pelo shell (sidebar, topbar, atalhos da Home) com a guarda de alterações. */
+  function navigateSection(id: string, label: string) {
+    navigateWithEditorGuard(label, () => {
+      closeActiveDraft();
+      setReviewTarget(null);
+      setActiveSection(id as ActiveSection);
+      setDrawerOpen(false);
+    });
+  }
+
+  /** `Enter` na busca da topbar: filtra Rascunhos/Acervo ou redireciona (P2/U5). */
+  function handleTopbarSearchSubmit() {
+    const term = topbarSearch.trim();
+    if (!term) return;
+    navigateWithEditorGuard('Buscar', () => {
+      closeActiveDraft();
+      setReviewTarget(null);
+      setSearchQuery(term);
+      if (activeSection === 'catalog') {
+        setCatalogSearchRequest({ term, id: Date.now() });
+      } else if (activeSection !== 'drafts') {
+        setActiveSection('drafts');
+      }
+      setDrawerOpen(false);
     });
   }
 
@@ -762,404 +946,178 @@ function AppShell() {
   // Sem sessão ativa: usuário não vê nenhum conteúdo nem estrutura do CMS — apenas a tela de login (/login)
   if (!session) {
     return (
-      <div
-        data-testid="cms-login-screen"
-        className="flex min-h-screen flex-col bg-[var(--bg-paper)] text-[var(--ink)]"
-      >
-        <header className="border-b border-[var(--border-hairline)] bg-[var(--surface-card)]">
-          <div className="mx-auto flex max-w-3xl items-center justify-between px-6 py-3.5">
-            <div className="flex items-center gap-3">
-              <div className="flex h-9 w-9 items-center justify-center rounded-lg bg-[var(--accent-soft)] p-1.5">
-                <img src="/brand/logo-simbolo.svg" alt="" className="h-6 w-6" />
-              </div>
-              <div>
-                <h1 className="font-display text-base font-semibold tracking-tight">
-                  Estude Marxismo — Painel Editorial
-                </h1>
-                <p className="text-xs text-[var(--ink-muted)]">Atlas Dialético · Acesso restrito</p>
-              </div>
-            </div>
-            <span className="inline-flex items-center gap-1.5 rounded-full border border-[var(--border-hairline)] bg-[var(--surface-pure)] px-3 py-1 font-mono text-xs">
-              <span
-                className={`h-2 w-2 rounded-full ${
-                  apiStatus === 'online'
-                    ? 'bg-emerald-500'
-                    : apiStatus === 'offline'
-                      ? 'bg-red-500'
-                      : 'bg-amber-400'
-                }`}
-              />
-              API: {apiStatus}
-            </span>
+      <Suspense
+        fallback={
+          <div
+            data-testid="cms-auth-checking"
+            className="flex min-h-screen items-center justify-center bg-[var(--bg-paper)] px-6 text-[var(--ink)]"
+          >
+            <p role="status" className="text-xs text-[var(--ink-muted)]">
+              Verificando sessão...
+            </p>
           </div>
-        </header>
-
-        <main className="mx-auto flex w-full max-w-2xl flex-1 flex-col justify-center gap-5 px-6 py-10">
-          {authNotice && (
-            <div
-              role="status"
-              className="rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-950"
-            >
-              <strong>Autenticação necessária:</strong> {authNotice}
-            </div>
-          )}
-
-          {authConfig?.mode === 'development' ? (
-            <section data-testid="dev-user-switcher" className="cms-card p-6">
-              <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
-                <div>
-                  <h2 className="font-display text-lg font-semibold">
-                    Entrar no CMS (Modo Desenvolvimento)
-                  </h2>
-                  <p className="mt-0.5 text-sm text-[var(--ink-muted)]">
-                    Faça login com um colaborador cadastrado para acessar o painel editorial.
-                  </p>
-                </div>
-                <span className="rounded-full border border-amber-200 bg-amber-50 px-2.5 py-0.5 font-mono text-[11px] font-medium text-amber-900">
-                  DEV LOCAL
-                </span>
-              </div>
-
-              {authConfig.devUsers && authConfig.devUsers.length > 0 && (
-                <ul className="divide-y divide-[var(--border-hairline)] overflow-hidden rounded-xl border border-[var(--border-hairline)] bg-[var(--surface-pure)]">
-                  {authConfig.devUsers.map((candidate) => (
-                    <li
-                      key={candidate.id}
-                      className="flex flex-wrap items-center justify-between gap-3 px-4 py-3 transition-colors hover:bg-[var(--surface-card)]"
-                    >
-                      <div className="flex min-w-0 items-center gap-3">
-                        <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-[var(--accent-soft)] font-mono text-xs font-semibold text-[var(--accent)]">
-                          {getInitials(candidate.name)}
-                        </span>
-                        <div className="min-w-0">
-                          <p className="truncate text-sm font-semibold text-[var(--ink)]">
-                            {candidate.name}
-                          </p>
-                          <p className="truncate font-mono text-xs text-[var(--ink-muted)]">
-                            {candidate.email}
-                          </p>
-                        </div>
-                      </div>
-                      <div className="flex items-center gap-2.5">
-                        <span className="rounded-full border border-[var(--border-hairline)] bg-[var(--surface-subtle)] px-2.5 py-0.5 text-xs font-medium text-[var(--ink-secondary)]">
-                          {ROLE_DISPLAY[candidate.role]}
-                        </span>
-                        <button
-                          type="button"
-                          disabled={signingInEmail !== null}
-                          aria-label={`Entrar como ${candidate.name}`}
-                          onClick={() => void handleDevLogin(candidate.email)}
-                          className="inline-flex items-center gap-1.5 rounded-lg bg-[var(--accent)] px-3 py-1.5 text-xs font-semibold text-[var(--on-accent)] transition-colors hover:bg-[var(--accent-hover)] disabled:opacity-60"
-                        >
-                          <LogIn className="h-3.5 w-3.5" aria-hidden="true" />
-                          {signingInEmail === candidate.email ? 'Entrando...' : 'Entrar'}
-                        </button>
-                      </div>
-                    </li>
-                  ))}
-                </ul>
-              )}
-
-              <form
-                onSubmit={(e) => {
-                  e.preventDefault();
-                  void handleDevLogin(devLoginEmail);
-                }}
-                onKeyDown={(e) => {
-                  if (e.nativeEvent.isComposing) return;
-                  if (isPrimaryActionShortcut(e) && signingInEmail === null) {
-                    e.preventDefault();
-                    e.stopPropagation();
-                    void handleDevLogin(devLoginEmail);
-                  }
-                }}
-                noValidate
-                className="mt-4 flex flex-wrap items-end gap-2.5"
-              >
-                <FormField
-                  id="dev-login-email"
-                  label="Ou informe outro e-mail cadastrado"
-                  error={devLoginError ?? undefined}
-                  className="min-w-[240px] flex-1"
-                >
-                  <input
-                    id="dev-login-email"
-                    type="email"
-                    value={devLoginEmail}
-                    onChange={(e) => {
-                      setDevLoginEmail(e.target.value);
-                      if (devLoginError) setDevLoginError(null);
-                    }}
-                    autoComplete="email"
-                    autoCorrect="off"
-                    autoCapitalize="none"
-                    spellCheck={false}
-                    aria-invalid={devLoginError ? 'true' : 'false'}
-                    aria-describedby={buildDescribedBy('dev-login-email', {
-                      hasError: Boolean(devLoginError),
-                    })}
-                    placeholder="colaborador@estudemarxismo.com.br"
-                    className="cms-input"
-                  />
-                </FormField>
-                <button
-                  type="submit"
-                  disabled={signingInEmail !== null}
-                  title="Entrar com e-mail (Ctrl+Enter)"
-                  className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--border-control)] bg-[var(--surface-pure)] px-3.5 py-2 text-xs font-semibold text-[var(--ink)] transition-colors hover:border-[var(--accent)] hover:text-[var(--accent)] disabled:opacity-60"
-                >
-                  <LogIn className="h-3.5 w-3.5" aria-hidden="true" />
-                  Entrar com e-mail
-                </button>
-              </form>
-            </section>
-          ) : (
-            <section className="cms-card space-y-4 p-7 text-center">
-              <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-xl bg-[var(--accent-soft)] p-2.5">
-                <img src="/brand/logo-simbolo.svg" alt="" className="h-7 w-7" />
-              </div>
-              <div className="space-y-1.5">
-                <h2 className="font-display text-xl font-semibold">Entrar no Painel Editorial</h2>
-                <p className="text-sm text-[var(--ink-muted)]">
-                  Este ambiente é restrito a colaboradores autenticados do Estude Marxismo. Nenhum
-                  conteúdo é exibido antes do login.
-                </p>
-              </div>
-              <div className="pt-1">
-                <a
-                  href="/"
-                  className="inline-flex items-center gap-2 rounded-lg bg-[var(--accent)] px-5 py-2.5 text-sm font-semibold text-[var(--on-accent)] transition-colors hover:bg-[var(--accent-hover)]"
-                >
-                  <LogIn className="h-4 w-4" aria-hidden="true" />
-                  Entrar via Cloudflare Access
-                </a>
-              </div>
-            </section>
-          )}
-        </main>
-      </div>
+        }
+      >
+        <LoginScreen
+          apiStatus={apiStatus}
+          authNotice={authNotice}
+          authConfig={authConfig}
+          devLoginEmail={devLoginEmail}
+          devLoginError={devLoginError}
+          signingInEmail={signingInEmail}
+          onDevLoginEmailChange={(value) => {
+            setDevLoginEmail(value);
+            if (devLoginError) setDevLoginError(null);
+          }}
+          onDevLogin={(email) => void handleDevLogin(email)}
+        />
+      </Suspense>
     );
   }
 
-  const { user, permissions } = session;
-
-  const navItems: {
-    id: ActiveSection;
-    label: string;
-    visible: boolean;
-    Icon: typeof FileEdit;
-  }[] = [
-    { id: 'drafts', label: 'Rascunhos', visible: true, Icon: FileEdit },
-    { id: 'catalog', label: 'Acervo', visible: true, Icon: BookOpen },
-    { id: 'files', label: 'Arquivos', visible: true, Icon: FolderOpen },
-    { id: 'review', label: 'Revisão', visible: permissions.canReview, Icon: ClipboardCheck },
+    const { user, permissions } = session;
+  // Issue #198 / R3 — em editor a sidebar auto-colapsa para 64px sem sobrescrever a
+  // preferência salva; ao fechar o editor o estado salvo é restaurado.
+  const sidebarCollapsed = activeDraft ? (editorSidebarOverride ?? true) : sidebarPref;
+  const sidebarEntries: SidebarNavEntry[] = [
+    { id: 'home', label: 'Início', group: 'CONTEÚDO' },
     {
-      id: 'webmaster',
-      label: 'Webmaster',
-      visible: permissions.canManageWebmaster,
-      Icon: SlidersHorizontal,
+      id: 'drafts',
+      label: 'Rascunhos',
+      group: 'CONTEÚDO',
+      badge: summary?.sidebarBadges.drafts ?? null,
     },
-    { id: 'users', label: 'Equipe', visible: permissions.canManageUsers, Icon: Users },
+    { id: 'catalog', label: 'Acervo', group: 'CONTEÚDO' },
+    { id: 'files', label: 'Arquivos', group: 'CONTEÚDO' },
   ];
+  if (permissions.canReview) {
+    sidebarEntries.push({
+      id: 'review',
+      label: 'Revisão',
+      group: 'PUBLICAÇÃO',
+      badge: summary?.sidebarBadges.review ?? null,
+    });
+  }
+  if (permissions.canManageWebmaster) {
+    sidebarEntries.push({ id: 'webmaster', label: 'Webmaster', group: 'SITE' });
+  }
+  if (permissions.canManageUsers) {
+    sidebarEntries.push({ id: 'users', label: 'Equipe', group: 'ADMINISTRAÇÃO' });
+  }
 
-  const visibleNav = navItems.filter((item) => item.visible);
+  const handleLogoutGuarded = () =>
+    navigateWithEditorGuard('Sair do CMS', () => {
+      void handleLogout();
+    });
+
+  const sidebarProps = {
+    onToggleCollapsed: toggleSidebar,
+    entries: sidebarEntries,
+    activeSection,
+    isEditorOpen: Boolean(activeDraft),
+    badgesLoading: summaryPhase === 'loading',
+    user,
+    apiStatus,
+    loggingOut,
+    onNavigate: navigateSection,
+    onLogout: handleLogoutGuarded,
+  };
+
+  const renderMaintenanceSlot = (compact: boolean) =>
+    permissions.canManageWebmaster ? (
+      <Suspense fallback={<div aria-busy="true" className="h-10" />}>
+        <SidebarMaintenanceToggle canManage collapsed={compact} />
+      </Suspense>
+    ) : undefined;
 
   return (
-    // Shell da app: coluna flex ocupando no mínimo a viewport (100dvh) para que o
-    // AppVersionFooter permaneça colado à base do documento mesmo com conteúdo curto
-    // (ex.: lista de Rascunhos vazia). O <main> usa flex: 1 0 auto para empurrar o rodapé.
-    <div
-      data-testid="cms-shell"
-      className="flex min-h-dvh flex-col bg-[var(--bg-paper)] text-[var(--ink)]"
-    >
-      {/* Navegação horizontal superior — Estúdio Modular Git-Backed (Conceito 3) */}
-      <header className="sticky top-0 z-30 border-b border-[var(--border-hairline)] bg-[var(--surface-card)]/95 backdrop-blur-sm">
-        <div className="mx-auto flex h-14 max-w-[1600px] items-center justify-between gap-4 px-4 sm:px-6">
-          <div className="flex h-full min-w-0 items-center gap-5">
-            <button
-              type="button"
-              onClick={() => {
-                navigateWithEditorGuard('Rascunhos', () => {
-                  closeActiveDraft();
-                  setActiveSection('drafts');
-                });
-              }}
-              className="flex shrink-0 items-center gap-2.5 rounded-lg py-1 pr-2 text-left transition-opacity hover:opacity-85 focus-visible:outline-2 focus-visible:outline-[var(--accent)]"
-            >
-              <span className="flex h-8 w-8 items-center justify-center rounded-lg bg-[var(--accent-soft)] p-1.5">
-                <img src="/brand/logo-simbolo.svg" alt="" className="h-5 w-5" />
-              </span>
-              <span className="leading-tight">
-                <span className="block font-display text-sm font-semibold tracking-tight text-[var(--ink)]">
-                  Estude Marxismo
-                </span>
-                <span className="block text-[11px] text-[var(--ink-muted)]">Atlas Dialético</span>
-              </span>
-            </button>
+    // Issue #198 — shell em duas colunas: sidebar fixa (256/64px) + coluna
+    // topbar/main. A linha única do root (`flex min-h-dvh`) mantém a sidebar com
+    // altura total e o `<main flex-[1_0_auto]>` ocupa o restante da coluna direita.
+    <div data-testid="cms-shell" className="flex min-h-dvh bg-[var(--bg-paper)] text-[var(--ink)]">
+      <a
+        href="#cms-main"
+        className="sr-only focus:not-sr-only focus:absolute focus:top-2 focus:left-2 focus:z-50 focus:rounded-lg focus:bg-[var(--accent)] focus:px-3 focus:py-2 focus:text-sm focus:font-semibold focus:text-[var(--on-accent)]"
+      >
+        Pular para o conteúdo principal
+      </a>
 
-            <span
-              className="hidden h-5 w-px bg-[var(--border-hairline)] md:inline-block"
-              aria-hidden="true"
-            />
-
-            <nav
-              aria-label="Navegação do CMS"
-              className="hidden h-full items-stretch gap-1 md:flex"
-            >
-              {visibleNav.map(({ id, label }) => {
-                const isCurrent = activeSection === id && !activeDraft;
-                return (
-                  <button
-                    key={id}
-                    type="button"
-                    aria-current={isCurrent ? 'page' : undefined}
-                    onClick={() => {
-                      navigateWithEditorGuard(label, () => {
-                        closeActiveDraft();
-                        setActiveSection(id);
-                      });
-                    }}
-                    className="cms-nav-link h-full px-3.5 text-sm font-medium"
-                  >
-                    {label}
-                  </button>
-                );
-              })}
-            </nav>
-          </div>
-
-          <div className="flex items-center gap-2.5">
-            <span
-              title={`Status da API: ${apiStatus}`}
-              className="hidden items-center gap-1.5 rounded-full border border-[var(--border-hairline)] bg-[var(--surface-pure)] px-2.5 py-1 font-mono text-[11px] text-[var(--ink-muted)] sm:inline-flex"
-            >
-              <span
-                className={`h-2 w-2 rounded-full ${
-                  apiStatus === 'online'
-                    ? 'bg-emerald-500'
-                    : apiStatus === 'offline'
-                      ? 'bg-red-500'
-                      : 'bg-amber-400'
-                }`}
-              />
-              {apiStatus}
-            </span>
-
-            <div className="inline-flex items-center gap-2 rounded-full border border-[var(--border-hairline)] bg-[var(--surface-pure)] py-1 pl-1.5 pr-3 text-xs">
-              <span
-                aria-hidden="true"
-                className="flex h-6 w-6 items-center justify-center rounded-full bg-[var(--ink)] font-mono text-[10px] font-semibold text-[#FAF6EF]"
-              >
-                {getInitials(user.name)}
-              </span>
-              <span className="max-w-[140px] truncate font-medium text-[var(--ink)]">
-                {user.name}
-              </span>
-              <span className="hidden text-[var(--ink-muted)] sm:inline">
-                · {ROLE_DISPLAY[user.role]}
-              </span>
-            </div>
-
-            <a
-              href="https://github.com/estudemarxismo/site"
-              target="_blank"
-              rel="noopener noreferrer"
-              title="Repositório estudemarxismo/site no GitHub"
-              aria-label="Abrir repositório estudemarxismo/site no GitHub"
-              className="hidden h-8 w-8 items-center justify-center rounded-full border border-[var(--border-hairline)] bg-[var(--surface-pure)] text-[var(--ink-secondary)] transition-colors hover:border-[var(--border-strong)] hover:text-[var(--ink)] sm:inline-flex"
-            >
-              <GitBranch className="h-4 w-4" aria-hidden="true" />
-            </a>
-
-            <button
-              type="button"
-              data-testid="logout-button"
-              disabled={loggingOut}
-              title="Sair / trocar usuário"
-              aria-label="Sair do CMS"
-              onClick={() =>
-                navigateWithEditorGuard('Sair do CMS', () => {
-                  void handleLogout();
-                })
-              }
-              className="inline-flex h-8 items-center gap-1.5 rounded-full border border-[var(--border-hairline)] bg-[var(--surface-pure)] px-2.5 text-xs font-medium text-[var(--ink-secondary)] transition-colors hover:border-red-300 hover:bg-red-50 hover:text-red-700 disabled:opacity-60"
-            >
-              <LogOut className="h-3.5 w-3.5" aria-hidden="true" />
-              <span className="hidden sm:inline">{loggingOut ? 'Saindo...' : 'Sair'}</span>
-            </button>
-
-            <button
-              type="button"
-              data-testid="mobile-nav-toggle"
-              aria-expanded={mobileMenuOpen}
-              aria-label={mobileMenuOpen ? 'Fechar menu de navegação' : 'Abrir menu de navegação'}
-              onClick={() => setMobileMenuOpen((prev) => !prev)}
-              className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-[var(--border-hairline)] bg-[var(--surface-pure)] text-[var(--ink)] md:hidden"
-            >
-              {mobileMenuOpen ? (
-                <X className="h-4 w-4" aria-hidden="true" />
-              ) : (
-                <Menu className="h-4 w-4" aria-hidden="true" />
-              )}
-            </button>
-          </div>
-        </div>
-
-        {/* Menu móvel colapsável */}
-        {mobileMenuOpen && (
-          <nav
-            aria-label="Navegação móvel do CMS"
-            className="border-t border-[var(--border-hairline)] bg-[var(--surface-pure)] px-4 py-2 md:hidden"
-          >
-            <div className="flex flex-col gap-1">
-              {visibleNav.map(({ id, label, Icon }) => {
-                const isCurrent = activeSection === id && !activeDraft;
-                return (
-                  <button
-                    key={id}
-                    type="button"
-                    aria-current={isCurrent ? 'page' : undefined}
-                    onClick={() => {
-                      navigateWithEditorGuard(label, () => {
-                        closeActiveDraft();
-                        setActiveSection(id);
-                        setMobileMenuOpen(false);
-                      });
-                    }}
-                    className={`flex items-center gap-2.5 rounded-lg px-3 py-2 text-left text-sm font-medium ${
-                      isCurrent
-                        ? 'bg-[var(--accent-soft)] text-[var(--accent)]'
-                        : 'text-[var(--ink-secondary)] hover:bg-[var(--surface-subtle)]'
-                    }`}
-                  >
-                    <Icon className="h-4 w-4" aria-hidden="true" />
-                    {label}
-                  </button>
-                );
-              })}
-              <button
-                type="button"
-                disabled={loggingOut}
-                onClick={() =>
-                  navigateWithEditorGuard('Sair do CMS', () => {
-                    void handleLogout();
-                  })
-                }
-                className="mt-1 flex items-center gap-2.5 border-t border-[var(--border-hairline)] px-3 pt-2.5 pb-2 text-left text-sm font-medium text-red-700 hover:bg-red-50"
-              >
-                <LogOut className="h-4 w-4" aria-hidden="true" />
-                {loggingOut ? 'Saindo...' : 'Sair / trocar usuário'}
-              </button>
-            </div>
-          </nav>
-        )}
-      </header>
-
-      <main
-        className={`mx-auto w-full flex-[1_0_auto] px-4 sm:px-6 ${
-          activeDraft ? 'max-w-[1600px] py-4' : 'max-w-6xl py-7'
+      <aside
+        id="cms-sidebar"
+        data-testid="app-sidebar"
+        data-collapsed={sidebarCollapsed ? 'true' : 'false'}
+        aria-label="Navegação principal"
+        className={`sticky top-0 hidden h-dvh shrink-0 border-r border-[var(--border-hairline)] bg-[var(--surface-card)] md:block ${
+          sidebarCollapsed ? 'w-16' : 'w-64'
         }`}
       >
+        <AppSidebar
+          {...sidebarProps}
+          collapsed={sidebarCollapsed}
+          maintenanceSlot={renderMaintenanceSlot(sidebarCollapsed)}
+          maintenanceRef={maintenanceRegionRef}
+        />
+      </aside>
+
+      {drawerOpen && (
+        <div className="fixed inset-0 z-40 md:hidden" data-testid="sidebar-drawer-layer">
+          <div
+            data-testid="sidebar-drawer-overlay"
+            aria-hidden="true"
+            className="absolute inset-0 bg-black/40"
+            onClick={() => setDrawerOpen(false)}
+          />
+          <div
+            ref={drawerRef}
+            id="cms-sidebar-drawer"
+            role="dialog"
+            aria-modal="true"
+            aria-label="Menu de navegação"
+            tabIndex={-1}
+            data-testid="sidebar-drawer"
+            className="absolute inset-y-0 left-0 flex w-72 max-w-[85vw] flex-col bg-[var(--surface-card)] shadow-[var(--shadow-popover)]"
+          >
+            <AppSidebar
+              {...sidebarProps}
+              collapsed={false}
+              drawer
+              onCloseDrawer={() => setDrawerOpen(false)}
+              maintenanceSlot={renderMaintenanceSlot(false)}
+            />
+          </div>
+        </div>
+      )}
+
+      <div className="flex min-h-dvh min-w-0 flex-1 flex-col" inert={drawerOpen ? true : undefined}>
+        <AppTopbar
+          sectionTitle={
+            activeDraft
+              ? 'Editor'
+              : reviewTarget
+                ? `Revisão — ${reviewTarget.title}`
+                : SECTION_TITLES[activeSection]
+          }
+          isHome={activeSection === 'home' && !activeDraft && !reviewTarget}
+          onGoHome={() => navigateSection('home', 'Início')}
+          searchValue={topbarSearch}
+          onSearchChange={setTopbarSearch}
+          onSearchSubmit={handleTopbarSearchSubmit}
+          onNewContent={() => handleCreateNewDraft()}
+          onOpenDrawer={() => setDrawerOpen((prev) => !prev)}
+          drawerOpen={drawerOpen}
+        />
+
+        <p role="status" aria-live="polite" data-testid="wm-maintenance-announcement" className="sr-only">
+          {wmMaintenanceAnnounce ? 'Modo manutenção: controle movido para a barra lateral.' : ''}
+        </p>
+
+        <main
+          id="cms-main"
+          tabIndex={-1}
+          className={`mx-auto w-full flex-[1_0_auto] scroll-mt-20 px-4 outline-none sm:px-6 lg:px-8 ${
+            activeDraft ? 'max-w-[1600px] py-4' : 'max-w-[1400px] py-7'
+          }`}
+        >
         {reviewTarget ? (
           <DeferredBoundary label="a revisão editorial">
             <ReviewWorkspace
@@ -1232,6 +1190,25 @@ function AppShell() {
               }}
             />
           </DeferredBoundary>
+        ) : activeSection === 'home' ? (
+          <DeferredBoundary label="o início">
+            <DashboardHome
+              user={user}
+              summary={summary}
+              phase={summaryPhase}
+              errorMessage={summaryError}
+              onRetry={() => void loadSummary()}
+              onOpenDraft={handleOpenDraftById}
+              onOpenReview={(draftId, title) => {
+                closeActiveDraft();
+                setReviewTarget({ id: draftId, title });
+              }}
+              onCreateContent={(kind) => handleCreateNewDraft(kind)}
+              onOpenFiles={() => navigateSection('files', 'Arquivos')}
+              onOpenWebmaster={() => navigateSection('webmaster', 'Webmaster')}
+              onOpenDrafts={() => navigateSection('drafts', 'Rascunhos')}
+            />
+          </DeferredBoundary>
         ) : activeSection === 'users' && permissions.canManageUsers ? (
           <DeferredBoundary label="a equipe">
             <UsersView currentUser={user} />
@@ -1245,6 +1222,7 @@ function AppShell() {
             <SiteCatalogView
               canSync={permissions.canReview}
               canArchive={permissions.canReview}
+              searchRequest={catalogSearchRequest}
               onOpenCatalogEntry={(entry) => {
                 const now = new Date().toISOString();
                 const virtualKey = `virtual:${entry.type}:${entry.slug}`;
@@ -1285,47 +1263,45 @@ function AppShell() {
               <p className="font-mono text-xs uppercase tracking-wider text-[var(--accent)]">
                 Estrutura do Portal
               </p>
-              <h2
+              <h1
                 ref={webmasterTitleRef}
                 tabIndex={-1}
-                className="mt-1 scroll-mt-20 font-display text-2xl font-semibold outline-none focus-visible:outline-2 focus-visible:outline-[var(--accent)]"
+                className="mt-1 scroll-mt-20 font-display text-2xl font-bold outline-none focus-visible:outline-2 focus-visible:outline-[var(--accent)]"
               >
                 Área do Webmaster
-              </h2>
+              </h1>
               <p className="mt-1 text-sm text-[var(--ink-muted)]">
-                Edite a operação e a estrutura do portal — manutenção, cabeçalho, rodapé, categorias
-                e FAQ. Cada publicação abre um Pull Request no repositório do site.
+                Configurações de estrutura, navegação e páginas institucionais do portal.
               </p>
             </div>
-            {/* Issue #153 — 5 módulos em abas (Operação × Conteúdo do site), deep-link ?wm= e
-                keep-alive; a lista estática WEBMASTER_AREAS foi dobrada no tablist (P1). */}
+            <p
+              role="note"
+              data-testid="wm-maintenance-moved-note"
+              className="rounded-lg border border-[var(--border-hairline)] bg-[var(--surface-subtle)] px-3 py-2 text-xs text-[var(--ink-secondary)]"
+            >
+              <span aria-hidden="true">ℹ </span>
+              O controle rápido de Modo manutenção agora fica na barra lateral (abaixo dos menus),
+              acessível de qualquer tela.
+            </p>
+            {/* Issue #153/#198 — 4 abas estruturais (`header` é a padrão); o Modo manutenção
+                saiu do tablist e vive na sidebar (R11/D2). */}
             <WebmasterTabs canManage={permissions.canManageWebmaster} />
           </section>
         ) : (
           <div className="space-y-5">
-            {/* Cabeçalho de página limpo */}
-            <div className="flex flex-wrap items-end justify-between gap-4">
-              <div>
-                <h2 className="font-display text-2xl font-semibold tracking-tight text-[var(--ink)]">
-                  {activeSection === 'review' ? 'Fila de Revisão' : 'Meus Rascunhos'}
-                </h2>
-                <p className="mt-1 text-sm text-[var(--ink-muted)]">
-                  {activeSection === 'review'
-                    ? 'Conteúdos enviados por escritores aguardando revisão editorial e abertura de PR.'
-                    : 'Rascunhos salvos no estúdio antes de seguir para revisão e publicação no GitHub.'}
-                </p>
-              </div>
-
-              <div className="flex flex-wrap gap-2.5">
-                <button
-                  type="button"
-                  onClick={() => handleCreateNewDraft()}
-                  className="inline-flex items-center gap-1.5 rounded-lg bg-[var(--accent)] px-4 py-2 text-xs font-semibold text-[var(--on-accent)] transition-colors hover:bg-[var(--accent-hover)]"
-                >
-                  <Plus className="h-3.5 w-3.5" aria-hidden="true" />
-                  Novo Conteúdo
-                </button>
-              </div>
+            {/* Cabeçalho de página (h1 — UX §5) */}
+            <div>
+              <h1
+                data-testid="section-title"
+                className="font-display text-2xl font-bold tracking-tight text-[var(--ink)]"
+              >
+                {activeSection === 'review' ? 'Fila de Revisão' : 'Meus Rascunhos'}
+              </h1>
+              <p className="mt-1 text-sm text-[var(--ink-muted)]">
+                {activeSection === 'review'
+                  ? 'Conteúdos enviados por escritores aguardando revisão editorial e abertura de PR.'
+                  : 'Gerencie rascunhos locais, envios para revisão e PRs abertos no site.'}
+              </p>
             </div>
 
             {/* Barra de filtros unificada com landmark <search> */}
@@ -1497,15 +1473,32 @@ function AppShell() {
             {/* Lista editorial limpa */}
             <div className="cms-card overflow-hidden">
               {loadingDrafts ? (
-                <p className="p-6 text-sm text-[var(--ink-muted)]">Carregando rascunhos...</p>
+                <div data-testid="drafts-loading" aria-busy="true" className="space-y-3 p-5">
+                  {[0, 1, 2, 3].map((row) => (
+                    <div
+                      key={row}
+                      className="h-14 animate-pulse rounded-lg bg-[var(--surface-subtle)] motion-reduce:animate-none"
+                    />
+                  ))}
+                  <span className="sr-only">Carregando rascunhos…</span>
+                </div>
               ) : visibleDrafts.length === 0 ? (
-                <div className="p-10 text-center">
+                <div data-testid="drafts-empty" className="p-10 text-center">
                   <p className="text-sm font-medium text-[var(--ink)]">
                     Nenhum rascunho encontrado para os filtros atuais.
                   </p>
-                  <p className="mt-1 text-xs text-[var(--ink-muted)]">
-                    Crie um novo conteúdo acima ou abra uma cópia a partir do Acervo publicado.
-                  </p>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setSearchQuery('');
+                      setTypeFilter('all');
+                      setCategoryFilter('all');
+                      setStatusFilter('all');
+                    }}
+                    className="mt-3 inline-flex items-center gap-1.5 rounded-lg border border-[var(--border-control)] bg-[var(--surface-pure)] px-3 py-1.5 text-xs font-semibold text-[var(--ink)] transition-colors hover:border-[var(--accent)] hover:text-[var(--accent)]"
+                  >
+                    Limpar filtros
+                  </button>
                 </div>
               ) : (
                 <ul className="divide-y divide-[var(--border-hairline)]">
@@ -1542,6 +1535,20 @@ function AppShell() {
                       >
                         <div className="flex flex-wrap items-center justify-between gap-4">
                           <div className="min-w-0 flex-1">
+                            {/* UX #198: chip de status à esquerda ACIMA do título */}
+                            <div className="mb-1 flex flex-wrap items-center gap-2">
+                              {d.deletedAt ? (
+                                <span className="inline-flex items-center rounded-full border border-red-200 bg-red-50 px-2.5 py-0.5 text-[11px] font-medium text-red-800">
+                                  Excluído (Lixeira)
+                                </span>
+                              ) : (
+                                <span
+                                  className={`inline-flex items-center rounded-full border px-2.5 py-0.5 text-[11px] font-medium ${STATUS_BADGE_STYLES[d.status]}`}
+                                >
+                                  {STATUS_LABELS[d.status]}
+                                </span>
+                              )}
+                            </div>
                             <div className="flex flex-wrap items-center gap-2">
                               {d.deletedAt ? (
                                 <span className="font-display text-base font-semibold text-[var(--ink-muted)] line-through">
@@ -1557,17 +1564,6 @@ function AppShell() {
                                 >
                                   {d.title}
                                 </button>
-                              )}
-                              {d.deletedAt ? (
-                                <span className="inline-flex items-center rounded-full border border-red-200 bg-red-50 px-2.5 py-0.5 text-[11px] font-medium text-red-800">
-                                  Excluído (Lixeira)
-                                </span>
-                              ) : (
-                                <span
-                                  className={`inline-flex items-center rounded-full border px-2.5 py-0.5 text-[11px] font-medium ${STATUS_BADGE_STYLES[d.status]}`}
-                                >
-                                  {STATUS_LABELS[d.status]}
-                                </span>
                               )}
                             </div>
                             <div className="mt-1 flex flex-wrap items-center gap-2 text-xs text-[var(--ink-muted)]">
@@ -1696,102 +1692,75 @@ function AppShell() {
                           >
                             {isConfirmingDelete ? (
                               <InlineConfirm
-                                message="Excluir?"
+                                message="Mover para a lixeira?"
+                                confirmLabel="Mover para a lixeira"
+                                cancelLabel="Cancelar"
                                 disabled={isBusy}
                                 onConfirm={() => void handleListDeleteDraft(d)}
                                 onCancel={() => setConfirmDeleteId(null)}
                               />
                             ) : d.deletedAt ? (
                               <>
-                                <button
-                                  type="button"
+                                <IconActionButton
+                                  icon={History}
+                                  label="Ver histórico"
                                   disabled={isBusy}
-                                  title="Histórico de criação, edição e revisão"
-                                  aria-label={`Ver histórico de ${d.title}`}
                                   onClick={() => setHistoryTarget({ id: d.id, title: d.title })}
-                                  className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-[var(--border-hairline)] bg-[var(--surface-pure)] text-[var(--ink-secondary)] transition-colors hover:border-[var(--accent)] hover:bg-[var(--accent-soft)] hover:text-[var(--accent)] disabled:opacity-50"
-                                >
-                                  <History className="h-3.5 w-3.5" aria-hidden="true" />
-                                </button>
+                                />
                                 {actions.canRestoreDeleted && (
-                                  <button
-                                    type="button"
+                                  <IconActionButton
+                                    icon={RotateCcw}
+                                    label="Restaurar da lixeira"
+                                    tone="success"
                                     disabled={isBusy}
-                                    title="Restaurar da lixeira"
-                                    aria-label={`Restaurar ${d.title} da lixeira`}
                                     onClick={() => void handleListRestoreDeletedDraft(d)}
-                                    className="inline-flex items-center gap-1.5 rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-1.5 text-xs font-semibold text-emerald-900 transition-colors hover:bg-emerald-100 disabled:opacity-50"
-                                  >
-                                    <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" />
-                                    Restaurar
-                                  </button>
+                                  />
                                 )}
                               </>
                             ) : (
                               <>
                                 {canReviewRow && (
-                                  <button
-                                    type="button"
+                                  <IconActionButton
+                                    icon={ClipboardCheck}
+                                    label="Abrir revisão"
+                                    tone="accent"
+                                    testId={`review-open-${d.id}`}
                                     disabled={isBusy}
-                                    data-testid={`review-open-${d.id}`}
-                                    title="Revisar: prévia, comparação, checklist e comentários"
-                                    aria-label={`Revisar ${d.title}`}
                                     onClick={() => {
                                       setConfirmDeleteId(null);
                                       setRejectingDraftId(null);
                                       setRejectReason('');
                                       setReviewTarget({ id: d.id, title: d.title });
                                     }}
-                                    className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-[var(--accent)]/40 bg-[var(--accent-soft)] px-2.5 text-xs font-semibold text-[var(--accent)] transition-colors hover:border-[var(--accent)] hover:bg-[var(--accent-soft)] disabled:opacity-50"
-                                  >
-                                    <ClipboardCheck className="h-3.5 w-3.5" aria-hidden="true" />
-                                    <span>Revisar</span>
-                                  </button>
+                                  />
                                 )}
-                                <button
-                                  type="button"
+                                <IconActionButton
+                                  icon={History}
+                                  label="Ver histórico"
                                   disabled={isBusy}
-                                  title="Histórico de criação, edição e revisão"
-                                  aria-label={`Ver histórico de ${d.title}`}
                                   onClick={() => setHistoryTarget({ id: d.id, title: d.title })}
-                                  className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-[var(--border-hairline)] bg-[var(--surface-pure)] text-[var(--ink-secondary)] transition-colors hover:border-[var(--accent)] hover:bg-[var(--accent-soft)] hover:text-[var(--accent)] disabled:opacity-50"
-                                >
-                                  <History className="h-3.5 w-3.5" aria-hidden="true" />
-                                </button>
+                                />
                                 {canEditRow ? (
-                                  <button
-                                    type="button"
+                                  <IconActionButton
+                                    icon={Pencil}
+                                    label="Editar rascunho"
                                     disabled={isBusy}
-                                    title="Editar"
-                                    aria-label={`Editar ${d.title}`}
-                                    onClick={() => {
-                                      openPersistedDraft(d, 'editor');
-                                    }}
-                                    className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-[var(--border-hairline)] bg-[var(--surface-pure)] text-[var(--ink-secondary)] transition-colors hover:border-[var(--accent)] hover:bg-[var(--accent-soft)] hover:text-[var(--accent)] disabled:opacity-50"
-                                  >
-                                    <Pencil className="h-3.5 w-3.5" aria-hidden="true" />
-                                  </button>
+                                    onClick={() => openPersistedDraft(d, 'editor')}
+                                  />
                                 ) : (
-                                  <button
-                                    type="button"
+                                  <IconActionButton
+                                    icon={Eye}
+                                    label="Visualizar"
+                                    tone="muted"
                                     disabled={isBusy}
-                                    title="Visualizar (somente leitura)"
-                                    aria-label={`Visualizar ${d.title}`}
-                                    onClick={() => {
-                                      openPersistedDraft(d, 'editor');
-                                    }}
-                                    className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-[var(--border-hairline)] bg-[var(--surface-pure)] text-[var(--ink-muted)] transition-colors hover:border-[var(--border-strong)] hover:text-[var(--ink)] disabled:opacity-50"
-                                  >
-                                    <Eye className="h-3.5 w-3.5" aria-hidden="true" />
-                                  </button>
+                                    onClick={() => openPersistedDraft(d, 'editor')}
+                                  />
                                 )}
-
                                 {actions.canSubmitForReview && (
-                                  <button
-                                    type="button"
+                                  <IconActionButton
+                                    icon={Send}
+                                    label="Enviar para revisão"
                                     disabled={isBusy}
-                                    title="Enviar para revisão"
-                                    aria-label={`Enviar ${d.title} para revisão`}
                                     onClick={() =>
                                       void handleListStatusAction(
                                         d,
@@ -1799,41 +1768,25 @@ function AppShell() {
                                         `"${d.title}" enviado para revisão.`,
                                       )
                                     }
-                                    className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-[var(--border-hairline)] bg-[var(--surface-pure)] text-[var(--ink-secondary)] transition-colors hover:border-[var(--accent)] hover:bg-[var(--accent-soft)] hover:text-[var(--accent)] disabled:opacity-50"
-                                  >
-                                    <Send className="h-3.5 w-3.5" aria-hidden="true" />
-                                  </button>
+                                  />
                                 )}
-
                                 {canPublishRow && (
-                                  <button
-                                    type="button"
+                                  <IconActionButton
+                                    icon={GitPullRequest}
+                                    label={publishActionLabel(d.status)}
+                                    tone="accent"
+                                    testId={`publish-pr-${d.id}`}
                                     disabled={isBusy}
-                                    data-testid={`publish-pr-${d.id}`}
-                                    title={
-                                      d.status === 'pr_open'
-                                        ? 'Atualizar o Pull Request existente no GitHub'
-                                        : 'Publicar via PR (abre Pull Request no GitHub)'
-                                    }
-                                    aria-label={`${publishActionLabel(d.status)} ${d.title}`}
                                     onClick={() => void handleListPublishViaPr(d)}
-                                    className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-sky-200 bg-sky-50/70 px-2.5 text-xs font-semibold text-sky-900 transition-colors hover:border-sky-400 hover:bg-sky-100 disabled:opacity-50"
-                                  >
-                                    <GitPullRequest
-                                      className={`h-3.5 w-3.5 ${isPublishingRow ? 'animate-pulse motion-reduce:animate-none' : ''}`}
-                                      aria-hidden="true"
-                                    />
-                                    <span>{isPublishingRow ? 'Publicando…' : publishActionLabel(d.status)}</span>
-                                  </button>
+                                  />
                                 )}
-
                                 {actions.canRequestChanges && (
-                                  <button
-                                    type="button"
+                                  <IconActionButton
+                                    icon={XCircle}
+                                    label="Recusar e solicitar ajustes"
+                                    tone="danger"
+                                    ariaExpanded={isRejecting}
                                     disabled={isBusy}
-                                    title="Recusar / Solicitar ajustes"
-                                    aria-label={`Recusar ${d.title}`}
-                                    aria-expanded={isRejecting}
                                     onClick={() => {
                                       setConfirmDeleteId(null);
                                       if (isRejecting) {
@@ -1844,18 +1797,14 @@ function AppShell() {
                                         setRejectReason('');
                                       }
                                     }}
-                                    className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-rose-200 bg-rose-50/70 text-rose-800 transition-colors hover:border-rose-400 hover:bg-rose-100 disabled:opacity-50"
-                                  >
-                                    <XCircle className="h-3.5 w-3.5" aria-hidden="true" />
-                                  </button>
+                                  />
                                 )}
-
                                 {actions.canArchive && (
-                                  <button
-                                    type="button"
+                                  <IconActionButton
+                                    icon={Archive}
+                                    label="Arquivar"
+                                    tone="warning"
                                     disabled={isBusy}
-                                    title="Arquivar"
-                                    aria-label={`Arquivar ${d.title}`}
                                     onClick={() =>
                                       void handleListStatusAction(
                                         d,
@@ -1863,18 +1812,14 @@ function AppShell() {
                                         `"${d.title}" arquivado. Use o filtro "Arquivado" para restaurar.`,
                                       )
                                     }
-                                    className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-[var(--border-hairline)] bg-[var(--surface-pure)] text-[var(--ink-secondary)] transition-colors hover:border-amber-300 hover:bg-amber-50 hover:text-amber-900 disabled:opacity-50"
-                                  >
-                                    <Archive className="h-3.5 w-3.5" aria-hidden="true" />
-                                  </button>
+                                  />
                                 )}
-
                                 {actions.canRestore && (
-                                  <button
-                                    type="button"
+                                  <IconActionButton
+                                    icon={ArchiveRestore}
+                                    label="Restaurar rascunho"
+                                    tone="success"
                                     disabled={isBusy}
-                                    title="Restaurar rascunho"
-                                    aria-label={`Restaurar ${d.title}`}
                                     onClick={() =>
                                       void handleListStatusAction(
                                         d,
@@ -1882,26 +1827,19 @@ function AppShell() {
                                         `"${d.title}" restaurado para rascunho.`,
                                       )
                                     }
-                                    className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-[var(--border-hairline)] bg-[var(--surface-pure)] text-[var(--ink-secondary)] transition-colors hover:border-emerald-300 hover:bg-emerald-50 hover:text-emerald-800 disabled:opacity-50"
-                                  >
-                                    <ArchiveRestore className="h-3.5 w-3.5" aria-hidden="true" />
-                                  </button>
+                                  />
                                 )}
-
                                 {actions.canDelete && (
-                                  <button
-                                    type="button"
+                                  <IconActionButton
+                                    icon={Trash2}
+                                    label="Mover para a lixeira"
+                                    tone="muted"
                                     disabled={isBusy}
-                                    title="Excluir"
-                                    aria-label={`Excluir ${d.title}`}
                                     onClick={() => {
                                       setRejectingDraftId(null);
                                       setConfirmDeleteId(d.id);
                                     }}
-                                    className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-[var(--border-hairline)] bg-[var(--surface-pure)] text-[var(--ink-muted)] transition-colors hover:border-red-300 hover:bg-red-50 hover:text-red-700 disabled:opacity-50"
-                                  >
-                                    <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
-                                  </button>
+                                  />
                                 )}
                               </>
                             )}
@@ -1961,9 +1899,8 @@ function AppShell() {
             </div>
           </div>
         )}
-      </main>
-
-      <AppVersionFooter />
+        </main>
+      </div>
 
       {historyTarget && (
         <DeferredBoundary label="o histórico editorial" fallbackClassName="fixed inset-0 z-50 items-center justify-center bg-black/35">

@@ -105,9 +105,11 @@ describe('Teclado — drawer de histórico (focus-trap) #54', () => {
     );
 
     render(<App />);
+    const nav = await screen.findByRole('navigation', { name: 'Seções do CMS' });
+    fireEvent.click(within(nav).getByRole('button', { name: /^Rascunhos/ }));
     const row = await screen.findByTestId('draft-row-d-kb-1');
     const trigger = within(row).getByRole('button', {
-      name: 'Ver histórico de A Guerra Civil na França',
+      name: 'Ver histórico',
     });
 
     // Simula o foco do gatilho (em navegador real, o clique foca o botão).

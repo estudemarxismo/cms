@@ -29,7 +29,7 @@ const DRAFT_BODY =
 
 // Locators reutilizados (sempre por papel/label — nunca por classe ou posição).
 const loginScreen = (page: Page) => page.getByTestId('cms-login-screen');
-const mainNav = (page: Page) => page.getByRole('navigation', { name: 'Navegação do CMS' });
+const mainNav = (page: Page) => page.getByRole('navigation', { name: 'Seções do CMS' });
 
 /**
  * Asserção de toast determinística.
@@ -127,11 +127,14 @@ test('(a–f) fluxo editorial: login → criar → editar → revisar → public
   await page.getByRole('button', { name: `Entrar como ${E2E_WRITER.name}` }).click();
 
   await expect(mainNav(page)).toBeVisible();
-  const draftsNav = mainNav(page).getByRole('button', { name: 'Rascunhos' });
+  // #198 — pós-login a seção inicial é a Home (Início); Rascunhos abre pela sidebar.
+  await expect(page.getByTestId('dashboard-home')).toBeVisible();
+  const draftsNav = mainNav(page).getByRole('button', { name: /^Rascunhos/ });
+  await draftsNav.click();
   await expect(draftsNav).toHaveAttribute('aria-current', 'page');
   await expect(page.getByRole('heading', { name: 'Meus Rascunhos' })).toBeVisible();
   // Escritor não pode ver a fila de revisão nem a área de equipe.
-  await expect(mainNav(page).getByRole('button', { name: 'Revisão' })).toHaveCount(0);
+  await expect(mainNav(page).getByRole('button', { name: /^Revisão/ })).toHaveCount(0);
 
   // ── (b) Criar rascunho (lazy draft, sem autosave) ──────────────────────────
   await page.getByRole('button', { name: 'Novo Conteúdo' }).click();
@@ -159,7 +162,7 @@ test('(a–f) fluxo editorial: login → criar → editar → revisar → public
   // na etapa (e). Aqui basta o schema ficar válido com o campo desmarcado.
   await expect(page.locator('#ed-direitos')).toBeDisabled();
 
-  await expect(page.getByTestId('zod-schema-pill')).toContainText('Schema Válido');
+  await expect(page.getByTestId('zod-schema-pill')).toContainText('Pronto para revisão');
 
   // Salvar (manual — nada foi persistido até aqui)
   await page.getByRole('button', { name: 'Salvar rascunho' }).click();
@@ -209,7 +212,7 @@ test('(a–f) fluxo editorial: login → criar → editar → revisar → public
   await page.reload();
   await expect(mainNav(page)).toBeVisible();
 
-  await mainNav(page).getByRole('button', { name: 'Revisão' }).click();
+  await mainNav(page).getByRole('button', { name: /^Revisão/ }).click();
   await expect(page.getByRole('heading', { name: 'Fila de Revisão' })).toBeVisible();
 
   const reviewRow = page.getByTestId(`draft-row-${draftId}`);
@@ -219,7 +222,7 @@ test('(a–f) fluxo editorial: login → criar → editar → revisar → public
   // A lista oferece a publicação via PR (substitui o antigo "Aprovar", que
   // publicava direto no SQLite e não abria branch/PR no Git).
   const publishButton = reviewRow.getByRole('button', {
-    name: `Publicar via PR ${DRAFT_TITLE}`,
+    name: 'Publicar via PR',
   });
   await expect(publishButton).toBeVisible();
 
@@ -248,7 +251,7 @@ test('(a–f) fluxo editorial: login → criar → editar → revisar → public
   // O item sai da fila de revisão (pr_open não é mais in_review).
   await page.reload();
   await expect(mainNav(page)).toBeVisible();
-  await mainNav(page).getByRole('button', { name: 'Revisão' }).click();
+  await mainNav(page).getByRole('button', { name: /^Revisão/ }).click();
   await expect(page.getByRole('heading', { name: 'Fila de Revisão' })).toBeVisible();
   await expect(page.getByTestId(`draft-row-${draftId}`)).toHaveCount(0);
 
@@ -293,6 +296,7 @@ test('(a–f) fluxo editorial: login → criar → editar → revisar → public
   //    aparece com filtro explícito `?status=published`. ─────────────────────
   await logout(page);
   await loginAs(page, E2E_WRITER.name);
+  await mainNav(page).getByRole('button', { name: /^Rascunhos/ }).click();
   await expect(page.getByRole('heading', { name: 'Meus Rascunhos' })).toBeVisible();
 
   // Fix "Meus Rascunhos lista acervo publicado": o default ativo exclui o publicado.
@@ -344,6 +348,7 @@ test('a11y (axe-core): listagem autenticada de rascunhos sem violações sérias
   page,
 }) => {
   await loginAs(page, E2E_WRITER.name);
+  await mainNav(page).getByRole('button', { name: /^Rascunhos/ }).click();
   await expect(page.getByRole('heading', { name: 'Meus Rascunhos' })).toBeVisible();
 
   const results = await new AxeBuilder({ page })
@@ -398,7 +403,7 @@ test('a11y (axe-core): Área do Webmaster (5 abas) com WCAG 2.2 AA em navegador 
 
   // A tag `wcag22aa` (2.5.8/target-size) só mede pixels em navegador real: o jsdom não tem
   // layout e dá PASS até para alvo de 4 px (R2-2). Cada aba é auditada no estado visível.
-  await expectNoBlockingViolations('Modo manutenção');
+  // #198 — `Modo manutenção` saiu do tablist (vive na sidebar); as 4 abas estruturais são auditadas.
   const lazyTabs = [
     ['Cabeçalho e menus', 'webmaster-navigation-panel'],
     ['Rodapé', 'webmaster-footer-panel'],
