@@ -62,6 +62,7 @@ import {
   publishActionLabel,
   readOnlyStatusNotice,
 } from '../lib/editorial-status.js';
+import { countEditorialWords, formatEditorialCount } from '../lib/editorial-text.js';
 import { extractMdxImports, recombineMdxImports } from '../lib/mdx-imports.js';
 import { isPrimaryActionShortcut } from '../lib/shortcuts.js';
 import { AuthorsListField } from './AuthorsListField.js';
@@ -342,7 +343,11 @@ export function TextAnalysisEditor({
 
   // Abas do documento (Conceito 3) e foco opcional do editor
   const [activeTab, setActiveTab] = useState<WorkspaceTab>(initialTab);
-  const [showPreviewSplit, setShowPreviewSplit] = useState(true);
+  // U2 (GATE 1 #198): Preview ligado em ≥ 1024px e desligado em < 1024px; o toggle
+  // continua disponível em qualquer breakpoint.
+  const [showPreviewSplit, setShowPreviewSplit] = useState<boolean>(
+    () => typeof window === 'undefined' || window.innerWidth >= 1024,
+  );
 
   // Estado de salvamento, validação progressiva (on-blur / submit) e envio
   const [saveState, setSaveState] = useState<'saved' | 'dirty' | 'saving' | 'error'>('saved');
@@ -1404,7 +1409,7 @@ export function TextAnalysisEditor({
               {isFormValid ? (
                 <>
                   <CheckCircle2 className="h-3.5 w-3.5 text-emerald-600" aria-hidden="true" />
-                  Schema Válido
+                  Pronto para revisão · Direitos autorais confirmados
                 </>
               ) : (
                 <>
@@ -1420,21 +1425,20 @@ export function TextAnalysisEditor({
                 type="button"
                 data-testid="toggle-split-preview"
                 aria-pressed={showPreviewSplit}
-                title={showPreviewSplit ? 'Expandir editor em largura total' : 'Mostrar Preview ao lado'}
+                title={showPreviewSplit ? 'Ocultar pré-visualização' : 'Mostrar pré-visualização'}
                 onClick={() => setShowPreviewSplit((prev) => !prev)}
-                className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--border-hairline)] bg-[var(--surface-pure)] px-2.5 py-1.5 text-xs font-medium text-[var(--ink-secondary)] transition-colors hover:border-[var(--border-strong)] hover:text-[var(--ink)]"
+                className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs font-medium transition-colors ${
+                  showPreviewSplit
+                    ? 'border-[var(--accent)]/40 bg-[var(--accent-soft)] text-[var(--accent)] hover:border-[var(--accent)]'
+                    : 'border-[var(--border-hairline)] bg-[var(--surface-pure)] text-[var(--ink-secondary)] hover:border-[var(--border-strong)] hover:text-[var(--ink)]'
+                }`}
               >
                 {showPreviewSplit ? (
-                  <>
-                    <Maximize2 className="h-3.5 w-3.5" aria-hidden="true" />
-                    <span className="hidden sm:inline">Foco</span>
-                  </>
+                  <Maximize2 className="h-3.5 w-3.5" aria-hidden="true" />
                 ) : (
-                  <>
-                    <Minimize2 className="h-3.5 w-3.5" aria-hidden="true" />
-                    <span className="hidden sm:inline">Split Preview</span>
-                  </>
+                  <Minimize2 className="h-3.5 w-3.5" aria-hidden="true" />
                 )}
+                <span>Preview</span>
               </button>
             )}
 
@@ -1851,10 +1855,17 @@ export function TextAnalysisEditor({
                   }}
                 />
               </DeferredBoundary>
+              {/* U3 (GATE 1 #198) — rodapé do painel de edição (sem aria-live). */}
+              <p
+                data-testid="editor-text-counter"
+                className="mt-2 text-right font-mono text-[11px] text-[var(--ink-muted)]"
+              >
+                {formatEditorialCount(countEditorialWords(editableBody))}
+              </p>
             </div>
 
             {showPreviewSplit && (
-              <div className="min-h-[38rem] min-w-0">
+              <div data-testid="editor-preview-column" className="min-h-[38rem] min-w-0">
                 <DeferredBoundary label="o preview ao vivo">
                   <MdxPreview
                     title={titulo}

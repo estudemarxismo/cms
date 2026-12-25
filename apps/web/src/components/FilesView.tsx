@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState, type DragEvent } from 'react';
+import { useCallback, useEffect, useRef, useState, type DragEvent } from 'react';
 import {
   Copy,
   Download,
@@ -22,13 +22,110 @@ import {
   type User,
 } from '@estudemarxismo/shared';
 import { ApiError, cmsApi } from '../lib/api.js';
-import { FilterBar, FormField, InlineConfirm } from './forms/index.js';
+import {
+  readFilesViewMode,
+  writeFilesViewMode,
+  type FilesViewMode,
+} from '../lib/shell-preferences.js';
+import { FilterBar, FormField, InlineConfirm, SegmentedRadioGroup } from './forms/index.js';
 import { useToast } from './ToastProvider.js';
+import { IconActionButton } from './ui/IconActionButton.js';
 
 interface FilesViewProps {
   currentUser: User;
 }
 
+/** Opções do seletor `Blocos | Lista` (R10 / UX §4). */
+const VIEW_MODE_OPTIONS: { value: FilesViewMode; label: string }[] = [
+  { value: 'grid', label: 'Blocos' },
+  { value: 'list', label: 'Lista' },
+];
+
+/** Ícone do tipo de mídia (usado no metadado e na lista). */
+function KindIcon({ kind }: { kind: MediaKind }) {
+  if (kind === 'image' || kind === 'gif') {
+    return <ImageIcon className="h-3 w-3 shrink-0" aria-hidden="true" />;
+  }
+  if (kind === 'video') return <FileVideo className="h-3 w-3 shrink-0" aria-hidden="true" />;
+  if (kind === 'audio') return <FileAudio className="h-3 w-3 shrink-0" aria-hidden="true" />;
+  return <FileText className="h-3 w-3 shrink-0" aria-hidden="true" />;
+}
+
+/** Ações de um arquivo (copiar link, baixar, excluir/restaurar ou confirmação inline). */
+function AssetActions({
+  asset,
+  viewingTrash,
+  canDelete,
+  confirming,
+  onRestore,
+  onCopyUrl,
+  onRequestDelete,
+  onConfirmDelete,
+  onCancelDelete,
+}: {
+  asset: MediaAsset;
+  viewingTrash: boolean;
+  canDelete: boolean;
+  confirming: boolean;
+  onRestore: () => void;
+  onCopyUrl: () => void;
+  onRequestDelete: () => void;
+  onConfirmDelete: () => void;
+  onCancelDelete: () => void;
+}) {
+  if (viewingTrash) {
+    return canDelete ? (
+      <IconActionButton icon={RotateCcw} label="Restaurar" tone="success" onClick={onRestore} />
+    ) : null;
+  }
+  if (confirming) {
+    return (
+      <InlineConfirm
+        message="Mover para lixeira?"
+        confirmLabel="Mover para a lixeira"
+        cancelLabel="Cancelar"
+        onConfirm={onConfirmDelete}
+        onCancel={onCancelDelete}
+        className="w-full"
+      />
+    );
+  }
+  return (
+    <>
+      <IconActionButton icon={Copy} label="Copiar link" onClick={onCopyUrl} />
+      <IconActionButton
+        icon={Download}
+        label="Baixar"
+        href={`${asset.url}?download=1`}
+      />
+      {canDelete && (
+        <IconActionButton
+          icon={Trash2}
+          label="Mover para a lixeira"
+          tone="danger"
+          onClick={onRequestDelete}
+        />
+      )}
+    </>
+  );
+}
+
+/**
+ * Arquivos e Mídia — biblioteca central de uploads (`GET/POST /api/media`).
+ *
+ * Redesign #198 (R10 / UX §0.1 tela 07): título `Arquivos e Mídia`, filtros lado a
+ * lado à esquerda e seletor segmentado `Blocos | Lista` à direita (preferência em
+ * `localStorage['cms.files.viewMode']`, fallback `grid`), skeleton compatível com o
+ * modo ativo e ações de linha em `IconActionButton` com tooltip acessível. Upload,
+ * filtros por tipo, busca, exclusão lógica e restauração são preservados.
+ *
+ * @param props Usuário da sessão (dono das permissões de exclusão do arquivo).
+ * @returns A tela da biblioteca de arquivos.
+ * @example
+ * ```tsx
+ * <FilesView currentUser={user} />
+ * ```
+ */
 export function FilesView({ currentUser }: FilesViewProps) {
   const { notify } = useToast();
   const [assets, setAssets] = useState<MediaAsset[]>([]);
@@ -36,10 +133,12 @@ export function FilesView({ currentUser }: FilesViewProps) {
   const [uploading, setUploading] = useState(false);
   const [dragging, setDragging] = useState(false);
   const [selectedKind, setSelectedKind] = useState<MediaKind | 'all' | 'deleted'>('all');
+  const [viewMode, setViewMode] = useState<FilesViewMode>(() => readFilesViewMode());
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
   const [search, setSearch] = useState('');
   const [uploadAltText, setUploadAltText] = useState('');
   const [error, setError] = useState<string | null>(null);
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
 
   const viewingTrash = selectedKind === 'deleted';
 
@@ -59,6 +158,11 @@ export function FilesView({ currentUser }: FilesViewProps) {
   useEffect(() => {
     void loadAssets();
   }, [loadAssets]);
+
+  function handleViewModeChange(next: FilesViewMode) {
+    setViewMode(next);
+    writeFilesViewMode(next);
+  }
 
   async function handleUploadFiles(fileList: FileList | File[]) {
     const files = Array.from(fileList);
@@ -171,23 +275,28 @@ export function FilesView({ currentUser }: FilesViewProps) {
     return true;
   });
 
+  const canDeleteAsset = (asset: MediaAsset): boolean =>
+    asset.uploadedBy === currentUser.id ||
+    currentUser.role === 'revisor' ||
+    currentUser.role === 'webmaster';
+
   return (
     <div className="space-y-5">
       <div className="flex flex-wrap items-end justify-between gap-4">
         <div>
-          <h2 className="font-display text-2xl font-semibold tracking-tight text-[var(--ink)]">
-            Arquivos
-          </h2>
+          <h1 className="font-display text-2xl font-bold tracking-tight text-[var(--ink)]">
+            Arquivos e Mídia
+          </h1>
           <p className="mt-1 text-sm text-[var(--ink-muted)]">
-            Biblioteca central de imagens, GIFs, áudios, vídeos e documentos enviados para uso nos
-            conteúdos do portal.
+            Imagens e documentos PDF disponíveis para uso nos conteúdos do portal.
           </p>
         </div>
 
         <label className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg bg-[var(--accent)] px-4 py-2 text-xs font-semibold text-[var(--on-accent)] transition-colors hover:bg-[var(--accent-hover)]">
           <Upload className="h-3.5 w-3.5" aria-hidden="true" />
-          <span>{uploading ? 'Enviando...' : 'Enviar arquivo'}</span>
+          <span>{uploading ? 'Enviando…' : 'Enviar arquivo'}</span>
           <input
+            ref={fileInputRef}
             type="file"
             multiple
             aria-label="Enviar arquivo para a biblioteca"
@@ -280,7 +389,7 @@ export function FilesView({ currentUser }: FilesViewProps) {
           </button>
         </div>
 
-        {/* Busca padronizada com landmark <search> */}
+        {/* Busca padronizada com landmark <search> + seletor Blocos | Lista à direita */}
         <FilterBar
           ariaLabel="Filtrar arquivos da biblioteca"
           totalCount={assets.length}
@@ -293,9 +402,9 @@ export function FilesView({ currentUser }: FilesViewProps) {
             if (!viewingTrash) setSelectedKind('all');
           }}
           className="border-b border-[var(--border-hairline)] p-4"
-          gridClassName="grid gap-3"
+          gridClassName="flex flex-wrap items-end justify-between gap-3"
         >
-          <div className="max-w-md">
+          <div className="min-w-[220px] max-w-md flex-1">
             <label htmlFor="files-search" className="visually-hidden">
               Buscar arquivos enviados
             </label>
@@ -317,6 +426,16 @@ export function FilesView({ currentUser }: FilesViewProps) {
               />
             </div>
           </div>
+
+          <SegmentedRadioGroup<FilesViewMode>
+            id="files-view-mode"
+            name="files-view-mode"
+            legend="Visualização"
+            value={viewMode}
+            onChange={handleViewModeChange}
+            options={VIEW_MODE_OPTIONS}
+            className="shrink-0"
+          />
         </FilterBar>
 
         {error && (
@@ -326,9 +445,25 @@ export function FilesView({ currentUser }: FilesViewProps) {
         )}
 
         {loading ? (
-          <p className="p-6 text-sm text-[var(--ink-muted)]">Carregando biblioteca de arquivos...</p>
+          <div
+            data-testid="files-loading"
+            aria-busy="true"
+            className={
+              viewMode === 'grid' ? 'grid gap-4 p-5 sm:grid-cols-2 lg:grid-cols-3' : 'space-y-2 p-5'
+            }
+          >
+            {Array.from({ length: viewMode === 'grid' ? 6 : 5 }).map((_, index) => (
+              <div
+                key={index}
+                className={`animate-pulse rounded-lg bg-[var(--surface-subtle)] motion-reduce:animate-none ${
+                  viewMode === 'grid' ? 'h-48' : 'h-10'
+                }`}
+              />
+            ))}
+            <span className="sr-only">Carregando arquivos…</span>
+          </div>
         ) : filtered.length === 0 ? (
-          <div className="p-10 text-center">
+          <div data-testid="files-empty" className="p-10 text-center">
             <FolderOpen
               className="mx-auto mb-2 h-8 w-8 text-[var(--ink-muted)]/60"
               aria-hidden="true"
@@ -336,17 +471,63 @@ export function FilesView({ currentUser }: FilesViewProps) {
             <p className="text-sm font-medium text-[var(--ink)]">
               Nenhum arquivo encontrado nesta categoria.
             </p>
-            <p className="mt-1 text-xs text-[var(--ink-muted)]">
-              Envie arquivos acima ou diretamente pelo botão <strong>+ Arquivo</strong> no editor.
-            </p>
+            <button
+              type="button"
+              onClick={() => fileInputRef.current?.click()}
+              className="mt-3 inline-flex items-center gap-1.5 rounded-lg border border-[var(--border-control)] bg-[var(--surface-pure)] px-3 py-1.5 text-xs font-semibold text-[var(--ink)] transition-colors hover:border-[var(--accent)] hover:text-[var(--accent)]"
+            >
+              <Upload className="h-3.5 w-3.5" aria-hidden="true" />
+              Enviar arquivo
+            </button>
           </div>
+        ) : viewMode === 'list' ? (
+          <ul data-testid="media-library-list" className="divide-y divide-[var(--border-hairline)]">
+            {filtered.map((asset) => {
+              const canDelete = canDeleteAsset(asset);
+              return (
+                <li
+                  key={asset.id}
+                  data-testid="media-library-card"
+                  className="flex flex-wrap items-center justify-between gap-3 px-5 py-3"
+                >
+                  <div className="min-w-0 flex-1">
+                    <p className="truncate text-sm font-semibold text-[var(--ink)]">
+                      {asset.originalName}
+                    </p>
+                    <p className="mt-0.5 flex flex-wrap items-center gap-1.5 font-mono text-[11px] text-[var(--ink-muted)]">
+                      <KindIcon kind={asset.kind} />
+                      <span>{MEDIA_KIND_LABELS[asset.kind]}</span>
+                      <span aria-hidden="true">·</span>
+                      <span>{formatFileSize(asset.sizeBytes)}</span>
+                      <span aria-hidden="true">·</span>
+                      <span>{new Date(asset.createdAt).toLocaleDateString('pt-BR')}</span>
+                    </p>
+                  </div>
+                  <div
+                    className="flex items-center gap-1.5"
+                    role="group"
+                    aria-label={`Ações para ${asset.originalName}`}
+                  >
+                    <AssetActions
+                      asset={asset}
+                      viewingTrash={viewingTrash}
+                      canDelete={canDelete}
+                      confirming={confirmDeleteId === asset.id}
+                      onRestore={() => void handleRestore(asset)}
+                      onCopyUrl={() => void handleCopyUrl(asset)}
+                      onRequestDelete={() => setConfirmDeleteId(asset.id)}
+                      onConfirmDelete={() => void handleDelete(asset)}
+                      onCancelDelete={() => setConfirmDeleteId(null)}
+                    />
+                  </div>
+                </li>
+              );
+            })}
+          </ul>
         ) : (
           <div className="grid gap-4 p-5 sm:grid-cols-2 lg:grid-cols-3">
             {filtered.map((asset) => {
-              const canDelete =
-                asset.uploadedBy === currentUser.id ||
-                currentUser.role === 'revisor' ||
-                currentUser.role === 'webmaster';
+              const canDelete = canDeleteAsset(asset);
 
               return (
                 <article
@@ -416,75 +597,29 @@ export function FilesView({ currentUser }: FilesViewProps) {
                         </p>
                       )}
                       <p className="mt-1 flex items-center gap-1.5 font-mono text-[11px] text-[var(--ink-muted)]">
-                        {asset.kind === 'image' || asset.kind === 'gif' ? (
-                          <ImageIcon className="h-3 w-3 shrink-0" aria-hidden="true" />
-                        ) : asset.kind === 'video' ? (
-                          <FileVideo className="h-3 w-3 shrink-0" aria-hidden="true" />
-                        ) : asset.kind === 'audio' ? (
-                          <FileAudio className="h-3 w-3 shrink-0" aria-hidden="true" />
-                        ) : (
-                          <FileText className="h-3 w-3 shrink-0" aria-hidden="true" />
-                        )}
+                        <KindIcon kind={asset.kind} />
                         <span>{formatFileSize(asset.sizeBytes)}</span>
                         <span aria-hidden="true">·</span>
                         <span>{new Date(asset.createdAt).toLocaleDateString('pt-BR')}</span>
                       </p>
                     </div>
 
-                    <div className="flex flex-wrap items-center gap-1.5">
-                      {viewingTrash ? (
-                        canDelete && (
-                          <button
-                            type="button"
-                            aria-label={`Restaurar ${asset.originalName}`}
-                            onClick={() => void handleRestore(asset)}
-                            className="inline-flex items-center gap-1.5 rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-1 text-xs font-semibold text-emerald-900 hover:bg-emerald-100"
-                          >
-                            <RotateCcw className="h-3 w-3" aria-hidden="true" />
-                            Restaurar arquivo
-                          </button>
-                        )
-                      ) : confirmDeleteId === asset.id ? (
-                        <InlineConfirm
-                          message="Mover para lixeira?"
-                          onConfirm={() => void handleDelete(asset)}
-                          onCancel={() => setConfirmDeleteId(null)}
-                          className="w-full"
-                        />
-                      ) : (
-                        <>
-                          <button
-                            type="button"
-                            onClick={() => void handleCopyUrl(asset)}
-                            className="inline-flex items-center gap-1 rounded-lg border border-[var(--border-hairline)] px-2.5 py-1 text-xs font-medium text-[var(--ink-secondary)] hover:border-[var(--accent)] hover:text-[var(--accent)]"
-                          >
-                            <Copy className="h-3 w-3" aria-hidden="true" />
-                            Copiar link
-                          </button>
-
-                          <a
-                            href={`${asset.url}?download=1`}
-                            target="_blank"
-                            rel="noopener noreferrer"
-                            className="inline-flex items-center gap-1 rounded-lg border border-[var(--border-hairline)] px-2.5 py-1 text-xs font-medium text-[var(--ink-secondary)] hover:border-[var(--accent)] hover:text-[var(--accent)]"
-                          >
-                            <Download className="h-3 w-3" aria-hidden="true" />
-                            Baixar
-                          </a>
-
-                          {canDelete && (
-                            <button
-                              type="button"
-                              title="Mover para a lixeira (Soft Delete)"
-                              aria-label={`Excluir ${asset.originalName}`}
-                              onClick={() => setConfirmDeleteId(asset.id)}
-                              className="ml-auto inline-flex items-center gap-1 rounded-lg border border-red-200 px-2 py-1 text-xs font-medium text-red-700 hover:bg-red-50"
-                            >
-                              <Trash2 className="h-3 w-3" aria-hidden="true" />
-                            </button>
-                          )}
-                        </>
-                      )}
+                    <div
+                      className="flex flex-wrap items-center gap-1.5"
+                      role="group"
+                      aria-label={`Ações para ${asset.originalName}`}
+                    >
+                      <AssetActions
+                        asset={asset}
+                        viewingTrash={viewingTrash}
+                        canDelete={canDelete}
+                        confirming={confirmDeleteId === asset.id}
+                        onRestore={() => void handleRestore(asset)}
+                        onCopyUrl={() => void handleCopyUrl(asset)}
+                        onRequestDelete={() => setConfirmDeleteId(asset.id)}
+                        onConfirmDelete={() => void handleDelete(asset)}
+                        onCancelDelete={() => setConfirmDeleteId(null)}
+                      />
                     </div>
                   </div>
                 </article>

@@ -1,35 +1,56 @@
 // @vitest-environment jsdom
-// Issue #153 — teste unitário do parse do deep-link da Área do Webmaster
-// (spec `docs/specs/webmaster-reorganizacao.md` §8 item 3; achado S3 do review
-// `webmaster-reorganizacao-review.md`). A integração (App + tablist + URL) vive em
-// `webmaster-tabs.test.tsx`; aqui a regra pura de `parseWebmasterTab`/`readWmParam`
-// é exercitada direto, sem montar componente nenhum.
+// Issue #153 / #198 — teste unitário do parse do deep-link da Área do Webmaster
+// (spec `docs/specs/redesign-shell-dashboard.md` R11/B7 e UX §2.2). A integração
+// (App + tablist + URL) vive em `webmaster-tabs.test.tsx`; aqui a regra pura de
+// `parseWebmasterTab`/`readWmParam`/`isMaintenanceDeepLink` é exercitada direto.
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { parseWebmasterTab, readWmParam } from '../src/components/WebmasterTabs.js';
+import {
+  isMaintenanceDeepLink,
+  parseWebmasterTab,
+  readWmParam,
+} from '../src/components/WebmasterTabs.js';
 
 afterEach(() => {
-  // Ordem importa: primeiro devolve o `window` real (caso do stub), depois limpa a URL.
   vi.unstubAllGlobals();
   window.history.replaceState(null, '', '/');
 });
 
-describe('parseWebmasterTab — parse estrito do deep-link ?wm=<slug>', () => {
-  it('aceita exatamente os 5 slugs canônicos e devolve o próprio slug', () => {
-    for (const slug of ['maintenance', 'header', 'footer', 'categories', 'faq']) {
+describe('parseWebmasterTab — parse estrito do deep-link ?wm=<slug> (4 abas estruturais)', () => {
+  it('aceita exatamente os 4 slugs estruturais e devolve o próprio slug', () => {
+    for (const slug of ['header', 'footer', 'categories', 'faq']) {
       expect(parseWebmasterTab(slug)).toBe(slug);
     }
   });
 
-  it('ausente, vazio ou desconhecido cai em maintenance (caso B1, sem erro)', () => {
-    const invalids = [null, '', 'desconhecido', ' ', 'faq ', ' Header', 'HEADER', 'footer/'];
+  it('ausente, vazio, desconhecido ou o legado "maintenance" cai em header (padrão R11, sem erro)', () => {
+    const invalids = [
+      null,
+      '',
+      'maintenance',
+      'desconhecido',
+      ' ',
+      'faq ',
+      ' Header',
+      'HEADER',
+      'footer/',
+    ];
     for (const raw of invalids) {
-      expect(parseWebmasterTab(raw), `raw=${JSON.stringify(raw)}`).toBe('maintenance');
+      expect(parseWebmasterTab(raw), `raw=${JSON.stringify(raw)}`).toBe('header');
     }
   });
 
   it('não confunde propriedades herdadas de Object.prototype com slugs válidos', () => {
     for (const raw of ['__proto__', 'toString', 'constructor', 'hasOwnProperty']) {
-      expect(parseWebmasterTab(raw)).toBe('maintenance');
+      expect(parseWebmasterTab(raw)).toBe('header');
+    }
+  });
+});
+
+describe('isMaintenanceDeepLink — bookmark legado ?wm=maintenance (D2)', () => {
+  it('é true somente para "maintenance"', () => {
+    expect(isMaintenanceDeepLink('maintenance')).toBe(true);
+    for (const raw of [null, '', 'header', 'footer', 'maintenance ', 'MAINTENANCE']) {
+      expect(isMaintenanceDeepLink(raw), `raw=${JSON.stringify(raw)}`).toBe(false);
     }
   });
 });
@@ -43,7 +64,7 @@ describe('readWmParam — leitura do parâmetro wm na query string', () => {
     expect(readWmParam()).toBe('faq');
   });
 
-  it('devolve string vazia para ?wm= — o fallback para maintenance fica no parse', () => {
+  it('devolve string vazia para ?wm= — o fallback para header fica no parse', () => {
     window.history.replaceState(null, '', '/?wm=');
     expect(readWmParam()).toBe('');
   });

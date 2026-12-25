@@ -281,9 +281,11 @@ describe('Publicar via PR — integração na lista editorial (App)', () => {
     );
 
     render(<App />);
+    const nav = await screen.findByRole('navigation', { name: 'Seções do CMS' });
+    fireEvent.click(within(nav).getByRole('button', { name: /^Rascunhos/ }));
     const row = await screen.findByTestId('draft-row-d-rev-1');
     fireEvent.click(
-      within(row).getByRole('button', { name: 'Publicar via PR Teses sobre Feuerbach' }),
+      within(row).getByRole('button', { name: 'Publicar via PR' }),
     );
 
     // Estado `publishing`: banner de progresso no lugar do resultado.
@@ -297,14 +299,14 @@ describe('Publicar via PR — integração na lista editorial (App)', () => {
 
     // Ações do rascunho bloqueadas (Publicar, Arquivar, Excluir).
     expect(
-      within(row).getByRole('button', { name: 'Publicar via PR Teses sobre Feuerbach' }),
+      within(row).getByRole('button', { name: 'Publicar via PR' }),
     ).toBeDisabled();
-    expect(within(row).getByRole('button', { name: 'Arquivar Teses sobre Feuerbach' })).toBeDisabled();
-    expect(within(row).getByRole('button', { name: 'Excluir Teses sobre Feuerbach' })).toBeDisabled();
+    expect(within(row).getByRole('button', { name: 'Arquivar' })).toBeDisabled();
+    expect(within(row).getByRole('button', { name: 'Mover para a lixeira' })).toBeDisabled();
 
     // Clique duplo não dispara um segundo POST.
     fireEvent.click(
-      within(row).getByRole('button', { name: 'Publicar via PR Teses sobre Feuerbach' }),
+      within(row).getByRole('button', { name: 'Publicar via PR' }),
     );
     expect(publishSpy).toHaveBeenCalledTimes(1);
 

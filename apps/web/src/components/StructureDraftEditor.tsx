@@ -479,7 +479,7 @@ function StructureDraftEditorForm({
               onClick={() => {
                 setShowErrors(true);
                 if (!isFormValid) requestAnimationFrame(() => validationSummaryRef.current?.focus());
-                else notify({ message: 'Schema válido: nenhuma pendência encontrada.', tone: 'success' });
+                else notify({ message: 'Tudo certo: nenhuma pendência encontrada.', tone: 'success' });
               }}
               className={`inline-flex items-center gap-1.5 rounded-full border px-3 py-1 text-xs font-medium transition-colors ${
                 isFormValid
@@ -490,7 +490,7 @@ function StructureDraftEditorForm({
               {isFormValid ? (
                 <>
                   <CheckCircle2 className="h-3.5 w-3.5 text-emerald-600" aria-hidden="true" />
-                  Schema Válido
+                  Sem pendências
                 </>
               ) : (
                 <>
@@ -604,7 +604,7 @@ function StructureDraftEditorForm({
         <div className="flex flex-wrap items-center justify-between gap-2">
           <RequiredFieldsLegend />
           <p className="text-xs text-[var(--ink-muted)]">
-            Validação pelo schema do shared (Zod) — erros aparecem por campo.
+            Os campos são conferidos ao sair do campo e antes de salvar.
           </p>
         </div>
 

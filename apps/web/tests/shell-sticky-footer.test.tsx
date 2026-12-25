@@ -1,26 +1,28 @@
 // @vitest-environment jsdom
 /**
- * Regressão do bug de rodapé flutuante (sticky footer do shell).
+ * Estrutura do shell após o redesign #198 (R1 do doc de UX / spec §1):
  *
- * testing-library/DOM **não mede layout** (não há viewport real), então este teste
- * cobre apenas a ESTRUTURA/CSS que garante o comportamento na tela real:
- *   1. o shell raiz é uma coluna flex com `min-height: 100dvh` (`flex min-h-dvh flex-col`);
- *   2. o `<main>` empurra o rodapé com `flex: 1 0 auto` (`flex-[1_0_auto]`);
- *   3. o rodapé é `flex-shrink: 0` (`shrink-0`) e permanece no fluxo do documento,
- *      sendo o **último** elemento do shell (nunca `position: fixed`).
+ *   1. o shell raiz (`#cms-shell`) é uma linha flex com `min-height: 100dvh`
+ *      (`flex min-h-dvh`) — sidebar fixa (`h-dvh sticky`) + coluna da direita;
+ *   2. a coluna da direita é `flex min-h-dvh min-w-0 flex-1 flex-col` e o
+ *      `<main>` usa `flex-[1_0_auto]` (ocupa o restante da coluna);
+ *   3. o rodapé de versão/status (`AppVersionFooter`) **migrou para o rodapé da
+ *      sidebar** (R1): vive dentro de `<aside id="cms-sidebar">`, é `shrink-0` e
+ *      nunca `position: fixed`. Com a lista de Rascunhos vazia o shell continua
+ *      íntegro (a coluna da direita mantém `min-h-dvh`).
  *
- * A prova visual (prints 1440px, lista vazia + com itens) é feita manualmente no
- * `npm run dev:web` / `vite preview` — documentada no CHANGELOG e em
- * docs/padroes-componentes-e-decisoes.md.
+ * A prova visual (prints 1440px) é manual no `npm run dev:web` / `vite preview`.
  */
 import '@testing-library/jest-dom/vitest';
-import { cleanup, render, screen, within } from '@testing-library/react';
+import { installMemoryStorage } from './helpers/storage.js';
+
+installMemoryStorage();
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { ROLE_PERMISSIONS, type Draft, type User } from '@estudemarxismo/shared';
 import { App } from '../src/App.js';
 
 beforeAll(() => {
-  // Range/Text shims exigidos pelo ProseMirror (TipTap) no jsdom — mesmo padrão de app.test.tsx.
   const emptyRectList = {
     length: 0,
     item: () => null,
@@ -52,6 +54,8 @@ beforeAll(() => {
 afterEach(() => {
   cleanup();
   vi.unstubAllGlobals();
+  window.localStorage.clear();
+  window.history.replaceState(null, '', '/');
 });
 
 function mockJson(data: unknown, status = 200) {
@@ -80,6 +84,9 @@ function stubShellFetch(drafts: Draft[]) {
       if (s === '/api/me') return mockJson({ user: webmaster, permissions: ROLE_PERMISSIONS.webmaster });
       if (s === '/api/version')
         return mockJson({ version: '0.1.0', commit: '1577e3d', builtAt: null, env: 'test' });
+      if (s === '/api/webmaster/maintenance')
+        return mockJson({ enabled: false, configured: true, ruleId: 'rule-1' });
+      if (s === '/api/dashboard/summary') return mockJson({}, 500);
       if (s.startsWith('/api/drafts')) return mockJson({ drafts });
       return mockJson({});
     }),
@@ -110,38 +117,52 @@ async function renderShell(drafts: Draft[]): Promise<HTMLElement> {
   return shell;
 }
 
-describe('Sticky footer do shell — regressão do rodapé flutuante (lista vazia)', () => {
-  it('shell é coluna flex com min-height 100dvh e o <main> usa flex: 1 0 auto', async () => {
+describe('Shell em duas colunas + rodapé de versão na sidebar (#198 R1)', () => {
+  it('shell é linha flex com min-height 100dvh; a coluna da direita é flex-col e o <main> usa flex: 1 0 auto', async () => {
     const shell = await renderShell([sampleDraft]);
 
     expect(shell.className).toContain('flex');
-    expect(shell.className).toContain('flex-col');
     expect(shell.className).toContain('min-h-dvh');
-    // Não deve manter o antigo min-h-screen isolado (sem coluna flex o rodapé sobe).
-    expect(shell.className).not.toContain('min-h-screen');
 
     const main = within(shell).getByRole('main');
     expect(main.className).toContain('flex-[1_0_auto]');
+
+    const column = main.parentElement as HTMLElement;
+    expect(column.className).toContain('flex');
+    expect(column.className).toContain('flex-col');
+    expect(column.className).toContain('min-h-dvh');
+    expect(column.className).toContain('flex-1');
+    // `<main>` é o último filho da coluna (topbar + anúncio + main).
+    expect(column.lastElementChild).toBe(main);
   });
 
-  it('rodapé é flex-shrink:0, fica no fluxo (sem position:fixed) e é o último filho do shell', async () => {
-    const shell = await renderShell([sampleDraft]);
+  it('rodapé de versão/status mora no rodapé da sidebar: shrink-0, no fluxo (sem position:fixed)', async () => {
+    await renderShell([sampleDraft]);
+
+    const sidebar = screen.getByTestId('app-sidebar');
+    expect(sidebar.tagName).toBe('ASIDE');
+    expect(sidebar).toHaveAttribute('id', 'cms-sidebar');
+    expect(sidebar).toHaveAttribute('aria-label', 'Navegação principal');
 
     const footer = screen.getByTestId('app-version-footer');
+    expect(within(sidebar).getByTestId('app-version-footer')).toBe(footer);
     expect(footer.className).toContain('shrink-0');
     expect(footer.className).not.toContain('fixed');
-
-    expect(shell.lastElementChild).toBe(footer);
+    expect(footer).toHaveTextContent('Sistema no ar');
   });
 
-  it('com a lista de Rascunhos VAZIA o rodapé continua sendo o último filho do shell', async () => {
-    const shell = await renderShell([]);
+  it('com a lista de Rascunhos VAZIA a coluna da direita mantém min-h-dvh e o empty state aparece', async () => {
+    await renderShell([]);
 
-    // Cenário do bug reportado: "Nenhum rascunho encontrado".
-    expect(await screen.findByText(/Nenhum rascunho/i)).toBeInTheDocument();
+    const nav = screen.getByRole('navigation', { name: 'Seções do CMS' });
+    fireEvent.click(within(nav).getByRole('button', { name: /^Rascunhos/ }));
 
-    const footer = screen.getByTestId('app-version-footer');
-    expect(shell.lastElementChild).toBe(footer);
-    expect(footer.className).toContain('shrink-0');
+    expect(await screen.findByText(/Nenhum rascunho encontrado/i)).toBeInTheDocument();
+
+    const main = screen.getByRole('main');
+    const column = main.parentElement as HTMLElement;
+    expect(column.className).toContain('min-h-dvh');
+    expect(main.className).toContain('flex-[1_0_auto]');
+    await waitFor(() => expect(screen.getByTestId('app-version-footer')).toBeInTheDocument());
   });
 });

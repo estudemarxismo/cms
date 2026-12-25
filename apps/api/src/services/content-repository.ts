@@ -1096,7 +1096,7 @@ export function mapRevisionEventToHistory(
     archived: { kind: 'archived', label: 'Arquivado', action: 'draft.status_changed' },
     soft_deleted: {
       kind: 'deleted',
-      label: 'Movido para a lixeira (Soft Delete)',
+      label: 'Movido para a lixeira',
       action: 'draft.deleted',
     },
     restored: {

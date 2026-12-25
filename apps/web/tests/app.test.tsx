@@ -1,5 +1,8 @@
 // @vitest-environment jsdom
 import '@testing-library/jest-dom/vitest';
+import { installMemoryStorage } from './helpers/storage.js';
+
+installMemoryStorage();
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { ROLE_PERMISSIONS, type Draft, type User } from '@estudemarxismo/shared';
@@ -33,6 +36,8 @@ beforeAll(() => {
 afterEach(() => {
   cleanup();
   vi.unstubAllGlobals();
+  window.localStorage.clear();
+  window.history.replaceState(null, '', '/');
 });
 
 function mockJson(data: unknown, status = 200) {
@@ -42,8 +47,20 @@ function mockJson(data: unknown, status = 200) {
   });
 }
 
-describe('Fase 2.1, #19 e #20 (Conceito 3) — Navegação superior, RBAC, filtros e Toasts', () => {
-  it('bloqueia qualquer conteúdo do CMS e redireciona para /login quando sem sessão (#35)', async () => {
+/** Clica num item da sidebar (`Seções do CMS`) — issue #198. */
+async function clickSidebar(label: string): Promise<HTMLElement> {
+  const nav = await screen.findByRole('navigation', { name: 'Seções do CMS' });
+  fireEvent.click(within(nav).getByRole('button', { name: new RegExp(`^${label}`) }));
+  return nav;
+}
+
+/** Vai para a seção Rascunhos pela sidebar (seção inicial agora é a Home — R1). */
+async function openDrafts(): Promise<void> {
+  await clickSidebar('Rascunhos');
+}
+
+describe('Fase 2.1, #19 e #20 (Conceito 3) — Navegação lateral, RBAC, filtros e Toasts (#198)', () => {
+  it('bloqueia qualquer conteúdo do CMS e redireciona para /login quando sem sessão (#35 / R1)', async () => {
     window.history.replaceState(null, '', '/');
     vi.stubGlobal(
       'fetch',
@@ -65,12 +82,57 @@ describe('Fase 2.1, #19 e #20 (Conceito 3) — Navegação superior, RBAC, filtr
     expect(window.location.pathname).toBe('/login');
     expect(screen.getByText(/Autenticação necessária/i)).toBeInTheDocument();
     expect(screen.getByRole('link', { name: /Entrar via Cloudflare Access/i })).toBeInTheDocument();
-    expect(screen.queryByRole('navigation', { name: 'Navegação do CMS' })).not.toBeInTheDocument();
+
+    // R1 — antes da autenticação NENHUM componente do shell é montado.
+    expect(screen.queryByRole('navigation', { name: 'Seções do CMS' })).not.toBeInTheDocument();
+    expect(screen.queryByTestId('app-sidebar')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('app-topbar')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('dashboard-home')).not.toBeInTheDocument();
     expect(screen.queryByText(/Área Editorial/i)).not.toBeInTheDocument();
     expect(screen.queryByText(/Cabeçalho \(SiteHeader\)/i)).not.toBeInTheDocument();
   });
 
-  it('oculta seções restritas na barra superior para escritor e aplica filtros de busca/tipo', async () => {
+  it('com sessão, a seção inicial é a Home (Início) — R1', async () => {
+    const escritor: User = {
+      id: 'u-1',
+      email: 'escritor@estudemarxismo.test',
+      name: 'Clara Escritora',
+      role: 'escritor',
+      active: true,
+      createdAt: '2026-12-15T00:00:00Z',
+      updatedAt: '2026-12-15T00:00:00Z',
+    };
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (url: string | URL) => {
+        const s = String(url);
+        if (s === '/api/health') return mockJson({ status: 'ok' });
+        if (s === '/api/me') return mockJson({ user: escritor, permissions: ROLE_PERMISSIONS.escritor });
+        if (s === '/api/dashboard/summary') {
+          return mockJson({
+            generatedAt: '2026-12-24T12:00:00.000Z',
+            role: 'escritor',
+            kpis: { activeDrafts: 0, activeDraftsDelta7d: 0, inReviewCount: 0, openPrsCount: 0, publishedCatalogCount: 0 },
+            sidebarBadges: { drafts: 0, review: 0 },
+            actionItems: [],
+            recentDrafts: [],
+            recentActivity: [],
+          });
+        }
+        return mockJson({ drafts: [] });
+      }),
+    );
+
+    render(<App />);
+
+    expect(await screen.findByTestId('dashboard-home', {}, { timeout: 5000 })).toBeInTheDocument();
+    const nav = screen.getByRole('navigation', { name: 'Seções do CMS' });
+    expect(within(nav).getByRole('button', { name: 'Início' })).toHaveAttribute('aria-current', 'page');
+    expect(screen.getByTestId('topbar-section-title')).toHaveTextContent('Início');
+    expect(screen.getByTestId('app-topbar')).toBeInTheDocument();
+  });
+
+  it('oculta seções restritas na sidebar para escritor e aplica filtros de busca/tipo', async () => {
     const escritor: User = {
       id: 'u-1',
       email: 'escritor@estudemarxismo.test',
@@ -166,6 +228,7 @@ describe('Fase 2.1, #19 e #20 (Conceito 3) — Navegação superior, RBAC, filtr
     );
 
     render(<App />);
+    const nav = await clickSidebar('Rascunhos');
 
     await waitFor(() => expect(screen.getByText('O Capital — Capítulo 1')).toBeInTheDocument());
     expect(screen.getByText('Dossiê Brasil')).toBeInTheDocument();
@@ -179,41 +242,35 @@ describe('Fase 2.1, #19 e #20 (Conceito 3) — Navegação superior, RBAC, filtr
     expect(draftMeta).toHaveTextContent(/Última revisão:\s*Rosa Revisora/i);
 
     // Ícone de Histórico abre linha do tempo vertical e fecha com Escape (#27)
-    fireEvent.click(within(draftRow).getByRole('button', { name: 'Ver histórico de O Capital — Capítulo 1' }));
+    fireEvent.click(within(draftRow).getByRole('button', { name: 'Ver histórico' }));
     const historyTimeline = await screen.findByTestId('draft-history-timeline');
     expect(historyTimeline).toHaveTextContent('Conteúdo editado');
     expect(historyTimeline).toHaveTextContent('Rascunho criado');
     fireEvent.keyDown(window, { key: 'Escape' });
     await waitFor(() => expect(screen.queryByTestId('draft-history-modal')).not.toBeInTheDocument());
 
-    expect(within(draftRow).getByRole('button', { name: 'Editar O Capital — Capítulo 1' })).toBeInTheDocument();
-    expect(
-      within(draftRow).getByRole('button', { name: 'Enviar O Capital — Capítulo 1 para revisão' }),
-    ).toBeInTheDocument();
-    expect(within(draftRow).getByRole('button', { name: 'Arquivar O Capital — Capítulo 1' })).toBeInTheDocument();
-    expect(within(draftRow).getByRole('button', { name: 'Excluir O Capital — Capítulo 1' })).toBeInTheDocument();
-    expect(
-      within(draftRow).queryByRole('button', { name: 'Aprovar O Capital — Capítulo 1' }),
-    ).not.toBeInTheDocument();
-    expect(
-      within(draftRow).queryByRole('button', { name: 'Recusar O Capital — Capítulo 1' }),
-    ).not.toBeInTheDocument();
+    // R9 — ações de linha em botões-ícone com tooltip = aria-label (grupo com contexto por linha).
+    const actionGroup = within(draftRow).getByRole('group', { name: 'Ações para O Capital — Capítulo 1' });
+    expect(within(actionGroup).getByRole('button', { name: 'Editar rascunho' })).toBeInTheDocument();
+    expect(within(actionGroup).getByRole('button', { name: 'Enviar para revisão' })).toBeInTheDocument();
+    expect(within(actionGroup).getByRole('button', { name: 'Arquivar' })).toBeInTheDocument();
+    expect(within(actionGroup).getByRole('button', { name: 'Mover para a lixeira' })).toBeInTheDocument();
+    expect(within(actionGroup).queryByRole('button', { name: 'Abrir revisão' })).not.toBeInTheDocument();
+    expect(within(actionGroup).queryByRole('button', { name: 'Recusar e solicitar ajustes' })).not.toBeInTheDocument();
+    expect(within(actionGroup).queryByRole('button', { name: 'Publicar via PR' })).not.toBeInTheDocument();
+    // Tooltip visual acompanha o aria-label (R9 / WCAG 2.5.3).
+    expect(within(actionGroup).getByText('Editar rascunho')).toHaveAttribute('aria-hidden', 'true');
 
     // Em revisão: escritor vê apenas Visualizar (somente leitura)
     const inReviewRow = screen.getByTestId('draft-row-d-2');
-    expect(within(inReviewRow).getByRole('button', { name: 'Visualizar Dossiê Brasil' })).toBeInTheDocument();
-    expect(within(inReviewRow).queryByRole('button', { name: 'Editar Dossiê Brasil' })).not.toBeInTheDocument();
-    expect(within(inReviewRow).queryByRole('button', { name: 'Aprovar Dossiê Brasil' })).not.toBeInTheDocument();
-    expect(within(inReviewRow).queryByRole('button', { name: 'Recusar Dossiê Brasil' })).not.toBeInTheDocument();
-    expect(within(inReviewRow).queryByRole('button', { name: 'Arquivar Dossiê Brasil' })).not.toBeInTheDocument();
-    expect(within(inReviewRow).queryByRole('button', { name: 'Excluir Dossiê Brasil' })).not.toBeInTheDocument();
+    expect(within(inReviewRow).getByRole('button', { name: 'Visualizar' })).toBeInTheDocument();
+    expect(within(inReviewRow).queryByRole('button', { name: 'Editar rascunho' })).not.toBeInTheDocument();
+    expect(within(inReviewRow).queryByRole('button', { name: 'Enviar para revisão' })).not.toBeInTheDocument();
+    expect(within(inReviewRow).queryByRole('button', { name: 'Arquivar' })).not.toBeInTheDocument();
+    expect(within(inReviewRow).queryByRole('button', { name: 'Mover para a lixeira' })).not.toBeInTheDocument();
 
-    // Barra superior horizontal respeita RBAC de escritor (inclui Arquivos!)
-    const nav = screen.getByRole('navigation', { name: 'Navegação do CMS' });
-    expect(within(nav).getByRole('button', { name: 'Rascunhos' })).toHaveAttribute(
-      'aria-current',
-      'page',
-    );
+    // Sidebar respeita o RBAC de escritor (inclui Arquivos; sem Revisão/Webmaster/Equipe)
+    expect(within(nav).getByRole('button', { name: /^Rascunhos/ })).toHaveAttribute('aria-current', 'page');
     expect(within(nav).getByRole('button', { name: 'Acervo' })).toBeInTheDocument();
     expect(within(nav).getByRole('button', { name: 'Arquivos' })).toBeInTheDocument();
     expect(within(nav).queryByRole('button', { name: 'Revisão' })).not.toBeInTheDocument();
@@ -227,9 +284,6 @@ describe('Fase 2.1, #19 e #20 (Conceito 3) — Navegação superior, RBAC, filtr
 
     // Título do rascunho é clicável para abrir o editor diretamente (#21)
     fireEvent.click(screen.getByRole('button', { name: 'Dossiê Brasil' }));
-    // O shell do editor (`DraftEditor`) é chunk lazy: sob carga paralela o default
-    // de 1000 ms do `waitFor` pode estourar antes do chunk montar (flake, refs
-    // t_ee817419). O timeout maior só espera mais — uma tab que não monta falha.
     await waitFor(
       () => expect(screen.getByRole('tab', { name: /Editor & Preview/i })).toBeInTheDocument(),
       { timeout: 5000 },
@@ -351,7 +405,7 @@ describe('Fase 2.1, #19 e #20 (Conceito 3) — Navegação superior, RBAC, filtr
     );
 
     render(<App />);
-    const nav = await screen.findByRole('navigation', { name: 'Navegação do CMS' });
+    const nav = await screen.findByRole('navigation', { name: 'Seções do CMS' });
     expect(within(nav).getByRole('button', { name: 'Equipe' })).toBeInTheDocument();
 
     // Testa criação de usuário pelo Webmaster + exibição em Toast flutuante
@@ -384,22 +438,29 @@ describe('Fase 2.1, #19 e #20 (Conceito 3) — Navegação superior, RBAC, filtr
     fireEvent.click(within(nav).getByRole('button', { name: 'Arquivos' }));
     await waitFor(() => expect(screen.getByText('caderno-marxismo.pdf')).toBeInTheDocument());
 
-    // Testa clique direto no título do Acervo + ícones contextuais (#21 e #22)
+    // Testa clique direto no título do Acervo + ícones contextuais (#21 e #22 / R9)
     fireEvent.click(within(nav).getByRole('button', { name: 'Acervo' }));
     await waitFor(() =>
       expect(screen.getByRole('button', { name: 'Manifesto Comunista' })).toBeInTheDocument(),
     );
     const catalogActions = screen.getByRole('group', { name: 'Ações para Manifesto Comunista' });
-    expect(within(catalogActions).getByRole('button', { name: 'Editar Manifesto Comunista' })).toBeInTheDocument();
-    expect(within(catalogActions).getByRole('button', { name: 'Arquivar Manifesto Comunista' })).toBeInTheDocument();
-    expect(within(catalogActions).getByRole('button', { name: 'Excluir Manifesto Comunista' })).toBeInTheDocument();
-    expect(within(catalogActions).queryByRole('button', { name: 'Aprovar Manifesto Comunista' })).not.toBeInTheDocument();
+    expect(within(catalogActions).getByRole('button', { name: 'Criar cópia para edição' })).toBeInTheDocument();
+    // Link externo da rota pública do item (nova aba, noopener).
+    const portalLink = within(catalogActions).getByRole('link', { name: 'Abrir no portal (nova aba)' });
+    expect(portalLink).toHaveAttribute('href', 'https://estudemarxismo.com.br/textos/manifesto');
+    expect(portalLink).toHaveAttribute('target', '_blank');
+    expect(portalLink).toHaveAttribute('rel', 'noopener noreferrer');
+    expect(within(catalogActions).getByRole('button', { name: 'Arquivar' })).toBeInTheDocument();
+    expect(within(catalogActions).getByRole('button', { name: 'Excluir' })).toBeInTheDocument();
+    expect(within(catalogActions).queryByRole('button', { name: 'Aprovar' })).not.toBeInTheDocument();
+    // Slug legível no lugar do caminho físico (R9).
+    expect(screen.getByTestId('catalog-slug-manifesto').textContent).toBe('/textos/manifesto');
 
     fireEvent.click(screen.getByRole('button', { name: 'Manifesto Comunista' }));
     await waitFor(() => expect(screen.getByRole('tab', { name: /Editor & Preview/i })).toBeInTheDocument());
   });
 
-  it('executa ações rápidas na lista de rascunhos (aprovar, arquivar e excluir com confirmação inline) (#22)', async () => {
+  it('executa ações rápidas na lista de rascunhos (publicar via PR, arquivar e excluir com confirmação inline) (#22)', async () => {
     const reviewer: User = {
       id: 'u-rev',
       email: 'revisor@estudemarxismo.test',
@@ -520,27 +581,22 @@ describe('Fase 2.1, #19 e #20 (Conceito 3) — Navegação superior, RBAC, filtr
     );
 
     render(<App />);
+    await openDrafts();
     const row = await screen.findByTestId('draft-row-d-rev-1');
 
-    // Revisor em in_review vê Editar, Publicar via PR, Arquivar, Excluir — mas não Enviar para revisão
-    expect(within(row).getByRole('button', { name: 'Editar Teses sobre Feuerbach' })).toBeInTheDocument();
-    expect(
-      within(row).getByRole('button', { name: 'Publicar via PR Teses sobre Feuerbach' }),
-    ).toBeInTheDocument();
-    expect(within(row).getByRole('button', { name: 'Arquivar Teses sobre Feuerbach' })).toBeInTheDocument();
-    expect(within(row).getByRole('button', { name: 'Excluir Teses sobre Feuerbach' })).toBeInTheDocument();
-    expect(
-      within(row).queryByRole('button', { name: 'Enviar Teses sobre Feuerbach para revisão' }),
-    ).not.toBeInTheDocument();
+    // Revisor em in_review vê Editar, Abrir revisão, Publicar via PR, Arquivar, Mover para a lixeira
+    // — mas não Enviar para revisão.
+    expect(within(row).getByRole('button', { name: 'Editar rascunho' })).toBeInTheDocument();
+    expect(within(row).getByRole('button', { name: 'Abrir revisão' })).toBeInTheDocument();
+    expect(within(row).getByRole('button', { name: 'Publicar via PR' })).toBeInTheDocument();
+    expect(within(row).getByRole('button', { name: 'Arquivar' })).toBeInTheDocument();
+    expect(within(row).getByRole('button', { name: 'Mover para a lixeira' })).toBeInTheDocument();
+    expect(within(row).queryByRole('button', { name: 'Enviar para revisão' })).not.toBeInTheDocument();
     // O antigo "Aprovar" (publicava DIRETO no SQLite, sem PR) deixa de existir na lista.
-    expect(
-      within(row).queryByRole('button', { name: 'Aprovar Teses sobre Feuerbach' }),
-    ).not.toBeInTheDocument();
+    expect(within(row).queryByRole('button', { name: 'Aprovar' })).not.toBeInTheDocument();
 
     // Publicar via PR na lista → POST /publish, estado pr_open (link do PR + somente leitura)
-    fireEvent.click(
-      within(row).getByRole('button', { name: 'Publicar via PR Teses sobre Feuerbach' }),
-    );
+    fireEvent.click(within(row).getByRole('button', { name: 'Publicar via PR' }));
     await waitFor(() => expect(publishSpy).toHaveBeenCalledTimes(1));
 
     const prLink = await within(row).findByTestId('draft-pr-link-d-rev-1');
@@ -549,44 +605,34 @@ describe('Fase 2.1, #19 e #20 (Conceito 3) — Navegação superior, RBAC, filtr
 
     // Em pr_open: edição bloqueada (Visualizar), Excluir indisponível; "Atualizar PR" + Arquivar presentes
     await waitFor(() =>
-      expect(
-        within(row).getByRole('button', { name: 'Atualizar PR Teses sobre Feuerbach' }),
-      ).toBeInTheDocument(),
+      expect(within(row).getByRole('button', { name: 'Atualizar PR' })).toBeInTheDocument(),
     );
-    expect(
-      within(row).queryByRole('button', { name: 'Editar Teses sobre Feuerbach' }),
-    ).not.toBeInTheDocument();
-    expect(
-      within(row).getByRole('button', { name: 'Visualizar Teses sobre Feuerbach' }),
-    ).toBeInTheDocument();
-    expect(
-      within(row).queryByRole('button', { name: 'Excluir Teses sobre Feuerbach' }),
-    ).not.toBeInTheDocument();
-    expect(within(row).getByRole('button', { name: 'Arquivar Teses sobre Feuerbach' })).toBeInTheDocument();
+    expect(within(row).queryByRole('button', { name: 'Editar rascunho' })).not.toBeInTheDocument();
+    expect(within(row).getByRole('button', { name: 'Visualizar' })).toBeInTheDocument();
+    expect(within(row).queryByRole('button', { name: 'Mover para a lixeira' })).not.toBeInTheDocument();
+    expect(within(row).getByRole('button', { name: 'Arquivar' })).toBeInTheDocument();
     expect(within(row).getByTestId('draft-readonly-d-rev-1')).toHaveTextContent('Em PR — aguardando merge');
 
     // Arquivar oculta da listagem padrão ("Todos os status"); selecionar filtro Arquivado exibe Restaurar e Excluir
-    fireEvent.click(within(row).getByRole('button', { name: 'Arquivar Teses sobre Feuerbach' }));
+    fireEvent.click(within(row).getByRole('button', { name: 'Arquivar' }));
     await waitFor(() => expect(statusSpy).toHaveBeenCalledWith({ status: 'archived' }));
     await waitFor(() => expect(screen.queryByTestId('draft-row-d-rev-1')).not.toBeInTheDocument());
 
     fireEvent.change(screen.getByLabelText('Status editorial'), { target: { value: 'archived' } });
     const archivedRow = await screen.findByTestId('draft-row-d-rev-1');
-    expect(within(archivedRow).getByRole('button', { name: 'Restaurar Teses sobre Feuerbach' })).toBeInTheDocument();
+    expect(within(archivedRow).getByRole('button', { name: 'Restaurar rascunho' })).toBeInTheDocument();
 
-    // Excluir com confirmação inline de dois cliques (Soft Delete -> vai para a Lixeira e pode ser restaurado!)
-    fireEvent.click(within(archivedRow).getByRole('button', { name: 'Excluir Teses sobre Feuerbach' }));
-    expect(within(archivedRow).getByText('Excluir?')).toBeInTheDocument();
-    fireEvent.click(within(archivedRow).getByRole('button', { name: 'Confirmar' }));
+    // Excluir com confirmação inline (lixeira; pode ser restaurado)
+    fireEvent.click(within(archivedRow).getByRole('button', { name: 'Mover para a lixeira' }));
+    expect(within(archivedRow).getByText('Mover para a lixeira?')).toBeInTheDocument();
+    fireEvent.click(within(archivedRow).getByRole('button', { name: 'Mover para a lixeira' }));
     await waitFor(() => expect(deleteSpy).toHaveBeenCalledTimes(1));
     expect(screen.queryByTestId('draft-row-d-rev-1')).not.toBeInTheDocument();
 
     // Selecionar filtro "Excluídos (Lixeira)" exibe o item excluído logicamente e permite restaurar (#25)
     fireEvent.change(screen.getByLabelText('Status editorial'), { target: { value: 'deleted' } });
     const trashedRow = await screen.findByTestId('draft-row-d-rev-1');
-    fireEvent.click(
-      within(trashedRow).getByRole('button', { name: 'Restaurar Teses sobre Feuerbach da lixeira' }),
-    );
+    fireEvent.click(within(trashedRow).getByRole('button', { name: 'Restaurar da lixeira' }));
     await waitFor(() => expect(restoreDeletedSpy).toHaveBeenCalledTimes(1));
   });
 
@@ -657,10 +703,11 @@ describe('Fase 2.1, #19 e #20 (Conceito 3) — Navegação superior, RBAC, filtr
     );
 
     render(<App />);
+    await openDrafts();
     const row = await screen.findByTestId('draft-row-d-rej-1');
 
     // Abre painel inline de recusa com motivo (#23 e #24: Enter não envia; Ctrl+Enter confirma recusa)
-    fireEvent.click(within(row).getByRole('button', { name: 'Recusar A Ideologia Alemã' }));
+    fireEvent.click(within(row).getByRole('button', { name: 'Recusar e solicitar ajustes' }));
     const panel = within(row).getByTestId('list-reject-panel-d-rej-1');
     const reasonTextarea = within(panel).getByLabelText(
       /Motivo da recusa \/ orientações para o escritor/i,
@@ -686,10 +733,12 @@ describe('Fase 2.1, #19 e #20 (Conceito 3) — Navegação superior, RBAC, filtr
     expect(reasonBox).toHaveTextContent(
       /Incluir nota de rodapé sobre Feuerbach\s+e revisar o resumo\./i,
     );
-    expect(within(row).queryByRole('button', { name: 'Recusar A Ideologia Alemã' })).not.toBeInTheDocument();
+    expect(
+      within(row).queryByRole('button', { name: 'Recusar e solicitar ajustes' }),
+    ).not.toBeInTheDocument();
   });
 
-  it('permite sair pelo botão Sair no cabeçalho e entrar como outro papel em modo desenvolvimento (#26)', async () => {
+  it('permite sair pelo botão Sair da sidebar e entrar como outro papel em modo desenvolvimento (#26)', async () => {
     const webmaster: User = {
       id: 'u-wm',
       email: 'wm@estudemarxismo.test',
@@ -732,16 +781,18 @@ describe('Fase 2.1, #19 e #20 (Conceito 3) — Navegação superior, RBAC, filtr
         if (s === '/api/auth/dev-login' && init?.method === 'POST') {
           return mockJson({ user: escritor, permissions: ROLE_PERMISSIONS.escritor });
         }
+        if (s === '/api/webmaster/maintenance')
+          return mockJson({ enabled: false, configured: true, ruleId: 'rule-1' });
         if (s.startsWith('/api/drafts')) return mockJson({ drafts: [] });
         return mockJson({});
       }),
     );
 
     render(<App />);
-    const nav = await screen.findByRole('navigation', { name: 'Navegação do CMS' });
+    const nav = await screen.findByRole('navigation', { name: 'Seções do CMS' });
     expect(within(nav).getByRole('button', { name: 'Equipe' })).toBeInTheDocument();
 
-    // Clica em Sair no cabeçalho
+    // Clica em Sair no rodapé da sidebar
     fireEvent.click(screen.getByRole('button', { name: 'Sair do CMS' }));
 
     // Exibe seletor de usuários em modo dev
@@ -750,7 +801,7 @@ describe('Fase 2.1, #19 e #20 (Conceito 3) — Navegação superior, RBAC, filtr
 
     // Entra como escritora e confirma atualização do RBAC (Equipe some do menu)
     fireEvent.click(within(switcher).getByRole('button', { name: 'Entrar como Clara Escritora' }));
-    const nextNav = await screen.findByRole('navigation', { name: 'Navegação do CMS' });
+    const nextNav = await screen.findByRole('navigation', { name: 'Seções do CMS' });
     expect(within(nextNav).queryByRole('button', { name: 'Equipe' })).not.toBeInTheDocument();
     expect(within(nextNav).queryByRole('button', { name: 'Webmaster' })).not.toBeInTheDocument();
   });
@@ -863,22 +914,24 @@ describe('Fase 2.1, #19 e #20 (Conceito 3) — Navegação superior, RBAC, filtr
     );
 
     render(<App />);
-    const nav = await screen.findByRole('navigation', { name: 'Navegação do CMS' });
-    fireEvent.click(within(nav).getByRole('button', { name: 'Acervo' }));
+    const nav = await clickSidebar('Acervo');
 
     // 1. Abrir Manifesto Comunista não cria cópia no backend
     fireEvent.click(await screen.findByRole('button', { name: 'Manifesto Comunista' }));
-    await waitFor(() => expect(screen.getByText('Acervo Publicado')).toBeInTheDocument());
+    await waitFor(() =>
+      expect(screen.getByRole('heading', { level: 1, name: 'Acervo Publicado' })).toBeInTheDocument(),
+    );
     expect(createDraftSpy).not.toHaveBeenCalled();
 
     // Fechar sem alterar retorna ao Acervo sem criar cópia
     fireEvent.click(screen.getByTestId('editor-close-button'));
     await waitFor(() =>
-      expect(screen.getByRole('heading', { name: 'Acervo Publicado' })).toBeInTheDocument(),
+      expect(screen.getByRole('heading', { level: 1, name: 'Acervo Publicado' })).toBeInTheDocument(),
     );
     expect(createDraftSpy).not.toHaveBeenCalled();
 
     // 2. Abrir O Capital reutiliza o rascunho já aberto em andamento sem criar outro
+    expect(nav).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'O Capital' }));
     await waitFor(() =>
       expect(screen.getByDisplayValue('O Capital — Rascunho em andamento')).toBeInTheDocument(),
@@ -933,14 +986,17 @@ describe('Fase 2.1, #19 e #20 (Conceito 3) — Navegação superior, RBAC, filtr
           );
         }
         if (s === '/api/me') return mockJson({ user: webmaster, permissions: ROLE_PERMISSIONS.webmaster });
+        if (s === '/api/webmaster/maintenance')
+          return mockJson({ enabled: false, configured: true, ruleId: 'rule-1' });
         if (s.startsWith('/api/drafts')) return mockJson({ drafts: [draft] });
         return mockJson({});
       }),
     );
 
     render(<App />);
+    await openDrafts();
     expect(await screen.findByText('A Guerra Civil na França')).toBeInTheDocument();
-    const nav = screen.getByRole('navigation', { name: 'Navegação do CMS' });
+    const nav = screen.getByRole('navigation', { name: 'Seções do CMS' });
 
     // Sessão expira no servidor: próxima chamada autenticada retorna 401
     sessionExpired = true;
@@ -951,7 +1007,7 @@ describe('Fase 2.1, #19 e #20 (Conceito 3) — Navegação superior, RBAC, filtr
     expect(window.location.pathname).toBe('/login');
     expect(screen.queryByText('A Guerra Civil na França')).not.toBeInTheDocument();
     expect(screen.queryByText('Webmaster Inicial')).not.toBeInTheDocument();
-    expect(screen.queryByRole('navigation', { name: 'Navegação do CMS' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('navigation', { name: 'Seções do CMS' })).not.toBeInTheDocument();
     expect(screen.getByText(/Autenticação obrigatória via Cloudflare Access/i)).toBeInTheDocument();
   });
 
@@ -1007,6 +1063,7 @@ describe('Fase 2.1, #19 e #20 (Conceito 3) — Navegação superior, RBAC, filtr
     );
 
     render(<App />);
+    await openDrafts();
 
     // Default ("Todos os ativos"): consulta SEM `status` (default ativos do backend)
     // e o publicado NÃO aparece — ele só vem com filtro explícito.
@@ -1106,8 +1163,7 @@ describe('Fase 2.1, #19 e #20 (Conceito 3) — Navegação superior, RBAC, filtr
     );
 
     render(<App />);
-    const nav = await screen.findByRole('navigation', { name: 'Navegação do CMS' });
-    fireEvent.click(within(nav).getByRole('button', { name: 'Acervo' }));
+    await clickSidebar('Acervo');
 
     fireEvent.click(await screen.findByRole('button', { name: 'O Capital' }));
     await waitFor(() =>
@@ -1191,14 +1247,13 @@ describe('Fase 2.1, #19 e #20 (Conceito 3) — Navegação superior, RBAC, filtr
     );
 
     render(<App />);
+    await openDrafts();
     const row = await screen.findByTestId(`draft-row-${draft.id}`);
     const actionGroup = () =>
       within(row).getByRole('group', { name: `Ações para ${draft.title}` });
     expect(actionGroup()).toHaveAttribute('aria-busy', 'false');
 
-    fireEvent.click(
-      within(row).getByRole('button', { name: `Publicar via PR ${draft.title}` }),
-    );
+    fireEvent.click(within(row).getByRole('button', { name: 'Publicar via PR' }));
     await waitFor(() => expect(publishSpy).toHaveBeenCalledTimes(1));
     // Enquanto o POST /publish está pendente, o grupo de ações anuncia aria-busy.
     await waitFor(() => expect(actionGroup()).toHaveAttribute('aria-busy', 'true'));
@@ -1211,9 +1266,7 @@ describe('Fase 2.1, #19 e #20 (Conceito 3) — Navegação superior, RBAC, filtr
     expect(details).toHaveTextContent('erro A');
     expect(details).toHaveTextContent('segunda linha');
     // Nada foi publicado: o item continua em revisão e sem link de PR.
-    expect(
-      within(row).getByRole('button', { name: `Publicar via PR ${draft.title}` }),
-    ).toBeInTheDocument();
+    expect(within(row).getByRole('button', { name: 'Publicar via PR' })).toBeInTheDocument();
     expect(within(row).queryByTestId(`draft-pr-link-${draft.id}`)).not.toBeInTheDocument();
     await waitFor(() => expect(actionGroup()).toHaveAttribute('aria-busy', 'false'));
   });
@@ -1268,21 +1321,14 @@ describe('Fase 2.1, #19 e #20 (Conceito 3) — Navegação superior, RBAC, filtr
     );
 
     render(<App />);
+    await openDrafts();
     const row = await screen.findByTestId(`draft-row-${publishedDraft.id}`);
 
-    // `published` é somente leitura: sem "Editar" (só "Visualizar") e sem botão de publicação.
-    expect(
-      within(row).queryByRole('button', { name: `Editar ${publishedDraft.title}` }),
-    ).not.toBeInTheDocument();
-    expect(
-      within(row).getByRole('button', { name: `Visualizar ${publishedDraft.title}` }),
-    ).toBeInTheDocument();
-    expect(
-      within(row).queryByRole('button', { name: `Publicar via PR ${publishedDraft.title}` }),
-    ).not.toBeInTheDocument();
-    expect(
-      within(row).queryByRole('button', { name: `Atualizar PR ${publishedDraft.title}` }),
-    ).not.toBeInTheDocument();
+    // `published` é somente leitura: sem "Editar rascunho" (só "Visualizar") e sem botão de publicação.
+    expect(within(row).queryByRole('button', { name: 'Editar rascunho' })).not.toBeInTheDocument();
+    expect(within(row).getByRole('button', { name: 'Visualizar' })).toBeInTheDocument();
+    expect(within(row).queryByRole('button', { name: 'Publicar via PR' })).not.toBeInTheDocument();
+    expect(within(row).queryByRole('button', { name: 'Atualizar PR' })).not.toBeInTheDocument();
     expect(within(row).getByTestId(`draft-readonly-${publishedDraft.id}`)).toHaveTextContent(
       'Publicado',
     );

@@ -1,15 +1,28 @@
 // @vitest-environment jsdom
+/**
+ * Issue #198 (R7/B4/D2) — o toggle de Modo manutenção saiu da aba do Webmaster
+ * e virou `SidebarMaintenanceToggle` na base da sidebar (só `webmaster`).
+ *
+ * Cobre: leitura da fonte de verdade (`GET /api/webmaster/maintenance`),
+ * `InlineConfirm` obrigatório (clique nunca dispara `POST`), `Esc` cancela,
+ * `POST { enabled, confirm: true }` + releitura antes do toast, estado
+ * `Indisponível` em `503`/`502`/não configurado com "Tentar de novo", modo
+ * trilho (collapsed) e fail-closed para não-webmaster.
+ */
 import '@testing-library/jest-dom/vitest';
+import { installMemoryStorage } from './helpers/storage.js';
+
+installMemoryStorage();
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { ROLE_PERMISSIONS, type User } from '@estudemarxismo/shared';
 import { App } from '../src/App.js';
-import { ToastProvider } from '../src/components/ToastProvider.js';
-import { WebmasterMaintenancePanel } from '../src/components/WebmasterMaintenancePanel.js';
 
 afterEach(() => {
   cleanup();
   vi.unstubAllGlobals();
+  window.localStorage.clear();
+  window.history.replaceState(null, '', '/');
 });
 
 function mockJson(data: unknown, status = 200) {
@@ -23,7 +36,7 @@ function makeUser(role: User['role']): User {
   return {
     id: `u-${role}`,
     email: `${role}@estudemarxismo.test`,
-    name: `Usuário ${role}`,
+    name: `Usuária ${role}`,
     role,
     active: true,
     createdAt: '2026-12-15T00:00:00Z',
@@ -31,294 +44,234 @@ function makeUser(role: User['role']): User {
   };
 }
 
-/** Navega até a Área do Webmaster a partir do shell autenticado. */
-async function openWebmaster(nav: HTMLElement) {
-  fireEvent.click(within(nav).getByRole('button', { name: 'Webmaster' }));
-  return screen.findByTestId('webmaster-maintenance-panel');
+const WEBMASTER = makeUser('webmaster');
+
+interface Call {
+  method: string;
+  url: string;
+  body?: unknown;
 }
 
-describe('Issue #30 — Painel de modo manutenção na Área do Webmaster (RBAC, estado real, confirmação)', () => {
-  it('webmaster vê o painel com o estado atual "inativo" e o switch', async () => {
-    const webmaster = makeUser('webmaster');
-    vi.stubGlobal(
-      'fetch',
-      vi.fn(async (url: string | URL) => {
-        const s = String(url);
-        if (s === '/api/health') return mockJson({ status: 'ok' });
-        if (s === '/api/auth/config')
-          return mockJson({ mode: 'cloudflare', logoutUrl: '/cdn-cgi/access/logout' });
-        if (s === '/api/me')
-          return mockJson({ user: webmaster, permissions: ROLE_PERMISSIONS.webmaster });
-        if (s === '/api/webmaster/maintenance')
-          return mockJson({ enabled: false, configured: true, ruleId: 'rule-1' });
-        if (s.startsWith('/api/drafts')) return mockJson({ drafts: [] });
-        return mockJson({});
-      }),
-    );
+function stubApi(
+  calls: Call[],
+  handlers: {
+    user?: User;
+    getMaintenance?: () => Response | Promise<Response>;
+    toggle?: (body: unknown) => Response | Promise<Response>;
+  } = {},
+) {
+  const user = handlers.user ?? WEBMASTER;
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async (url: string | URL, init?: RequestInit) => {
+      const s = String(url);
+      const method = init?.method ?? 'GET';
+      const body = init?.body ? JSON.parse(String(init.body)) : undefined;
+      calls.push({ method, url: s, body });
+      if (s === '/api/health') return mockJson({ status: 'ok' });
+      if (s === '/api/me') return mockJson({ user, permissions: ROLE_PERMISSIONS[user.role] });
+      if (s === '/api/version')
+        return mockJson({ version: '0.1.0', commit: null, builtAt: null, env: 'test' });
+      if (s === '/api/dashboard/summary') return mockJson({}, 500);
+      if (s === '/api/webmaster/maintenance')
+        return handlers.getMaintenance
+          ? handlers.getMaintenance()
+          : mockJson({ enabled: false, configured: true, ruleId: 'rule-1' });
+      if (s === '/api/webmaster/maintenance/toggle' && method === 'POST')
+        return handlers.toggle
+          ? handlers.toggle(body)
+          : mockJson({ enabled: true, configured: true, ruleId: 'rule-1' });
+      if (s.startsWith('/api/drafts')) return mockJson({ drafts: [] });
+      return mockJson({});
+    }),
+  );
+}
 
-    render(<App />);
-    const nav = await screen.findByRole('navigation', { name: 'Navegação do CMS' });
-    const panel = await openWebmaster(nav);
+async function openSidebarToggle() {
+  render(<App />);
+  return screen.findByTestId('sidebar-maintenance', {}, { timeout: 5000 });
+}
 
-    const status = within(panel).getByTestId('maintenance-status');
-    expect(status).toHaveAttribute('data-enabled', 'false');
-    expect(status).toHaveTextContent('inativo');
-    expect(within(panel).getByTestId('maintenance-toggle')).toHaveAttribute('aria-checked', 'false');
-    expect(within(panel).queryByTestId('maintenance-not-configured')).not.toBeInTheDocument();
-  });
-
-  it('escritor e revisor NÃO veem o painel (seção Webmaster indisponível no RBAC)', async () => {
+describe('SidebarMaintenanceToggle — Modo manutenção na sidebar (#198 R7)', () => {
+  it('só o webmaster vê o bloco; escritor/revisor não montam nem consultam o endpoint', async () => {
     for (const role of ['escritor', 'revisor'] as const) {
-      const user = makeUser(role);
-      vi.stubGlobal(
-        'fetch',
-        vi.fn(async (url: string | URL) => {
-          const s = String(url);
-          if (s === '/api/health') return mockJson({ status: 'ok' });
-          if (s === '/api/auth/config')
-            return mockJson({ mode: 'cloudflare', logoutUrl: '/cdn-cgi/access/logout' });
-          if (s === '/api/me') return mockJson({ user, permissions: ROLE_PERMISSIONS[role] });
-          if (s.startsWith('/api/drafts')) return mockJson({ drafts: [] });
-          return mockJson({});
-        }),
-      );
-
+      const calls: Call[] = [];
+      stubApi(calls, { user: makeUser(role) });
       render(<App />);
-      const nav = await screen.findByRole('navigation', { name: 'Navegação do CMS' });
-      expect(within(nav).queryByRole('button', { name: 'Webmaster' })).not.toBeInTheDocument();
-      expect(screen.queryByTestId('webmaster-maintenance-panel')).not.toBeInTheDocument();
+      await screen.findByRole('navigation', { name: 'Seções do CMS' });
+      expect(screen.queryByTestId('sidebar-maintenance')).not.toBeInTheDocument();
+      expect(screen.queryByTestId('sidebar-maintenance-region')).not.toBeInTheDocument();
+      expect(calls.some((c) => c.url.startsWith('/api/webmaster/'))).toBe(false);
       cleanup();
+      vi.unstubAllGlobals();
     }
   });
 
-  it('toggle feliz: confirma, faz POST e relê o estado REAL (inativo → ATIVO)', async () => {
-    const webmaster = makeUser('webmaster');
-    let enabled = false;
-    const toggleSpy = vi.fn();
-    vi.stubGlobal(
-      'fetch',
-      vi.fn(async (url: string | URL, init?: RequestInit) => {
-        const s = String(url);
-        if (s === '/api/health') return mockJson({ status: 'ok' });
-        if (s === '/api/auth/config')
-          return mockJson({ mode: 'cloudflare', logoutUrl: '/cdn-cgi/access/logout' });
-        if (s === '/api/me')
-          return mockJson({ user: webmaster, permissions: ROLE_PERMISSIONS.webmaster });
-        if (s === '/api/webmaster/maintenance/toggle' && init?.method === 'POST') {
-          const body = JSON.parse(String(init.body)) as { enabled: boolean; confirm: boolean };
-          toggleSpy(body);
-          enabled = body.enabled;
-          return mockJson({ enabled, configured: true, ruleId: 'rule-1' });
-        }
-        if (s === '/api/webmaster/maintenance')
-          return mockJson({ enabled, configured: true, ruleId: 'rule-1' });
-        if (s.startsWith('/api/drafts')) return mockJson({ drafts: [] });
-        return mockJson({});
-      }),
-    );
+  it('lê o estado real e mostra "Site no ar" / switch desligado; clique NUNCA dispara POST (só abre InlineConfirm)', async () => {
+    const calls: Call[] = [];
+    stubApi(calls);
+    await openSidebarToggle();
 
-    render(<App />);
-    const nav = await screen.findByRole('navigation', { name: 'Navegação do CMS' });
-    const panel = await openWebmaster(nav);
+    const status = await screen.findByTestId('maintenance-status');
+    expect(status).toHaveAttribute('data-state', 'ready');
+    expect(status).toHaveAttribute('data-enabled', 'false');
+    expect(status).toHaveTextContent('Site no ar');
 
-    fireEvent.click(within(panel).getByTestId('maintenance-toggle'));
-    const confirm = within(panel).getByTestId('maintenance-confirm');
-    expect(confirm).toHaveTextContent(/redirecionar para \/manutencao/i);
+    const toggle = screen.getByTestId('maintenance-toggle');
+    expect(toggle).toHaveAttribute('role', 'switch');
+    expect(toggle).toHaveAttribute('aria-checked', 'false');
+    expect(toggle).toHaveAccessibleName('Modo manutenção');
 
-    fireEvent.click(within(confirm).getByTestId('maintenance-confirm-button'));
+    fireEvent.click(toggle);
+    const confirm = await screen.findByTestId('maintenance-confirm');
+    expect(confirm).toHaveAttribute('role', 'alertdialog');
+    expect(confirm).toHaveTextContent('Ativar o modo manutenção do site?');
+    expect(confirm).toHaveTextContent('Todo o portal público passará a redirecionar para /manutencao.');
+    expect(within(confirm).getByRole('button', { name: 'Ativar manutenção' })).toBeInTheDocument();
+    expect(calls.some((c) => c.method === 'POST')).toBe(false);
 
-    await waitFor(() => expect(toggleSpy).toHaveBeenCalledWith({ enabled: true, confirm: true }));
-    // O estado exibido vem da RELEITURA (GET), não do otimismo local.
+    // Esc fecha a confirmação sem POST (nível 4 da hierarquia do Esc).
+    fireEvent.keyDown(document, { key: 'Escape' });
     await waitFor(() =>
-      expect(within(panel).getByTestId('maintenance-status')).toHaveAttribute(
-        'data-enabled',
-        'true',
-      ),
+      expect(screen.queryByTestId('maintenance-confirm')).not.toBeInTheDocument(),
     );
-    expect(within(panel).getByTestId('maintenance-status')).toHaveTextContent('ATIVO');
-    expect(within(panel).getByTestId('maintenance-toggle')).toHaveAttribute('aria-checked', 'true');
+    expect(calls.some((c) => c.method === 'POST')).toBe(false);
   });
 
-  it('503 MAINTENANCE_NOT_CONFIGURED: mostra aviso acionável e não quebra a tela', async () => {
-    const webmaster = makeUser('webmaster');
-    vi.stubGlobal(
-      'fetch',
-      vi.fn(async (url: string | URL, init?: RequestInit) => {
-        const s = String(url);
-        if (s === '/api/health') return mockJson({ status: 'ok' });
-        if (s === '/api/auth/config')
-          return mockJson({ mode: 'cloudflare', logoutUrl: '/cdn-cgi/access/logout' });
-        if (s === '/api/me')
-          return mockJson({ user: webmaster, permissions: ROLE_PERMISSIONS.webmaster });
-        if (s === '/api/webmaster/maintenance/toggle' && init?.method === 'POST') {
+  it('confirmar envia POST { enabled: true, confirm: true }, relê o GET e só então mostra o toast', async () => {
+    const calls: Call[] = [];
+    let enabled = false;
+    stubApi(calls, {
+      getMaintenance: () => mockJson({ enabled, configured: true, ruleId: 'rule-1' }),
+      toggle: (body) => {
+        enabled = Boolean((body as { enabled?: boolean }).enabled);
+        return mockJson({ enabled, configured: true, ruleId: 'rule-1' });
+      },
+    });
+    await openSidebarToggle();
+    await screen.findByText('Site no ar');
+
+    fireEvent.click(screen.getByTestId('maintenance-toggle'));
+    const confirm = await screen.findByTestId('maintenance-confirm');
+    fireEvent.click(within(confirm).getByRole('button', { name: 'Ativar manutenção' }));
+
+    await waitFor(() =>
+      expect(calls.filter((c) => c.url === '/api/webmaster/maintenance/toggle')).toHaveLength(1),
+    );
+    const post = calls.find((c) => c.url === '/api/webmaster/maintenance/toggle')!;
+    expect(post.body).toEqual({ enabled: true, confirm: true });
+
+    // Releitura do GET (fonte de verdade) antes do toast de sucesso.
+    await waitFor(() =>
+      expect(calls.filter((c) => c.url === '/api/webmaster/maintenance')).toHaveLength(2),
+    );
+    const status = await screen.findByTestId('maintenance-status');
+    await waitFor(() => expect(status).toHaveAttribute('data-enabled', 'true'));
+    expect(status).toHaveTextContent('Em manutenção');
+    expect(screen.getByTestId('maintenance-toggle')).toHaveAttribute('aria-checked', 'true');
+
+    const toast = await screen.findByRole('region', { name: 'Notificações' });
+    expect(toast).toHaveTextContent(
+      'Modo manutenção ATIVADO. O portal público agora redireciona para /manutencao.',
+    );
+  });
+
+  it('não configurado (configured:false) ⇒ estado "Indisponível" com dica de env e sem switch', async () => {
+    const calls: Call[] = [];
+    stubApi(calls, {
+      getMaintenance: () => mockJson({ enabled: null, configured: false }),
+    });
+    await openSidebarToggle();
+
+    const unavailable = await screen.findByTestId('sidebar-maintenance-unavailable');
+    expect(unavailable).toHaveTextContent('Indisponível');
+    expect(unavailable).toHaveTextContent('Não foi possível verificar o modo manutenção agora.');
+    expect(unavailable).toHaveTextContent('CLOUDFLARE_API_TOKEN');
+    expect(screen.queryByTestId('maintenance-toggle')).not.toBeInTheDocument();
+    expect(within(unavailable).getByRole('button', { name: 'Tentar de novo' })).toBeInTheDocument();
+  });
+
+  it('503 no GET ⇒ "Indisponível" e "Tentar de novo" refaz a leitura até recuperar', async () => {
+    let attempts = 0;
+    const calls: Call[] = [];
+    stubApi(calls, {
+      getMaintenance: () => {
+        attempts += 1;
+        if (attempts === 1) {
           return mockJson(
             {
               error: 'MAINTENANCE_NOT_CONFIGURED',
-              message: 'Toggle de manutenção não configurado neste ambiente.',
-              hint: 'Defina CLOUDFLARE_API_TOKEN, CLOUDFLARE_ZONE_ID e CLOUDFLARE_MAINTENANCE_RULE_ID.',
+              message: 'Toggle não configurado',
+              hint: 'Configure as três variáveis CLOUDFLARE_* no ambiente.',
             },
             503,
           );
         }
-        if (s === '/api/webmaster/maintenance')
-          return mockJson({ enabled: false, configured: true, ruleId: 'rule-1' });
-        if (s.startsWith('/api/drafts')) return mockJson({ drafts: [] });
-        return mockJson({});
-      }),
-    );
-
-    render(<App />);
-    const nav = await screen.findByRole('navigation', { name: 'Navegação do CMS' });
-    const panel = await openWebmaster(nav);
-
-    fireEvent.click(within(panel).getByTestId('maintenance-toggle'));
-    fireEvent.click(within(within(panel).getByTestId('maintenance-confirm')).getByTestId('maintenance-confirm-button'));
-
-    const alert = await within(panel).findByTestId('maintenance-toggle-error');
-    expect(alert).toHaveTextContent(/não está configurado neste ambiente/i);
-    expect(alert).toHaveTextContent(/CLOUDFLARE_API_TOKEN/i);
-    // Nenhum estado foi alterado: continua "inativo" e o painel segue operável.
-    expect(within(panel).getByTestId('maintenance-status')).toHaveAttribute('data-enabled', 'false');
-    expect(within(panel).getByTestId('maintenance-toggle')).toBeEnabled();
-  });
-
-  it('502 CLOUDFLARE_API_ERROR: mantém a mensagem amigável e expõe a message/cfCode reais da Cloudflare (sem vazar token)', async () => {
-    const webmaster = makeUser('webmaster');
-    vi.stubGlobal(
-      'fetch',
-      vi.fn(async (url: string | URL, init?: RequestInit) => {
-        const s = String(url);
-        if (s === '/api/health') return mockJson({ status: 'ok' });
-        if (s === '/api/auth/config')
-          return mockJson({ mode: 'cloudflare', logoutUrl: '/cdn-cgi/access/logout' });
-        if (s === '/api/me')
-          return mockJson({ user: webmaster, permissions: ROLE_PERMISSIONS.webmaster });
-        if (s === '/api/webmaster/maintenance/toggle' && init?.method === 'POST') {
-          // Corpo real do backend: message já redigida como `***`, + cfCode.
-          return mockJson(
-            {
-              error: 'CLOUDFLARE_API_ERROR',
-              message: 'Ruleset update failed (token *** rejeitado).',
-              cfCode: 20015,
-            },
-            502,
-          );
-        }
-        if (s === '/api/webmaster/maintenance')
-          return mockJson({ enabled: false, configured: true, ruleId: 'rule-1' });
-        if (s.startsWith('/api/drafts')) return mockJson({ drafts: [] });
-        return mockJson({});
-      }),
-    );
-
-    render(<App />);
-    const nav = await screen.findByRole('navigation', { name: 'Navegação do CMS' });
-    const panel = await openWebmaster(nav);
-
-    fireEvent.click(within(panel).getByTestId('maintenance-toggle'));
-    fireEvent.click(
-      within(within(panel).getByTestId('maintenance-confirm')).getByTestId(
-        'maintenance-confirm-button',
-      ),
-    );
-
-    const alert = await within(panel).findByTestId('maintenance-toggle-error');
-    // A manchete amigável permanece; a causa REAL entra como detalhe secundário.
-    expect(alert).toHaveTextContent(/não respondeu à mudança/i);
-    expect(alert).toHaveTextContent(/20015/);
-    const detail = within(alert).getByTestId('maintenance-toggle-error-detail');
-    expect(detail).toHaveTextContent(/Ruleset update failed/i);
-    expect(alert).toHaveAttribute('aria-describedby', detail.id);
-    // O token nunca é exposto: o backend manda `***`, a UI não reintroduz o segredo.
-    expect(detail.textContent).toContain('***');
-    expect(detail.textContent).not.toContain('CLOUDFLARE_API_TOKEN');
-    // Nenhum estado foi alterado: continua "inativo" e o painel segue operável.
-    expect(within(panel).getByTestId('maintenance-status')).toHaveAttribute('data-enabled', 'false');
-    expect(within(panel).getByTestId('maintenance-toggle')).toBeEnabled();
-  });
-
-  it('confirmação é cancelável: fecha sem disparar o POST', async () => {
-    const webmaster = makeUser('webmaster');
-    const toggleSpy = vi.fn();
-    vi.stubGlobal(
-      'fetch',
-      vi.fn(async (url: string | URL, init?: RequestInit) => {
-        const s = String(url);
-        if (s === '/api/health') return mockJson({ status: 'ok' });
-        if (s === '/api/auth/config')
-          return mockJson({ mode: 'cloudflare', logoutUrl: '/cdn-cgi/access/logout' });
-        if (s === '/api/me')
-          return mockJson({ user: webmaster, permissions: ROLE_PERMISSIONS.webmaster });
-        if (s === '/api/webmaster/maintenance/toggle' && init?.method === 'POST') {
-          toggleSpy();
-          return mockJson({ enabled: true, configured: true, ruleId: 'rule-1' });
-        }
-        if (s === '/api/webmaster/maintenance')
-          return mockJson({ enabled: false, configured: true, ruleId: 'rule-1' });
-        if (s.startsWith('/api/drafts')) return mockJson({ drafts: [] });
-        return mockJson({});
-      }),
-    );
-
-    render(<App />);
-    const nav = await screen.findByRole('navigation', { name: 'Navegação do CMS' });
-    const panel = await openWebmaster(nav);
-
-    fireEvent.click(within(panel).getByTestId('maintenance-toggle'));
-    const confirm = within(panel).getByTestId('maintenance-confirm');
-    fireEvent.click(within(confirm).getByRole('button', { name: 'Cancelar' }));
-
-    await waitFor(() =>
-      expect(within(panel).queryByTestId('maintenance-confirm')).not.toBeInTheDocument(),
-    );
-    expect(toggleSpy).not.toHaveBeenCalled();
-  });
-
-  it('configured:false exibe "não configurado" com instrução de envs (sem switch) e não quebra', async () => {
-    const webmaster = makeUser('webmaster');
-    vi.stubGlobal(
-      'fetch',
-      vi.fn(async (url: string | URL) => {
-        const s = String(url);
-        if (s === '/api/health') return mockJson({ status: 'ok' });
-        if (s === '/api/auth/config')
-          return mockJson({ mode: 'cloudflare', logoutUrl: '/cdn-cgi/access/logout' });
-        if (s === '/api/me')
-          return mockJson({ user: webmaster, permissions: ROLE_PERMISSIONS.webmaster });
-        if (s === '/api/webmaster/maintenance')
-          return mockJson({ enabled: null, configured: false });
-        if (s.startsWith('/api/drafts')) return mockJson({ drafts: [] });
-        return mockJson({});
-      }),
-    );
-
-    render(<App />);
-    const nav = await screen.findByRole('navigation', { name: 'Navegação do CMS' });
-    const panel = await openWebmaster(nav);
-
-    const notice = await within(panel).findByTestId('maintenance-not-configured');
-    expect(notice).toHaveTextContent(/não configurado neste ambiente/i);
-    expect(notice).toHaveTextContent(/CLOUDFLARE_API_TOKEN/i);
-    expect(within(panel).queryByTestId('maintenance-status')).not.toBeInTheDocument();
-    expect(within(panel).queryByTestId('maintenance-toggle')).not.toBeInTheDocument();
-  });
-
-  it('N-2: sem a prop canManage não renderiza nada (default fail-closed) e não dispara GET', () => {
-    const calls: string[] = [];
-    vi.stubGlobal(
-      'fetch',
-      vi.fn(async (url: string | URL) => {
-        calls.push(String(url));
         return mockJson({ enabled: false, configured: true, ruleId: 'rule-1' });
-      }),
+      },
+    });
+    await openSidebarToggle();
+
+    const unavailable = await screen.findByTestId('sidebar-maintenance-unavailable');
+    expect(unavailable).toHaveTextContent('Indisponível');
+    expect(unavailable).toHaveTextContent('Configure as três variáveis CLOUDFLARE_* no ambiente.');
+    expect(unavailable).not.toHaveTextContent('CLOUDFLARE_API_TOKEN');
+
+    fireEvent.click(within(unavailable).getByRole('button', { name: 'Tentar de novo' }));
+
+    await waitFor(() => expect(screen.getByTestId('maintenance-status')).toHaveAttribute('data-state', 'ready'));
+    expect(attempts).toBe(2);
+    expect(screen.getByTestId('maintenance-toggle')).toHaveAttribute('aria-checked', 'false');
+  });
+
+  it('502 no POST ⇒ detalhe técnico redigido da Cloudflare + toast de erro', async () => {
+    const calls: Call[] = [];
+    stubApi(calls, {
+      toggle: () =>
+        mockJson(
+          {
+            error: 'CLOUDFLARE_API_ERROR',
+            message: 'Erro da API da Cloudflare (autenticação)',
+            cfCode: 10000,
+          },
+          502,
+        ),
+    });
+    await openSidebarToggle();
+    await screen.findByText('Site no ar');
+
+    fireEvent.click(screen.getByTestId('maintenance-toggle'));
+    const confirm = await screen.findByTestId('maintenance-confirm');
+    fireEvent.click(within(confirm).getByRole('button', { name: 'Ativar manutenção' }));
+
+    const unavailable = await screen.findByTestId('sidebar-maintenance-unavailable');
+    expect(unavailable).toHaveTextContent('Indisponível');
+    expect(unavailable).toHaveTextContent(
+      'A Cloudflare não respondeu à mudança (falha de comunicação).',
     );
-    render(
-      <ToastProvider>
-        <WebmasterMaintenancePanel />
-      </ToastProvider>,
+    expect(screen.getByTestId('maintenance-error-detail')).toHaveTextContent(
+      'Erro da API da Cloudflare (autenticação) · Código de erro da Cloudflare: 10000',
     );
-    expect(screen.queryByTestId('webmaster-maintenance-panel')).not.toBeInTheDocument();
-    expect(calls.filter((url) => url === '/api/webmaster/maintenance')).toEqual([]);
-    expect(calls).toEqual([]);
+    const toast = await screen.findByRole('region', { name: 'Notificações' });
+    expect(toast).toHaveTextContent('A Cloudflare não respondeu à mudança');
+  });
+
+  it('modo trilho (Ctrl+B): mantém o switch e o rótulo acessível no status', async () => {
+    const calls: Call[] = [];
+    stubApi(calls);
+    await openSidebarToggle();
+    await screen.findByText('Site no ar');
+
+    fireEvent.keyDown(document, { key: 'b', ctrlKey: true });
+    await waitFor(() => expect(screen.getByTestId('app-sidebar')).toHaveAttribute('data-collapsed', 'true'));
+
+    const status = screen.getByTestId('maintenance-status');
+    expect(status).toHaveTextContent('Site no ar');
+    expect(status.querySelector('.sr-only')).not.toBeNull();
+
+    const toggle = screen.getByTestId('maintenance-toggle');
+    expect(toggle).toHaveAccessibleName('Modo manutenção');
+    fireEvent.click(toggle);
+    expect(await screen.findByTestId('maintenance-confirm')).toBeInTheDocument();
   });
 });

@@ -30,6 +30,7 @@ import { createLogger, type Logger } from './observability/logger.js';
 import { createRequestObservability } from './observability/middleware.js';
 import { createAuditRouter } from './routes/audit.js';
 import { createCatalogRouter } from './routes/catalog.js';
+import { createDashboardRouter } from './routes/dashboard.js';
 import { createDraftsRouter } from './routes/drafts.js';
 import { createMaintenanceStateRouter } from './routes/maintenance.js';
 import { createMediaRouter } from './routes/media.js';
@@ -276,6 +277,8 @@ export function createApp(options: CreateAppOptions = {}) {
   });
 
   app.use('/api/me', authMiddleware);
+  app.use('/api/dashboard', authMiddleware);
+  app.use('/api/dashboard/*', authMiddleware);
   app.use('/api/users', authMiddleware);
   app.use('/api/users/*', authMiddleware);
   app.use('/api/drafts', authMiddleware);
@@ -302,6 +305,7 @@ export function createApp(options: CreateAppOptions = {}) {
   });
 
   app.route('/api/users', createUsersRouter(db));
+  app.route('/api/dashboard', createDashboardRouter({ db, logger }));
   app.route(
     '/api/drafts',
     createPublishRouter({

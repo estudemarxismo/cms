@@ -151,11 +151,11 @@ export function UsersView({ currentUser }: UsersViewProps) {
   return (
     <div className="space-y-6">
       <div>
-        <h2 className="font-display text-2xl font-semibold tracking-tight text-[var(--ink)]">
-          Equipe &amp; Permissões
-        </h2>
+        <h1 className="font-display text-2xl font-bold tracking-tight text-[var(--ink)]">
+          Equipe e Permissões
+        </h1>
         <p className="mt-1 text-sm text-[var(--ink-muted)]">
-          Gerencie quem pode redigir, revisar ou administrar a estrutura do portal.
+          Membros com acesso autorizado à Central Editorial.
         </p>
       </div>
 
@@ -292,9 +292,22 @@ export function UsersView({ currentUser }: UsersViewProps) {
           <h3 className="font-display text-lg font-semibold">Equipe cadastrada</h3>
         </div>
         {loading ? (
-          <p className="p-6 text-sm text-[var(--ink-muted)]">Carregando usuários...</p>
+          <div data-testid="users-loading" aria-busy="true" className="space-y-2 p-5">
+            {[0, 1, 2].map((row) => (
+              <div
+                key={row}
+                className="h-10 animate-pulse rounded-lg bg-[var(--surface-subtle)] motion-reduce:animate-none"
+              />
+            ))}
+            <span className="sr-only">Carregando usuários…</span>
+          </div>
         ) : (
-          <div className="overflow-x-auto">
+          <div
+            className="overflow-x-auto"
+            role="region"
+            aria-label="Tabela de colaboradores"
+            tabIndex={0}
+          >
             <table className="w-full border-collapse text-left text-sm">
               <thead>
                 <tr className="border-b border-[var(--border-hairline)] text-xs font-medium text-[var(--ink-muted)]">

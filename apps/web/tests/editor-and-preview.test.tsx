@@ -431,7 +431,7 @@ describe('Conceito 3 (Issues #8, #9, #19 e #20) — Estúdio Modular 50/50, Abas
 
     // 9. Após marcar revisao_direitos_autorais, pílula muda para Schema Válido e envio grava lista de autores
     fireEvent.click(screen.getByRole('checkbox'));
-    expect(screen.getByTestId('zod-schema-pill')).toHaveTextContent(/Schema Válido/i);
+    expect(screen.getByTestId('zod-schema-pill')).toHaveTextContent(/Pronto para revisão/i);
     fireEvent.click(screen.getByRole('button', { name: 'Enviar para revisão' }));
     await waitFor(() => expect(statusSpy).toHaveBeenCalledWith({ status: 'in_review' }));
     const lastSavedPayload = updatePayloads[updatePayloads.length - 1].payload as Record<string, unknown>;
@@ -903,5 +903,108 @@ describe('Conceito 3 (Issues #8, #9, #19 e #20) — Estúdio Modular 50/50, Abas
 
     fireEvent.click(screen.getByTestId('confirm-discard-close'));
     expect(backSpy).toHaveBeenCalledTimes(1);
+  });
+});
+describe('Issue #198 — Preview (U2), rodapé de contagem (U3/R8) e selo de prontidão', () => {
+  function stubEditorFetch() {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (url: string | URL) => {
+        const s = String(url);
+        if (s.includes('/api/site/content/')) {
+          return new Response(JSON.stringify({ items: [] }), {
+            status: 200,
+            headers: { 'Content-Type': 'application/json' },
+          });
+        }
+        if (s.includes('/api/media')) {
+          return new Response(JSON.stringify({ assets: [] }), {
+            status: 200,
+            headers: { 'Content-Type': 'application/json' },
+          });
+        }
+        return new Response(JSON.stringify({ draft: baseDraft }), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        });
+      }),
+    );
+  }
+
+  function setViewportWidth(width: number) {
+    Object.defineProperty(window, 'innerWidth', { writable: true, configurable: true, value: width });
+  }
+
+  async function renderEditorAt(width: number) {
+    setViewportWidth(width);
+    stubEditorFetch();
+    render(
+      <ToastProvider>
+        <TextAnalysisEditor
+          draft={baseDraft}
+          currentUser={publisher}
+          onBack={vi.fn()}
+          onDraftUpdated={vi.fn()}
+        />
+      </ToastProvider>,
+    );
+    await screen.findByRole('textbox', { name: 'Editor rico do conteúdo' }, { timeout: 5000 });
+  }
+
+  it('U2 — Preview inicia ligado em ≥1024px e desligado em <1024px', async () => {
+    await renderEditorAt(1024);
+    const toggleWide = screen.getByTestId('toggle-split-preview');
+    expect(toggleWide).toHaveAttribute('aria-pressed', 'true');
+    expect(toggleWide).toHaveAccessibleName('Preview');
+    expect(toggleWide).toHaveAttribute('title', 'Ocultar pré-visualização');
+    expect(await screen.findByTestId('editor-preview-column')).toBeInTheDocument();
+
+    cleanup();
+    await renderEditorAt(800);
+    const toggleNarrow = screen.getByTestId('toggle-split-preview');
+    expect(toggleNarrow).toHaveAttribute('aria-pressed', 'false');
+    expect(toggleNarrow).toHaveAttribute('title', 'Mostrar pré-visualização');
+    expect(screen.queryByTestId('editor-preview-column')).not.toBeInTheDocument();
+  });
+
+  it('U2 — alternar Preview preserva o texto editado e o rodapé de contagem segue visível (U3)', async () => {
+    await renderEditorAt(1280);
+    const editor = screen.getByRole('textbox', { name: 'Editor rico do conteúdo' }) as HTMLElement;
+    const bodyTextBefore = editor.textContent ?? '';
+    expect(bodyTextBefore.length).toBeGreaterThan(0);
+
+    const counterBefore = screen.getByTestId('editor-text-counter').textContent ?? '';
+    // R8 — o rodapé conta o texto limpo (sem tags/imports) e formata "· " no padrão U3.
+    expect(counterBefore).toMatch(/^\d+ palavras? · \d+ caracteres? · ~\d+ min de leitura$/);
+    expect(counterBefore).not.toContain('<');
+    expect(counterBefore).not.toContain('import');
+
+    // Desliga o Preview: a coluna some, o editor e o texto continuam intactos.
+    fireEvent.click(screen.getByTestId('toggle-split-preview'));
+    expect(screen.getByTestId('toggle-split-preview')).toHaveAttribute('aria-pressed', 'false');
+    expect(screen.queryByTestId('editor-preview-column')).not.toBeInTheDocument();
+    expect(
+      screen.getByRole('textbox', { name: 'Editor rico do conteúdo' }).textContent ?? '',
+    ).toBe(bodyTextBefore);
+    expect(screen.getByTestId('editor-text-counter')).toHaveTextContent(counterBefore);
+
+    // Religa: a coluna volta e o rodapé continua no lugar.
+    fireEvent.click(screen.getByTestId('toggle-split-preview'));
+    expect(screen.getByTestId('toggle-split-preview')).toHaveAttribute('aria-pressed', 'true');
+    expect(await screen.findByTestId('editor-preview-column')).toBeInTheDocument();
+    expect(screen.getByTestId('editor-text-counter')).toHaveTextContent(counterBefore);
+  });
+
+  it('selo de validação: "Pronto para revisão · Direitos autorais confirmados" substitui "Schema Válido"', async () => {
+    await renderEditorAt(1024);
+    // Marca a confirmação de direitos autorais (checkbox do painel de metadados).
+    fireEvent.click(screen.getByRole('tab', { name: /Ficha & Metadados/i }));
+    fireEvent.click(screen.getByRole('checkbox'));
+    await waitFor(() =>
+      expect(screen.getByTestId('zod-schema-pill')).toHaveTextContent(
+        'Pronto para revisão · Direitos autorais confirmados',
+      ),
+    );
+    expect(screen.getByTestId('zod-schema-pill')).not.toHaveTextContent('Schema Válido');
   });
 });

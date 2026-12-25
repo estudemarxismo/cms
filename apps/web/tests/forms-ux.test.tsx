@@ -598,7 +598,8 @@ describe('Fase 2.6 (#34) — UX de Formulários, Validação Progressiva e Compo
     );
 
     render(<App />);
-    const nav = await screen.findByRole('navigation', { name: 'Navegação do CMS' });
+    const nav = await screen.findByRole('navigation', { name: 'Seções do CMS' });
+    fireEvent.click(within(nav).getByRole('button', { name: /^Rascunhos/ }));
 
     // FilterBar na lista de rascunhos: conta apenas o escopo ativo (1 de 1) e sinaliza arquivados ocultos com atalho
     await screen.findByRole('button', { name: 'Manifesto Comunista' });
@@ -652,7 +653,8 @@ describe('Fase 2.6 (#34) — UX de Formulários, Validação Progressiva e Compo
     expect(uploadedDims.heightPx).toBe('768');
 
     // Abrir confirmação inline de exclusão e fechar com Escape em document
-    fireEvent.click(screen.getByRole('button', { name: 'Excluir barricada.png' }));
+    const fileActions = await screen.findByRole('group', { name: 'Ações para barricada.png' });
+    fireEvent.click(within(fileActions).getByRole('button', { name: 'Mover para a lixeira' }));
     expect(screen.getByText('Mover para lixeira?')).toBeInTheDocument();
     fireEvent.keyDown(document, { key: 'Escape' });
     expect(screen.queryByText('Mover para lixeira?')).not.toBeInTheDocument();
@@ -702,11 +704,14 @@ describe('Fase 2.6 (#34) — UX de Formulários, Validação Progressiva e Compo
     render(<App />);
     const newBtn = await screen.findByRole('button', { name: /Novo Conteúdo/i });
     expect(screen.queryByRole('button', { name: /Novo Texto Clássico/i })).not.toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: /Nova Análise/i })).not.toBeInTheDocument();
+    // #198 — os atalhos `+ Novo Clássico` / `+ Nova Análise` vivem SÓ na Home (Acesso rápido).
+    expect(screen.queryByRole('button', { name: /Novo Texto Clássico/i })).not.toBeInTheDocument();
+    expect(await screen.findByRole('button', { name: /\+ Nova Análise/ })).toBeInTheDocument();
 
     // 1. Abrir + Novo Conteúdo NÃO chama POST /api/drafts; pressionar Escape sem alterar volta para a listagem
     fireEvent.click(newBtn);
     expect(await screen.findByText('Novo rascunho (não salvo)')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /\+ Nova Análise/ })).not.toBeInTheDocument();
     expect(createDraftSpy).not.toHaveBeenCalled();
 
     fireEvent.keyDown(document, { key: 'Escape' });

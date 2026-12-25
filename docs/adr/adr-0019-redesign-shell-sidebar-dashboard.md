@@ -1,8 +1,8 @@
 # ADR-0019 — Redesign do shell do CMS: barra lateral colapsável, Home dashboard (híbrido A+C), fonte `Archivo` e toggle de manutenção na sidebar
 
-- **Status:** Proposto
+- **Status:** Aceito
 - **Data:** 24/12/2026
-- **Aprovação:** — (Proposto; aguarda ratificação do PO no GATE 1)
+- **Aprovação:** GATE 1 aprovado pelo PO em 26/12/2026 (PR #199, commit 66f05c6); implementada na issue #198 (PR #206).
 - **Card Kanban:** `t_480d7286` (GATE 1 — spec + ADR, tenant `estudemarxismo`); card filho do doc de UX na sequência
 - **Issues relacionadas:** CMS `#198`
 - **Autores:** `@arq` + `@ui-ux` (com validação de protótipo no FigCraft pelo PO)

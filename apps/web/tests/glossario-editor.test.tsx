@@ -136,7 +136,7 @@ describe('StructureDraftEditor (glossário)', () => {
     expect(screen.getByLabelText(/Desenvolvimento do verbete/i)).toHaveValue(GLOSSARIO_BODY);
     // Campo fora do descritor de controle (tags) presente com o slug relacionado.
     expect(screen.getByText('o-capital-a-mercadoria')).toBeInTheDocument();
-    expect(screen.getByTestId('structure-schema-pill')).toHaveTextContent('Schema Válido');
+    expect(screen.getByTestId('structure-schema-pill')).toHaveTextContent('Sem pendências');
   });
 
   it('bloqueia o salvamento quando o desenvolvimento do verbete está vazio', async () => {

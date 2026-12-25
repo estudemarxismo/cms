@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import '@testing-library/jest-dom/vitest';
-import { cleanup, render, screen, waitFor } from '@testing-library/react';
+import { cleanup, render, screen } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { AppVersionFooter, formatBuiltAt, formatVersionLabel } from '../src/components/AppVersionFooter.js';
 
@@ -16,7 +16,7 @@ function mockJson(data: unknown, status = 200) {
   });
 }
 
-describe('Issue #64 — rodapé de versão do painel', () => {
+describe('Issue #64 + #198 — rodapé de status/versão do rodapé da sidebar', () => {
   it('mostra versão, commit e data quando o endpoint responde (fetch ok)', async () => {
     vi.stubGlobal(
       'fetch',
@@ -32,11 +32,18 @@ describe('Issue #64 — rodapé de versão do painel', () => {
       }),
     );
 
-    render(<AppVersionFooter />);
+    render(<AppVersionFooter apiStatus="online" />);
 
     const footer = await screen.findByTestId('app-version-footer');
     expect(footer).toBeInTheDocument();
-    expect(screen.getByText('v0.1.0 · 1577e3d · 16/12 15:42')).toBeInTheDocument();
+    expect(await screen.findByText('v0.1.0 · 1577e3d · 16/12 15:42')).toBeInTheDocument();
+    // UX #198 §4 — status textual + versão curta (`Sistema no ar · v{semver}`).
+    expect(screen.getByTestId('api-status')).toHaveTextContent('Sistema no ar · v0.1.0');
+    const title = screen.getByTestId('api-status').getAttribute('title') ?? '';
+    expect(title).toContain('Versão 0.1.0');
+    expect(title).toContain('1577e3d');
+    // `title` sem as palavras “commit/build/ambiente” (UX §2.3/§4).
+    expect(title).not.toMatch(/commit|build|ambiente/i);
   });
 
   it('consulta o endpoint uma única vez no boot', async () => {
@@ -45,7 +52,7 @@ describe('Issue #64 — rodapé de versão do painel', () => {
     );
     vi.stubGlobal('fetch', fetchMock);
 
-    render(<AppVersionFooter />);
+    render(<AppVersionFooter apiStatus="online" />);
     await screen.findByTestId('app-version-footer');
 
     expect(fetchMock).toHaveBeenCalledTimes(1);
@@ -59,12 +66,13 @@ describe('Issue #64 — rodapé de versão do painel', () => {
       ),
     );
 
-    render(<AppVersionFooter />);
+    render(<AppVersionFooter apiStatus="online" />);
 
     expect(await screen.findByText('v0.1.0')).toBeInTheDocument();
+    expect(screen.getByTestId('api-status')).toHaveTextContent('Sistema no ar · v0.1.0');
   });
 
-  it('esconde o rodapé quando o endpoint falha na rede (tolerante a falha)', async () => {
+  it('falha de rede no /api/version mantém o status (a versão some, o rodapé não)', async () => {
     vi.stubGlobal(
       'fetch',
       vi.fn(async () => {
@@ -72,24 +80,36 @@ describe('Issue #64 — rodapé de versão do painel', () => {
       }),
     );
 
-    render(<AppVersionFooter />);
+    render(<AppVersionFooter apiStatus="online" />);
 
-    await waitFor(() => {
-      expect(screen.queryByTestId('app-version-footer')).not.toBeInTheDocument();
-    });
+    expect(await screen.findByTestId('app-version-footer')).toHaveTextContent('Sistema no ar');
+    expect(screen.queryByTestId('app-version-label')).not.toBeInTheDocument();
   });
 
-  it('esconde o rodapé quando o endpoint responde erro HTTP (5xx)', async () => {
+  it('erro HTTP (5xx) no /api/version mantém o status e esconde a versão', async () => {
     vi.stubGlobal(
       'fetch',
       vi.fn(async () => mockJson({ error: 'BOOM' }, 500)),
     );
 
-    render(<AppVersionFooter />);
+    render(<AppVersionFooter apiStatus="online" />);
 
-    await waitFor(() => {
-      expect(screen.queryByTestId('app-version-footer')).not.toBeInTheDocument();
-    });
+    expect(await screen.findByTestId('app-version-footer')).toHaveTextContent('Sistema no ar');
+    expect(screen.queryByTestId('app-version-label')).not.toBeInTheDocument();
+  });
+
+  it('mostra “Sistema indisponível” / “Verificando sistema…” conforme o /api/health', () => {
+    vi.stubGlobal('fetch', vi.fn(async () => mockJson({ version: '0.1.0', commit: null, builtAt: null, env: 'production' })));
+    const { rerender } = render(<AppVersionFooter apiStatus="offline" />);
+    expect(screen.getByTestId('api-status')).toHaveTextContent('Sistema indisponível');
+
+    rerender(<AppVersionFooter apiStatus="checking" />);
+    expect(screen.getByTestId('api-status')).toHaveTextContent('Verificando sistema…');
+
+    // Sidebar recolhida: só o ponto, com rótulo acessível (role="img" + aria-label).
+    rerender(<AppVersionFooter apiStatus="online" collapsed />);
+    expect(screen.getByTestId('api-status')).toHaveAttribute('role', 'img');
+    expect(screen.getByTestId('api-status')).toHaveAttribute('aria-label', 'Sistema no ar');
   });
 
   it('formatBuiltAt/formato toleram data inválida', () => {

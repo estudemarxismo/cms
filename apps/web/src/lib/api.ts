@@ -73,6 +73,88 @@ export interface ApiVersionInfo {
   env: 'production' | 'development';
 }
 
+/** Tipo de item acionável da fila "Precisa de você" (Home). */
+export type DashboardActionItemKind = 'review' | 'fix_rejected' | 'merge_pr';
+
+/** Item da fila "Precisa de você" (`GET /api/dashboard/summary`). */
+export interface DashboardActionItem {
+  /** `content_revisions.id` da revisão pendente. */
+  id: string;
+  /** Espécie de pendência. */
+  kind: DashboardActionItemKind;
+  /** Título da revisão. */
+  title: string;
+  /** Tipo-alvo do rascunho (`DraftTargetType`). */
+  targetType: string;
+  /** Linha de apoio em pt-BR (só `users.name`, nunca e-mail). */
+  subtitle: string;
+  /** Id do rascunho (igual a `id`). */
+  draftId: string;
+  /** Número do Pull Request em `publish_requests`, quando houver. */
+  prNumber: number | null;
+  /** URL do Pull Request em `publish_requests`, quando houver. */
+  prUrl: string | null;
+  /** Última atualização (ISO-8601). */
+  updatedAt: string;
+}
+
+/** Rascunho recente do próprio usuário (sem `bodyMdx`). */
+export interface DashboardRecentDraft {
+  /** `content_revisions.id`. */
+  id: string;
+  /** Título da revisão. */
+  title: string;
+  /** Tipo-alvo (`DraftTargetType`). */
+  targetType: string;
+  /** Status editorial (`EditorialStatus`). */
+  status: string;
+  /** Última atualização (ISO-8601). */
+  updatedAt: string;
+}
+
+/** Evento da trilha editorial (`revision_events`) exibido na Home. */
+export interface DashboardActivityItem {
+  /** `revision_events.id`. */
+  id: string;
+  /** Nome público do ator (fallback "Equipe editorial"; nunca e-mail). */
+  actorName: string;
+  /** Rótulo pt-BR do evento. */
+  summary: string;
+  /** Título do rascunho/conteúdo relacionado. */
+  context: string;
+  /** Instante do evento (ISO-8601). */
+  createdAt: string;
+}
+
+/** Resposta de `GET /api/dashboard/summary` (contrato interno do CMS, spec §2.2). */
+export interface DashboardSummaryResponse {
+  /** Instante de geração (ISO-8601 UTC). */
+  generatedAt: string;
+  /** Papel da sessão que originou o recorte. */
+  role: string;
+  /** KPIs consolidados (escopo por papel). */
+  kpis: {
+    /** Rascunhos ativos (`draft`/`in_review`/`changes_requested`). */
+    activeDrafts: number;
+    /** Rascunhos ativos criados nos últimos 7 dias. */
+    activeDraftsDelta7d: number;
+    /** Revisões em `in_review` no escopo da sessão. */
+    inReviewCount: number;
+    /** Revisões em `pr_open` no escopo da sessão. */
+    openPrsCount: number;
+    /** `content_items` publicados e não excluídos (global). */
+    publishedCatalogCount: number;
+  };
+  /** Contadores dos badges da sidebar. */
+  sidebarBadges: { drafts: number; review: number };
+  /** Fila "Precisa de você" (máx. 6; ordem kind → updatedAt DESC). */
+  actionItems: DashboardActionItem[];
+  /** Rascunhos recentes do próprio usuário (máx. 5; updatedAt DESC). */
+  recentDrafts: DashboardRecentDraft[];
+  /** Atividade recente (máx. 6; fonte exclusiva `revision_events`). */
+  recentActivity: DashboardActivityItem[];
+}
+
 /** Referência quebrada do Grafo de Conhecimento (sub-lista de `brokenReferences`). */
 export interface DraftGraphBrokenReference {
   sourceSlug: string;
@@ -613,6 +695,8 @@ function buildDraftsQuery(params?: {
 export const cmsApi = {
   health: () => requestJson<{ status: string }>('/api/health'),
   me: () => requestJson<MeResponse>('/api/me'),
+  /** Resumo da Home (`GET /api/dashboard/summary`, sem parâmetros — escopo da sessão). */
+  getDashboardSummary: () => requestJson<DashboardSummaryResponse>('/api/dashboard/summary'),
   authConfig: () => requestJson<AuthConfigResponse>('/api/auth/config'),
   logout: () =>
     requestJson<{ loggedOut: boolean; mode: AuthMode; logoutUrl: string }>('/api/auth/logout', {

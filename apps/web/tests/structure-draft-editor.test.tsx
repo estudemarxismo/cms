@@ -129,7 +129,7 @@ describe('StructureDraftEditor (trilhas)', () => {
 
     const onDraftUpdated = renderEditor(trilhaPayload);
 
-    expect(screen.getByTestId('structure-schema-pill')).toHaveTextContent('Schema Válido');
+    expect(screen.getByTestId('structure-schema-pill')).toHaveTextContent('Sem pendências');
     fireEvent.click(screen.getByTestId('structure-save-button'));
 
     await waitFor(() => expect(onDraftUpdated).toHaveBeenCalled());

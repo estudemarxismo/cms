@@ -34,9 +34,9 @@ describe('SiteCatalogView — estado "nunca sincronizado" (incidente 16/12)', ()
 
     renderView();
 
-    expect(await screen.findByText(/Catálogo ainda não sincronizado/i)).toBeInTheDocument();
+    expect(await screen.findByText(/Acervo ainda não sincronizado/i)).toBeInTheDocument();
     // Não mostra a lista vazia "normal" quando é o estado "nunca sincronizado".
-    expect(screen.queryByText(/Nenhum item publicado encontrado/i)).not.toBeInTheDocument();
+    expect(screen.queryByText(/Nenhum conteúdo publicado encontrado/i)).not.toBeInTheDocument();
   });
 
   it('com synced:true mantém a lista vazia normal (sem o aviso)', async () => {
@@ -47,7 +47,7 @@ describe('SiteCatalogView — estado "nunca sincronizado" (incidente 16/12)', ()
 
     renderView();
 
-    expect(await screen.findByText(/Nenhum item publicado encontrado/i)).toBeInTheDocument();
-    expect(screen.queryByText(/Catálogo ainda não sincronizado/i)).not.toBeInTheDocument();
+    expect(await screen.findByText(/Nenhum conteúdo publicado encontrado/i)).toBeInTheDocument();
+    expect(screen.queryByText(/Acervo ainda não sincronizado/i)).not.toBeInTheDocument();
   });
 });
