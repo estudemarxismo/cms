@@ -38,6 +38,10 @@ CMS estiver em beta — ver
 
 ## [Unreleased]
 
+### Alterado
+
+- **Rótulo de papel em fonte única — `lib/role-labels.ts` (achado A13 do parecer `redesign-shell-dashboard`, card `t_b1c19189`, refs #198):** o mapa `{ escritor: 'Escritor', revisor: 'Editor', webmaster: 'Webmaster' }` estava triplicado em `apps/web/src/App.tsx` (`ROLE_DISPLAY`), `apps/web/src/components/shell/AppSidebar.tsx` (`DASHBOARD_ROLE_LABELS` + `roleLabel`) e `apps/web/src/components/LoginScreen.tsx` (cópia criada no PR #206); agora vive só em `apps/web/src/lib/role-labels.ts` (`ROLE_LABELS` + `roleLabel(role)`, com fallback para o código cru quando o papel vem fora do contrato) e os três pontos importam de lá. Nenhum texto de papel muda (`UsersView` mantém o próprio `Revisor / Editor`, que é o rótulo da administração de equipe, não uma cópia deste mapa). Teste anti-drift `apps/web/tests/role-labels.test.ts`: falha se o literal `revisor: 'Editor'` voltar a aparecer fora de `lib/role-labels.ts` ou se algum dos três consumidores deixar de importar o módulo.
+
 ## [0.15.0] - 2026-12-25
 
 ### Adicionado

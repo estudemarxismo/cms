@@ -1,15 +1,9 @@
 import { LogIn } from 'lucide-react';
-import type { AuthConfigResponse, UserRole } from '@estudemarxismo/shared';
+import type { AuthConfigResponse } from '@estudemarxismo/shared';
 import { buildDescribedBy, FormField } from './forms/index.js';
+import { roleLabel } from '../lib/role-labels.js';
 import { isPrimaryActionShortcut } from '../lib/shortcuts.js';
 import type { ApiStatus } from './AppVersionFooter.js';
-
-/** Rótulo de papel exibido no seletor de usuários do modo desenvolvimento. */
-const ROLE_DISPLAY: Record<UserRole, string> = {
-  escritor: 'Escritor',
-  revisor: 'Editor',
-  webmaster: 'Webmaster',
-};
 
 /** Iniciais para o avatar do seletor de usuários do modo desenvolvimento. */
 function getInitials(name: string): string {
@@ -161,7 +155,7 @@ export function LoginScreen({
                     </div>
                     <div className="flex items-center gap-2.5">
                       <span className="rounded-full border border-[var(--border-hairline)] bg-[var(--surface-subtle)] px-2.5 py-0.5 text-xs font-medium text-[var(--ink-secondary)]">
-                        {ROLE_DISPLAY[candidate.role]}
+                        {roleLabel(candidate.role)}
                       </span>
                       <button
                         type="button"
