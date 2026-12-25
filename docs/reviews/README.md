@@ -81,7 +81,7 @@
 | a13-role-labels (PR #215) | APROVADO | 1 | aa54cbf..7177df8 | 25/12/2026 |
 | followups-consolidado (PR #226) | APROVADO | 1 | 9507eb5..a2e2f725 | 25/12/2026 |
 | release-0-15-1 (PR #228) | APROVADO | 1 | 96b5e96..84cf665 | 25/12/2026 |
-| pipeline-conteudo-automerge (PR #232) | APROVADO | 1 | ee4b5b8..1eb0e2b | 25/12/2026 |
+| pipeline-conteudo-automerge (PR #232) | APROVADO | 2 | ee4b5b8..8185cd0 | 25/12/2026 |
 
 ## Referências
 
