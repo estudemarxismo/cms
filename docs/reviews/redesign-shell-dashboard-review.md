@@ -48,7 +48,7 @@ fechados:
 - **Issue:** `#198` (`Closes #198` no PR) · **PR:** `#206` (`main` ← `feat/issue-198-redesign-shell-dashboard`, head `3f77fb6`)
 - **Range congelado:** `96d3588b23d2f1ab1dcb64fa46a0570d4d3df619..3f77fb62b4fc92633f80af0252cfc125374486c4` (**6 commits**: `f7361c7` feat · `96390d9` docs(adr) · `bf1d176` docs(padroes) · `7cf04d7` merge da main · `8198904` fix(review) · `3f77fb6` test(web); **58 arquivos**, +6300/−1979 vs `origin/main`; `git merge-base origin/main 3f77fb6` = `96d3588` = `origin/main` (release 0.14.0 / #205); delta desde a rodada 1 (`96390d9..3f77fb6`) = **4 commits, 9 arquivos, +583/−113** — só testes, docs e `CHANGELOG.md`, **zero arquivo de produção**).
 - **Revisor:** @sec · **Rodada:** 2 · **Data:** 25/12/2026 (01:45 −03:00)
-- **Veredito:** **APROVADO** para o range `96d3588..3f77fb6`. Abertos: **0 `[BLOQUEANTE]`**, **0 `[ALTO]`**, **1 `[MÉDIO]`** (A8 — pré-existente, fora do range, card `t_055d0192`), **5 `[SUGESTÃO]`** (A9–A13 — cards `t_9199fd50`, `t_e372832b`, `t_6cdb71fd`, `t_d76bd01a`, `t_b1c19189`). **Fechados nesta rodada:** A1, A2, A3, A4, A5, A6, A7 (rodada 1).
+- **Veredito:** **APROVADO** para o range `96d3588..3f77fb6`. Abertos: **0 `[BLOQUEANTE]`**, **0 `[ALTO]`**, **1 `[MÉDIO]`** (A8 — pré-existente, fora do range, card `t_055d0192`), **5 `[SUGESTÃO]`** (A9–A13 — cards `t_9199fd50`, `t_e372832b`, `t_6cdb71fd`, `t_d76bd01a`, `t_b1c19189`). **Fechados nesta rodada:** A1, A2, A3, A4, A5, A6, A7 (rodada 1). **Atualização pós-parecer (25/12/2026):** A10/P6 **fechado** pelo PR #211 (head `e4eeb7c`; parecer `docs/reviews/a10-revision-events-index-review.md`).
 - **Por que APROVADO:** regra v2 (`docs/reviews/README.md`): `bloqueante: 0`, `alto: 0` e `checks` sem `FAIL` — todos os checks determinísticos rodaram **PASS** no head `3f77fb6` (tabela §Checks, reproduzidos por mim), os dois `[ALTO]` da rodada 1 foram corrigidos e reproduzidos verdes (A1/A2), e os `[MÉDIO]/[SUGESTÃO]` abertos têm card (P4–P9). **Este parecer vale para `96d3588..3f77fb6`**; qualquer push que mude código invalida e exige nova rodada.
 - **Estado do PR no veredito:** head `3f77fb62b4fc92633f80af0252cfc125374486c4`, OPEN, **`mergeable=MERGEABLE`**, **`mergeStateStatus=BLOCKED`** apenas pelo check `GATE 2 — parecer @sec` (`fail`: "Sem parecer APROVADO cobrindo este head"); `git merge-tree --write-tree origin/main 3f77fb6` → exit 0 (sem conflito); os 7 checks rodaram com `head_sha=3f77fb6`: **6 success** (Supply-chain/Lint/Typecheck/Unit&Build, E2E editorial, Autodoc, Semgrep, Gitleaks, Trivy) + GATE 2 failure. O GATE 2 fica verde quando **este parecer** entrar na `main` por PR docs-only (mesmo SHA, sem commit novo no #206).
 
@@ -214,13 +214,13 @@ Legenda: ✅ conforme com evidência · ⚠️ conforme com ressalva (achado apo
 
 ## Pendências
 
-Fechadas nesta rodada: P1 (`t_505b83c3` — A3, A4), P2 (`t_0c971e2a` — A5), P3 (`t_bdb1d873` — A6, A7). Os cards abaixo estão `scheduled` pelo Maestro (follow-up pós-GATE 2) e permanecem abertos como `[MÉDIO]`/`[SUGESTÃO]` — não bloqueiam o `APROVADO` (regra v2).
+Fechadas nesta rodada: P1 (`t_505b83c3` — A3, A4), P2 (`t_0c971e2a` — A5), P3 (`t_bdb1d873` — A6, A7). **Atualização pós-parecer (25/12/2026):** P6 (A10) **fechado** pelo PR #211 (head `e4eeb7c`; parecer `docs/reviews/a10-revision-events-index-review.md`). Os cards restantes abaixo estão `scheduled` pelo Maestro (follow-up pós-GATE 2) e permanecem abertos como `[MÉDIO]`/`[SUGESTÃO]` — não bloqueiam o `APROVADO` (regra v2).
 
 | # | Severidade | Descrição | Card | Dono |
 | :--- | :--- | :--- | :--- | :--- |
 | P4 | `[MÉDIO]` | Contraste 2,47:1 do rótulo "Exibir Original" desabilitado no `MdxPreview` (pré-existente, fora do range) (A8) | `t_055d0192` | `@dev` |
 | P5 | `[SUGESTÃO]` | Remover os 2 woff2 do Fraunces mortos em `apps/web/public/fonts` (A9) | `t_9199fd50` | `@dev` |
-| P6 | `[SUGESTÃO]` | Índice `revision_events(created_at DESC)` para o `recentActivity` (hoje `SCAN` + TEMP B-TREE) (A10) | `t_e372832b` | `@dev` |
+| P6 | `[SUGESTÃO]` | **Fechada (PR #211, commit `e4eeb7c`)** — Índice `revision_events(created_at DESC)` para o `recentActivity` (hoje `SCAN` + TEMP B-TREE) (A10) · parecer `docs/reviews/a10-revision-events-index-review.md` | `t_e372832b` | `@dev` |
 | P7 | `[SUGESTÃO]` | Churn de lockfile: `@emnapi/{core,runtime}` removidos do lock do `oxide-wasm32-wasi` (A11) | `t_6cdb71fd` | `@infra` |
 | P8 | `[SUGESTÃO]` | Toast de sucesso do toggle de manutenção quando a releitura do GET pós-POST falha (A12) | `t_d76bd01a` | `@dev` |
 | P9 | `[SUGESTÃO]` | Mapa de rótulo de papel triplicado (`App`/`AppSidebar`/`LoginScreen`) (A13) | `t_b1c19189` | `@dev` |
