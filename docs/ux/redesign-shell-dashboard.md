@@ -1,6 +1,6 @@
 ---
 feature: redesign-shell-dashboard
-status: aprovado
+status: implementado
 issue: "#198"
 spec: docs/specs/redesign-shell-dashboard.md
 telas:
@@ -20,16 +20,17 @@ data: 24/12/2026
 
 # UX — redesign-shell-dashboard
 
-> **Status do documento:** `aprovado` — aprovado no **GATE 1** (PO, 26/12/2026) junto com a
+> **Status do documento:** `implementado` — aprovado no **GATE 1** (PO, 26/12/2026) junto com a
 > spec `docs/specs/redesign-shell-dashboard.md` (PR #199 mergeado em `66f05c6`, branch
-> `feat/issue-198-redesign-shell-dashboard`). **Microcopy, estados, foco e contraste saem
-> prontos daqui** — o `@dev` não inventa texto nem estado (`docs/ux/README.md`).
+> `feat/issue-198-redesign-shell-dashboard`); implementado no **GATE 2** (merge `2c03950`,
+> PR #206; revisão rodada 2 `APROVADO`, PR #207, `eaf83d5`). **Microcopy, estados, foco e
+> contraste saíram prontos daqui** — o `@dev` não inventa texto nem estado (`docs/ux/README.md`).
 
 ## 0. Contexto · Issue · spec (`docs/specs/redesign-shell-dashboard.md`) · telas afetadas
 
 - **Issue:** `#198` — `[UX/UI] Redesign do painel CMS: sidebar colapsável, Home dashboard (híbrido A+C) e refinamentos editoriais` (`status:spec`, `area:frontend`, `prioridade:media`).
 - **Spec:** `docs/specs/redesign-shell-dashboard.md` — `risco_provisorio: baixo` / `risco_efetivo: baixo` · `contrato: nenhum` · `adr: [adr-0019]` · **PR #199** (docs-only; base `main`, branch `feat/issue-198-redesign-shell-dashboard`).
-- **ADR:** `docs/adr/adr-0019-redesign-shell-sidebar-dashboard.md` (Status **Proposto** no arquivo — a decisão do GATE 1 já foi dada em 26/12/2026; o flip para **Aceito** é da etapa do `@documentador`).
+- **ADR:** `docs/adr/adr-0019-redesign-shell-sidebar-dashboard.md` (Status **Aceito** — flip no commit do `@dev`, `2c03950`).
 - **Protótipo de referência (FigCraft):** `estudemarxismo-cms-redesign-hibrido-ac.figcraft` — 4 páginas, **11 telas** (01–11), 12 comentários do PO resolvidos. O protótipo é a referência visual; **a spec é o contrato** e este doc é a interface executável: em estado/texto vale este doc; em funcionalidade vale a spec.
 - **Design System:** [`../design-system/README.md`](../design-system/README.md) — a **decisão D8** (paleta v2.3.0, §8) é a **premissa P1/U1, decidida no GATE 1: aplicada antes desta entrega — card `#200`**; `apps/web/src/index.css:16-31` **ainda está na v2.2.1** (`#FAF6EF` / `#C41E3A`) até o card `#200`. Este doc especifica os **tokens alvo D8** (§2.2) e o mapa de contraste medido (§5).
 - **Padrões de fluxo:** [`../padroes-componentes-e-decisoes.md`](../padroes-componentes-e-decisoes.md) — sem autosave `:42-44`, hierarquia do `Esc` `:47` (§2, item 4), sticky footer §5 `:105-112`.

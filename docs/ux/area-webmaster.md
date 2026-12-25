@@ -50,7 +50,7 @@ O foco é fechar o que a auditoria apontou como **`P1` — empty state ausente**
 | # | Tela / bloco | Rota / âncora | Componente | Ref |
 | :-: | :--- | :--- | :--- | :--- |
 | 1 | Área do Webmaster (índice dos módulos) | seção `webmaster` | inline no shell | `apps/web/src/App.tsx:1278-1323` |
-| 2 | Modo manutenção | idem | `WebmasterMaintenancePanel` | `apps/web/src/components/WebmasterMaintenancePanel.tsx:237` |
+| 2 | Modo manutenção | base da sidebar (desde a #198; saiu das abas do Webmaster) | `SidebarMaintenanceToggle` | `apps/web/src/components/shell/SidebarMaintenanceToggle.tsx:106` |
 | 3 | Cabeçalho e menus | idem | `WebmasterNavigationPanel` + `HeaderPreview` | `WebmasterNavigationPanel.tsx:33`, `:519` |
 | 4 | Rodapé | idem | `WebmasterFooterPanel` + `FooterPreviewView` | `WebmasterFooterPanel.tsx:76`, `:657` |
 | 5 | Categorias do Atlas | idem | `WebmasterCategoriesPanel` + `CategoryEditor` | `WebmasterCategoriesPanel.tsx:36`, `:266` |
@@ -131,13 +131,13 @@ flowchart LR
 ```
 
 - **Carregar:** cada painel tem seu próprio ciclo `loading | ready | error` — falha em um **não** derruba os
-  outros quatro (`WebmasterMaintenancePanel.tsx:250-262`, `WebmasterNavigationPanel.tsx:45-58`).
+  outros três (`WebmasterNavigationPanel.tsx:45-58`); o toggle de manutenção lê o `GET` por conta própria, com `Indisponível` + “Tentar de novo” isolado no pé da sidebar (`SidebarMaintenanceToggle.tsx:129-149`).
 - **Editar:** erro de escrita aparece **duas vezes** (inline no painel + toast) — proposital: o toast
   confirma a tentativa, o inline fica legível para leitura de tela (`role="alert"`).
 - **Publicar:** o erro é **persistente** e acionável (nunca só toast). A mensagem vem da API já em pt-BR
   (spec §2.3) — a UI **não** reescreve.
 - **Manutenção:** o estado é **relido da API** depois do toggle; não há atualização otimista
-  (`WebmasterMaintenancePanel.tsx:272-295`).
+  (`SidebarMaintenanceToggle.tsx:176-184`).
 
 ## 2. Componentes e Design System
 
@@ -158,7 +158,7 @@ está isolado no fim da tabela com justificativa.
 | Erro de ação | `<p role="alert">` no painel + toast | `--red` tint | persistente até a próxima ação |
 | Resultado do publish | bloco `role="status"` com link “Ver Pull Request” | `emerald`/`red` tints | padrão já usado nos 4 módulos |
 | Alternância desktop/mobile do preview | `role="group" aria-label="Dispositivo de pré-visualização"` + `aria-pressed` | `--accent-soft` na ativa | `WebmasterFaqPanel.tsx:307-319` |
-| Interruptor de manutenção | `<button role="switch" aria-checked>` | `--border-control`, vermelho quando ativo | `WebmasterMaintenancePanel.tsx:131-167` |
+| Interruptor de manutenção | `<button role="switch" aria-checked aria-describedby>` | `--border-control`, vermelho quando ativo | `SidebarMaintenanceToggle.tsx:287-306` |
 | Tabela de módulos | `<ul class="grid gap-3 sm:grid-cols-2">` | `--surface-card` | `App.tsx:1308-1322` |
 | **Estado vazio (novo)** | `EmptyState` — `components/feedback/EmptyState.tsx` | `cms-card`, `--ink`, `--ink-muted`, `--accent` | **novo**: 6 lugares precisam do mesmo bloco (5 vazios + 1 “menu ausente”); hoje não existe nenhum |
 | **Selo de status por linha (novo)** | `WorkflowStatusBadge` — `components/feedback/WorkflowStatusBadge.tsx` | mesmos pares do `STATUS_BADGE_STYLES` (`App.tsx:162-169`) | **novo**: `workflowStatus` já vem da API (`faq-editor.ts:20`, `navigation-editor.ts:27`) e **não é renderizado**; extrair o mapa do `App.tsx` evita 5 cópias |
@@ -181,7 +181,7 @@ Nenhuma célula em branco. `N/A` sempre com motivo.
 | **Rodapé** (`WebmasterFooterPanel`) | `role="status"` + “Carregando o rodapé…” (`:276-280`) | **menu ausente** já existe (âmbar, `role="alert"`, `:291-296`); **novo** — menu sem colunas: “O rodapé está sem colunas.” + CTA “Adicionar coluna” | `role="alert"` + “Tentar de novo” (`:283-289`); erro de escrita inline (`:301`) | Toast por operação (“Coluna atualizada.”); publish → banner verde + link do PR (`:429`) |
 | **Categorias do Atlas** (`WebmasterCategoriesPanel`) | `role="status"` + “Carregando as categorias…” (`:156-161`) | **novo** — `active.length === 0`: “Nenhuma categoria ativa.” + texto “O portal depende das 6 categorias canônicas.” + CTA “Recarregar categorias” (não há rota de *seed*; ver U5) | `role="alert"` + “Tentar de novo” (`:163-170`); erro de escrita (`:174-178`); pendências no `ValidationSummary` (`:179-181`) | Toast “Categoria atualizada.” / “Categoria arquivada.”; publish → banner `role="status"` + link (`:245-258`) |
 | **FAQ** (`WebmasterFaqPanel`) | `role="status"` + “Carregando o FAQ…” (`:227-232`) | **novo** — sem grupos: “Nenhum grupo de perguntas ainda.” + CTA “Criar primeiro grupo” (**e** manter o vazio do preview, `:326-327`) | `role="alert"` + “Tentar de novo” (`:234-241`); erro de escrita (`:245-249`); pendências (`:250-252`) | Toast “Grupo atualizado.” / “Pergunta atualizada.” / “Pergunta removida.”; publish → banner + link (`:373-386`) |
-| **Modo manutenção** (`WebmasterMaintenancePanel`) | `role="status"` + “Carregando estado do modo manutenção…” (`:319-328`) | `N/A` — estado único booleano; o análogo é **não configurado** (âmbar, `:347` + `:92-105`), tratado como aviso e não como vazio | `role="alert"` + “Tentar de novo” (`:330-345`); toggle: erro persistente com manchete amigável + `hint` (envs) + detalhe da Cloudflare (`:169-188`) | Badge **ATIVO**/**inativo** relido da API (`role="status"`, `:107-128`) + toast “Modo manutenção ATIVADO/desativado…” (`:282-287`) |
+| **Modo manutenção** (`SidebarMaintenanceToggle`) | “Verificando…” com ponto âmbar (`:211-218`), bloco com `aria-busy` (`:202`) | `N/A` — estado único booleano; `configured: false` e falha do `GET` caem em **Indisponível** (`:134-139`), não em vazio | `Indisponível` + mensagem + `hint` (envs `CLOUDFLARE_*`) + `Detalhe da Cloudflare` (502) + botão “Tentar de novo” (`:219-272`); falha do `POST` ⇒ toast de erro + `Indisponível` (`:185-189`) | status **● Site no ar** / **● Em manutenção** relido do `GET` após o `POST` (`:275-286`, `:176-184`) + toast “Modo manutenção ATIVADO/desativado…” (`:179-184`) |
 | **Publicação estrutural via PR** (4 módulos) | botão com `Loader2` + `disabled` + `aria-busy` no `<section>` + texto “Publicando…” (só o rótulo muda; botão mantém largura) | `N/A` — a ação só existe com conteúdo carregado | banner `role="alert"`/vermelho com a mensagem da API; sem retry automático (o reenvio é do usuário) | banner `role="status"` verde “Pull Request #N aberto para …” + link; linha do escopo passa a `PR aberto` |
 | **Preview (desktop/mobile)** | herda o loading do painel (é render local, sem rede) | **FAQ** já tem “Nenhum grupo com perguntas ainda.” (`:326-327`); **novo** para cabeçalho/rodapé/categorias: “Nada para pré-visualizar.” | `N/A` — render local, sem chamada | atualiza a cada edição (sem toast) |
 
@@ -239,7 +239,7 @@ O contrato usa o enum canônico (`ALLOWED_STATUS_TRANSITIONS`, `apps/api/src/ser
 | Aviso pós-publish | `PR aberto — aguardando merge no GitHub. O site só muda depois do merge.` | `role="status"`; substitui a leitura de “publicado” |
 | Ação de atualizar estado | `Atualizar status` | recarrega o módulo (sem otimismo) |
 | Erro de publish (fallback) | `Não foi possível publicar o cabeçalho.` / `…o rodapé.` / `…as categorias.` / `…o FAQ.` | quando a API não devolve mensagem |
-| Erro de papel (403) | `Sua conta não tem permissão para alterar o modo manutenção (ação restrita ao webmaster).` | texto já existe em `WebmasterMaintenancePanel.tsx:85` |
+| Erro de papel (403) | `Sua conta não tem permissão para alterar o modo manutenção (ação restrita ao webmaster).` | texto já existe em `SidebarMaintenanceToggle.tsx:70-75` |
 | Confirmação de exclusão (FAQ) | `Remover a pergunta?` / `Remover o grupo e suas perguntas?` | `InlineConfirm` compacto |
 | Título do índice de módulos (se mantido) | `Módulos da estrutura` | remove a promessa de “planejados” (U1) |
 
@@ -264,8 +264,8 @@ O contrato usa o enum canônico (`ALLOWED_STATUS_TRANSITIONS`, `apps/api/src/ser
   - `role="status"` na linha de carregamento, no badge de manutenção e no resultado do publish.
   - `role="alert"` em erro de carga, erro de escrita e `ValidationSummary` (`forms/ValidationSummary.tsx:48`).
   - `role="alertdialog"` + `aria-labelledby` na confirmação em banner (`forms/InlineConfirm.tsx:57-66`).
-  - `role="switch"` + `aria-checked` no toggle (`WebmasterMaintenancePanel.tsx:143-146`) e
-    `aria-label="Modo manutenção do site"`.
+  - `role="switch"` + `aria-checked` + `aria-describedby` do rótulo de estado no toggle (`SidebarMaintenanceToggle.tsx:287-293`) e
+    `aria-label="Modo manutenção"`.
   - `role="group"` + `aria-label` nos agrupamentos de ações e no seletor desktop/mobile.
   - `aria-pressed` nos botões de dispositivo do preview (é *toggle*, não aba).
   - Selo de status: texto visível; se usar ícone, `aria-hidden="true"` no ícone e o estado no texto.

@@ -16,9 +16,10 @@ CMS estiver em beta — ver
   de `feat`/`fix` deve adicionar a sua linha ali (ver
   [`docs/README.md`](docs/README.md#política-de-changelog-e-releases)).
 - As seções **[0.3.0] → [0.12.0]** foram promovidas a partir do histórico real
-  (`git log`) e cada entrada cita o commit de origem. **[0.13.0]** e **[0.14.0]** foram
+  (`git log`) e cada entrada cita o commit de origem. **[0.13.0] → [0.15.0]** foram
   promovidas do bloco `[Unreleased]`: a `0.13.0` foi reconstruída a partir do bloco presente na
-  tag `v0.13.0` (`dff63ba`), e a `0.14.0` é o bloco acumulado desde então (bump em `0e3f8cc`).
+  tag `v0.13.0` (`dff63ba`), a `0.14.0` é o bloco acumulado desde então (bump em `0e3f8cc`) e a
+  `0.15.0` é o bloco da #198 (bump em `2c03950`).
 - **Gaps de versão deste repositório.** `0.5.0` e `0.6.0` nunca existiram: o
   `package.json` saltou de `0.4.0` para `0.7.0` no commit de release `cb80964` (ver
   `[0.7.0]`). Já `0.11.1` **existiu** no `package.json` (bump de patch do `#103`,
@@ -36,6 +37,8 @@ CMS estiver em beta — ver
 ---
 
 ## [Unreleased]
+
+## [0.15.0] - 2026-12-25
 
 ### Adicionado
 
