@@ -1,6 +1,6 @@
 ---
 feature: redesign-shell-dashboard
-status: draft
+status: aprovado
 area: frontend
 risco_provisorio: baixo
 risco_efetivo: baixo
@@ -36,7 +36,7 @@ data: 24/12/2026
     - **Editor MDX (`TextAnalysisEditor`):** toggle explícito `Preview` (On/Off) na barra superior + rodapé fixo no painel de edição exibindo contador de palavras, caracteres e tempo estimado de leitura.
     - **Acervo (`SiteCatalogView`):** substituição do caminho físico `src/content/...` pelo `slug` legível; botões-ícone minimalistas com tooltip.
     - **Arquivos (`FilesView`):** seletor segmentado `[ Blocos | Lista ]` alinhado à direita dos filtros (filtros agrupados lado a lado à esquerda), reutilizando `SegmentedRadioGroup`.
-    - **Webmaster (`WebmasterTabs`):** promoção de `Cabeçalho e menus` para primeira aba ativa das 4 abas estruturais (`header`, `footer`, `categories`, `faq`), mantendo retrocompatibilidade graciosa do deep-link `?wm=maintenance` (decisão aberta D2).
+    - **Webmaster (`WebmasterTabs`):** promoção de `Cabeçalho e menus` para primeira aba ativa das 4 abas estruturais (`header`, `footer`, `categories`, `faq`), mantendo retrocompatibilidade graciosa do deep-link `?wm=maintenance` (D2 — decidida no GATE 1).
     - **Limpeza de jargão técnico:** revisão da microcopy em todas as telas conforme o doc de UX `docs/ux/redesign-shell-dashboard.md §4` (entra em commit seguinte — card `@ui-ux`).
 - **Fora de escopo:**
   - Seção de *Favoritos* na sidebar (explicitamente descartada pelo PO; evita nova tabela/migração no SQLite).
@@ -234,14 +234,14 @@ stateDiagram-v2
 
 | # | Tipo | Descrição | Decisão adotada / quem decide |
 | :--- | :--- | :--- | :--- |
-| P1 | Premissa (PO) | A paleta **v2.3.0 (D8)** (`docs/design-system/README.md:427` §8) será aplicada antes ou no primeiro commit desta entrega para evitar estilizar sobre os hex antigos (`#FAF6EF` / `#C41E3A`). | `PO — GATE 1` (ordem de execução × card D8) |
-| P2 | Premissa (PO) | O campo de busca na topbar na Onda 1 redireciona/filtra a listagem de Rascunhos ou Acervo; uma Command Palette modal (`Ctrl+K`) completa fica para a Onda 2. | `PO — GATE 1` |
-| P3 | Premissa (`@arq`) | `?view=reviewer\|webmaster` **saiu** do contrato do endpoint: cada usuário tem um único papel (`USER_ROLES` do `@estudemarxismo/shared`; `users.role_code`) e o `webmaster` já acumula `canReview` + `canManageWebmaster` (`ROLE_PERMISSIONS`), então o seletor `Revisor \| Webmaster` é estado de apresentação no cliente — o servidor devolve sempre o recorte do papel da sessão. Com isso não há `400 VALIDATION_ERROR` no endpoint. | `@arq` (decisão de arquitetura; sem impacto de contrato externo) |
-| P4 | Premissa (`@arq`) | `recentActivity` lê **somente** `revision_events`; `audit_logs` fica fora do endpoint (carrega `actor_email_snapshot` e `metadata_json` — PII de colegas). Assim não há "eventos `user.*`" no feed para nenhum papel, nem para `webmaster`. | `@arq` (menor superfície de PII) |
-| D1 | Aberta (PO) | Atalho de colapsar a sidebar: `Ctrl+B` conflita com **negrito** quando o cursor está no editor rico. Proposta: `Ctrl+B` colapsa a sidebar **somente fora de campos editáveis** e `Ctrl+\` funciona globalmente. | `PO — GATE 1` |
-| D2 | Aberta (PO) | No deep-link legado `?wm=maintenance`, redirecionar silenciosamente para a aba `header` destacando/focando o toggle de manutenção na sidebar (em vez de manter uma 5ª aba redundante). | `PO — GATE 1` |
+| P1 | Premissa (PO) | A paleta **v2.3.0 (D8)** (`docs/design-system/README.md:427` §8) será aplicada antes ou no primeiro commit desta entrega para evitar estilizar sobre os hex antigos (`#FAF6EF` / `#C41E3A`). | **PO no GATE 1 (26/12/2026):** D8 (v2.3.0) aplicada **antes** desta entrega — card próprio (`#200`) |
+| P2 | Premissa (PO) | O campo de busca na topbar na Onda 1 redireciona/filtra a listagem de Rascunhos ou Acervo; uma Command Palette modal (`Ctrl+K`) completa fica para a Onda 2. | **PO no GATE 1 (26/12/2026):** adotada — busca da topbar na Onda 1 filtra Rascunhos/Acervo; `Ctrl+K` (Command Palette) fica na Onda 2 |
+| P3 | Premissa (`@arq`) | `?view=reviewer\|webmaster` **saiu** do contrato do endpoint: cada usuário tem um único papel (`USER_ROLES` do `@estudemarxismo/shared`; `users.role_code`) e o `webmaster` já acumula `canReview` + `canManageWebmaster` (`ROLE_PERMISSIONS`), então o seletor `Revisor \| Webmaster` é estado de apresentação no cliente — o servidor devolve sempre o recorte do papel da sessão. Com isso não há `400 VALIDATION_ERROR` no endpoint. | **Ratificada pelo PO no GATE 1 (26/12/2026)** — `@arq` (decisão de arquitetura; sem impacto de contrato externo) |
+| P4 | Premissa (`@arq`) | `recentActivity` lê **somente** `revision_events`; `audit_logs` fica fora do endpoint (carrega `actor_email_snapshot` e `metadata_json` — PII de colegas). Assim não há "eventos `user.*`" no feed para nenhum papel, nem para `webmaster`. | **Ratificada pelo PO no GATE 1 (26/12/2026)** — `@arq` (menor superfície de PII) |
+| D1 | Decidida (GATE 1) | Atalho de colapsar a sidebar: `Ctrl+B` conflita com **negrito** quando o cursor está no editor rico. Proposta: `Ctrl+B` colapsa a sidebar **somente fora de campos editáveis** e `Ctrl+\` funciona globalmente. | **PO no GATE 1 (26/12/2026):** adotada — `Ctrl+B` colapsa a sidebar **só fora de campo editável**; `Ctrl+\` global |
+| D2 | Decidida (GATE 1) | No deep-link legado `?wm=maintenance`, redirecionar silenciosamente para a aba `header` destacando/focando o toggle de manutenção na sidebar (em vez de manter uma 5ª aba redundante). | **PO no GATE 1 (26/12/2026):** adotada — `?wm=maintenance` abre Webmaster na aba `header` + foco no toggle de manutenção da sidebar |
 
-- Pendência herdada do doc de UX (`docs/ux/redesign-shell-dashboard.md §7`, entra em commit seguinte — card `@ui-ux`): **U2** (estado inicial do `Preview` do editor por breakpoint) segue como decisão do PO no GATE 1; não bloqueia a Onda 1.
+- Decisões do doc de UX (`docs/ux/redesign-shell-dashboard.md §7`), todas fechadas pelo PO no GATE 1 (26/12/2026): **U1** (= P1) D8 antes — issue `#200`; **U2** `Preview` inicial ligado em `≥ 1024px` e desligado em `< 1024px`; **U3** contador `palavras · caracteres · ~X min de leitura`; **U4** `Archivo` self-hosted (WOFF2 OFL do site); **U5** (= P2); **U6** (= D1); **U7** (= D2); **U8** seletor `Revisor ↔ Webmaster` = lente de apresentação no cliente (nada oculto); **R1** rodapé de versão no rodapé da sidebar; **R4** rótulo `Movido para a lixeira`.
 - Divergência factual registrada para o `@documentador`: o ADR-0006 registra `450 kB` brutos, mas o gate executável (`scripts/check-bundle-budget.mjs:50-53`) aplica `460 kB`; esta spec cita o gate real.
 
 ## 10. Histórico
@@ -250,3 +250,4 @@ stateDiagram-v2
 | :--- | :--- | :--- | :--- |
 | 24/12/2026 | draft | Spec criada após aprovação do protótipo no FigCraft (12 comentários resolvidos) | `#198`, `adr-0019` |
 | 24/12/2026 | draft | Revisão do `@arq` para o GATE 1: evidências `path:line` conferidas contra a `main` (`1eb6231`), STRIDE §5 completo (6 linhas), `risco_efetivo: baixo` (triagem 5×false), `?view=` removido do endpoint (P3), `recentActivity` restrita a `revision_events` (P4), códigos 401/403/503 reais do `authMiddleware`, casos B8–B10 e critérios de aceite por arquivo de teste real | `#198`, `adr-0019` |
+| 26/12/2026 | aprovado | GATE 1 aprovado pelo PO — aprovado ⭐; P1 → D8 antes (issue `#200`), P2/D1/D2 adotadas, P3/P4 ratificadas, U2/U3/U4/U8/R1/R4 decididas | `#198`, PR `#199`, `66f05c6` |

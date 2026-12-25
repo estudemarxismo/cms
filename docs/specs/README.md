@@ -74,7 +74,7 @@ Regras:
 
 | Spec | Status | Risco efetivo | Contrato | Issue | ADRs |
 | :--- | :--- | :--- | :--- | :--- | :--- |
-| [`redesign-shell-dashboard.md`](./redesign-shell-dashboard.md) | `draft` | `baixo` | `nenhum` | `#198` | [`adr-0019`](../adr/adr-0019-redesign-shell-sidebar-dashboard.md) |
+| [`redesign-shell-dashboard.md`](./redesign-shell-dashboard.md) | `aprovado` | `baixo` | `nenhum` | `#198` | [`adr-0019`](../adr/adr-0019-redesign-shell-sidebar-dashboard.md) |
 
 Ao criar uma spec, adicione a linha acima em ordem de criação e mantenha `Status` igual ao frontmatter.
 
