@@ -27,6 +27,7 @@ inventário de componentes com **matriz de estados**, regras de teclado/salvamen
 | [`../auditoria-ux-formularios.md`](../auditoria-ux-formularios.md) | Pesquisa de UX de formulários + achados P0/P1/P2 da Fase 2.6 (base dos lotes de correção) | Vigente — referência de *como decidir* |
 | [`../identidade-visual-estudio-modular.md`](../identidade-visual-estudio-modular.md) | Pesquisa de identidade (4 conceitos; Conceito 3 = *Estúdio Modular Git-Backed*) | Histórico — **não** é DS (sem tokens nem inventário) |
 | [`../ux/README.md`](../ux/README.md) | Convenção dos documentos de UX por feature/retro-UX | Vigente |
+| [`estudemarxismo-cms-redesign-hibrido-ac.figcraft`](./estudemarxismo-cms-redesign-hibrido-ac.figcraft) | Protótipo visual (FigCraft) do redesign do shell e da Home — híbrido A+C aprovado pelo PO, ref. `#198` · [ADR-0019](../adr/adr-0019-redesign-shell-sidebar-dashboard.md) | Referência visual — **o contrato é a spec** [`../specs/redesign-shell-dashboard.md`](../specs/redesign-shell-dashboard.md) |
 | `apps/web/src/index.css` | **Fonte da verdade executável** dos tokens (CSS é o que o usuário vê) | Código |
 
 **Ordem de precedência em caso de conflito:** (1) `apps/web/src/index.css` para *valor* de token;
