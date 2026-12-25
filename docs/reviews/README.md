@@ -75,6 +75,10 @@
 | redesign-shell-dashboard (PR #206) | APROVADO | 2 | 96d3588..3f77fb6 | 25/12/2026 |
 | lockfile-emnapi (PR #213) | APROVADO | 1 | aa54cbf..5fc61a6 | 25/12/2026 |
 | redesign-shell-dashboard-a12 (PR #214) | APROVADO | 1 | aa54cbf..074c6c4 | 25/12/2026 |
+| mdxpreview-contrast-a8 (PR #212) | APROVADO | 1 | aa54cbf..e879bd6d | 25/12/2026 |
+| a9-fraunces-woff2 (PR #209) | APROVADO | 1 | aa54cbf..49ccd7e | 25/12/2026 |
+| a10-revision-events-index (PR #211) | APROVADO | 1 | aa54cbf..e4eeb7c | 25/12/2026 |
+| a13-role-labels (PR #215) | APROVADO | 1 | aa54cbf..7177df8 | 25/12/2026 |
 
 ## Referências
 
