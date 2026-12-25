@@ -520,7 +520,7 @@ function StructureDraftEditorForm({
                 data-testid="structure-submit-button"
                 disabled={saving}
                 onClick={() => void handleSubmitForReview()}
-                className="inline-flex items-center gap-1.5 rounded-lg bg-[var(--accent)] px-3.5 py-1.5 text-xs font-semibold text-white transition-colors hover:bg-[var(--accent-hover)] disabled:cursor-not-allowed disabled:opacity-50"
+                className="inline-flex items-center gap-1.5 rounded-lg bg-[var(--accent)] px-3.5 py-1.5 text-xs font-semibold text-[var(--on-accent)] transition-colors hover:bg-[var(--accent-hover)] disabled:cursor-not-allowed disabled:opacity-50"
               >
                 <Send className="h-3.5 w-3.5" aria-hidden="true" />
                 {saving ? 'Enviando...' : 'Enviar para revisão'}

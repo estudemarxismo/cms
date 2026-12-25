@@ -1481,7 +1481,7 @@ export function TextAnalysisEditor({
                     : undefined
                 }
                 onClick={() => void handleSubmitForReview()}
-                className="inline-flex items-center gap-1.5 rounded-lg bg-[var(--accent)] px-3.5 py-1.5 text-xs font-semibold text-white transition-colors hover:bg-[var(--accent-hover)] disabled:cursor-not-allowed disabled:opacity-50"
+                className="inline-flex items-center gap-1.5 rounded-lg bg-[var(--accent)] px-3.5 py-1.5 text-xs font-semibold text-[var(--on-accent)] transition-colors hover:bg-[var(--accent-hover)] disabled:cursor-not-allowed disabled:opacity-50"
               >
                 <Send className="h-3.5 w-3.5" aria-hidden="true" />
                 {submittingAction ? 'Enviando...' : 'Enviar para revisão'}
@@ -1500,7 +1500,7 @@ export function TextAnalysisEditor({
                     : 'Publicar via PR (abre Pull Request no GitHub)'
                 }
                 onClick={() => void handlePublishViaPr()}
-                className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-700 px-3.5 py-1.5 text-xs font-semibold text-white transition-colors hover:bg-emerald-800 disabled:opacity-60"
+                className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-700 px-3.5 py-1.5 text-xs font-semibold text-[var(--on-accent)] transition-colors hover:bg-emerald-800 disabled:opacity-60"
               >
                 <GitPullRequest
                   className={`h-3.5 w-3.5 ${isPublishingViaPr ? 'animate-pulse motion-reduce:animate-none' : ''}`}

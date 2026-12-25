@@ -93,7 +93,7 @@ function IsotypeGlyph({
       return (
         <g transform={`translate(${x}, ${y})`} fill={fill}>
           <rect x="3" y="4" width="16" height="21" rx="1.5" />
-          <rect x="6" y="4" width="2" height="21" fill="var(--surface-pure, #fff)" />
+          <rect x="6" y="4" width="2" height="21" fill="var(--surface-pure)" />
         </g>
       );
     case 'assembly':
@@ -139,7 +139,7 @@ function IsotypeGlyph({
           <circle cx="11" cy="14" r="7.5" />
           <rect x="9.5" y="3" width="3" height="22" rx="1" />
           <rect x="0" y="12.5" width="22" height="3" rx="1" />
-          <circle cx="11" cy="14" r="3.4" fill="var(--surface-pure, #fff)" />
+          <circle cx="11" cy="14" r="3.4" fill="var(--surface-pure)" />
         </g>
       );
   }

@@ -420,7 +420,7 @@ export function ReviewWorkspace({
                   disabled={publishing || blocker !== null}
                   aria-busy={publishing}
                   aria-describedby={blocker ? 'review-approve-reason' : undefined}
-                  className="inline-flex items-center gap-1.5 rounded-lg bg-[var(--accent)] px-4 py-2 text-xs font-semibold text-white transition-colors hover:bg-[var(--accent-hover)] disabled:opacity-60"
+                  className="inline-flex items-center gap-1.5 rounded-lg bg-[var(--accent)] px-4 py-2 text-xs font-semibold text-[var(--on-accent)] transition-colors hover:bg-[var(--accent-hover)] disabled:opacity-60"
                 >
                   <ClipboardCheck className="h-3.5 w-3.5" aria-hidden="true" />
                   {publishing ? 'Publicando…' : 'Aprovar e abrir PR'}

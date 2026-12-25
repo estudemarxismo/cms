@@ -127,7 +127,9 @@ function renderInline(nodes: InlineNode[], ctx: RenderContext, keyPrefix: string
               className="ml-0.5 inline-flex h-4 w-4 -translate-y-0.5 items-center justify-center rounded-full border font-sans text-[10px] font-bold leading-none transition-colors"
               style={{
                 borderColor: 'var(--pv-accent)',
-                color: isSelected ? '#FFFFFF' : 'var(--pv-accent)',
+                // Sobre o accent do tema, o fundo do tema faz o papel de `--color-accent-ink`
+                // do site (≈ #100f0a no escuro): ≥ 4,5:1 nos 3 temas, sem branco puro.
+                color: isSelected ? 'var(--pv-bg)' : 'var(--pv-accent)',
                 backgroundColor: isSelected ? 'var(--pv-accent)' : 'transparent',
               }}
             >

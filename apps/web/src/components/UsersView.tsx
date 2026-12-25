@@ -272,7 +272,7 @@ export function UsersView({ currentUser }: UsersViewProps) {
               type="submit"
               disabled={submitting}
               title="Adicionar usuário (Ctrl+Enter)"
-              className="inline-flex items-center gap-1.5 rounded-lg bg-[var(--accent)] px-4 py-2 text-sm font-semibold text-white transition-colors hover:bg-[var(--accent-hover)] disabled:opacity-60"
+              className="inline-flex items-center gap-1.5 rounded-lg bg-[var(--accent)] px-4 py-2 text-sm font-semibold text-[var(--on-accent)] transition-colors hover:bg-[var(--accent-hover)] disabled:opacity-60"
             >
               <UserPlus className="h-4 w-4" aria-hidden="true" />
               {submitting ? 'Cadastrando...' : 'Adicionar usuário'}

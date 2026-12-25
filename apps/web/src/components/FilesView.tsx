@@ -184,7 +184,7 @@ export function FilesView({ currentUser }: FilesViewProps) {
           </p>
         </div>
 
-        <label className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg bg-[var(--accent)] px-4 py-2 text-xs font-semibold text-white transition-colors hover:bg-[var(--accent-hover)]">
+        <label className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg bg-[var(--accent)] px-4 py-2 text-xs font-semibold text-[var(--on-accent)] transition-colors hover:bg-[var(--accent-hover)]">
           <Upload className="h-3.5 w-3.5" aria-hidden="true" />
           <span>{uploading ? 'Enviando...' : 'Enviar arquivo'}</span>
           <input
@@ -365,7 +365,7 @@ export function FilesView({ currentUser }: FilesViewProps) {
                           className="max-h-full max-w-full rounded object-contain"
                         />
                         {asset.kind === 'gif' && (
-                          <span className="absolute top-2 right-2 rounded-full bg-[var(--ink)]/80 px-2 py-0.5 font-mono text-[10px] font-semibold text-white">
+                          <span className="absolute top-2 right-2 rounded-full bg-[var(--ink)]/80 px-2 py-0.5 font-mono text-[10px] font-semibold text-[var(--on-accent)]">
                             GIF
                           </span>
                         )}

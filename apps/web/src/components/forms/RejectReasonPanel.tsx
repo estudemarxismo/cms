@@ -95,7 +95,7 @@ export function RejectReasonPanel({
             disabled={disabled}
             title="Confirmar recusa (Ctrl+Enter)"
             onClick={onConfirm}
-            className={`inline-flex items-center gap-1.5 rounded-lg bg-rose-700 py-1.5 text-xs font-semibold text-white transition-colors hover:bg-rose-800 disabled:opacity-60 ${
+            className={`inline-flex items-center gap-1.5 rounded-lg bg-rose-700 py-1.5 text-xs font-semibold text-[var(--on-accent)] transition-colors hover:bg-rose-800 disabled:opacity-60 ${
               compact ? 'px-3' : 'px-3.5'
             }`}
           >
