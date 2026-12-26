@@ -112,8 +112,8 @@ Ambiente do revisor: Windows 11 (Git Bash), `git 2.56.1.windows.1`, `node v26.15
 
 | # | Item | Situação | Evidência |
 | :--- | :--- | :--- | :--- |
-| N1 | Conflito `cms#234` × `cms#235` (irmão `ci/gate2-base-ref-t_3625ab93`) | os dois tocam `.github/workflows/gate2-review.yml`; quem entrar por último resolve | `gh pr list -R estudemarxismo/cms` → #235 OPEN |
-| N2 | Auto-parecer no diff (`inPr`/`preferHead`) | Fora do escopo; **`t_3625ab93`** (`running`, `@infra` — o worktree canônico do `schemas` sujo é desse card) | `scripts/check-gate2-review.mjs` na `main` ainda com `inPr`; board |
+| N1 | Conflito `cms#234` × `cms#235` (irmão `ci/gate2-base-ref-t_3625ab93`) | os dois tocam `CHANGELOG.md` (e o runbook do GATE 2); quem entrar por último resolve a linha | `gh pr view 235 --json files` → `CHANGELOG.md`, `docs/runbooks/gate2-review-check.md`, `scripts/check-gate2-review.mjs`, teste |
+| N2 | Auto-parecer no diff (`inPr`/`preferHead`) | Fora do escopo; **`t_3625ab93`** (`running`, `@infra` — escopo compatível com o `scripts/check-gate2-review.mjs` modificado visto no clone canônico do `schemas`) | `scripts/check-gate2-review.mjs` na `main` ainda com `inPr`; board |
 | N3 | Arquivo de workflow ainda vem do merge ref em `pull_request` | Fora do escopo; **`t_9c23e7de`** / **`t_56f9aaeb`** | runbook §Limites conhecidos `:88-96` |
 | N4 | Não aplicar o rótulo `gate2-exempt` | O caminho previsto é este parecer entrar na `main` (PR docs-only) + re-disparar o `GATE 2` do #234 (evento `edited`/`gh run rerun`) | `docs/reviews/README.md`; card |
 

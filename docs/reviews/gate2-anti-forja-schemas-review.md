@@ -80,7 +80,7 @@ O log do CI do `schemas` confirma o passo novo em execução: `GATE 2: executand
 
 ## Checks determinísticos
 
-Ambiente do revisor: Windows 11 (Git Bash), `git 2.56.1.windows.1`, `node v26.15.1`, `npm 11.6.2`. Worktree descartável em scratch: `wt-schemas` (head `6678ddf`, `node_modules` = junction do worktree do mesmo commit `t_37f37a63/wt-schemas`); clones `dry/schemas-*` (dry-run). Working tree do clone canônico intocado (o `scripts/check-gate2-review.mjs` modificado lá é do card irmão `t_3625ab93`, não deste diff).
+Ambiente do revisor: Windows 11 (Git Bash), `git 2.56.1.windows.1`, `node v26.15.1`, `npm 11.6.2`. Worktree descartável em scratch: `wt-schemas` (head `6678ddf`, `node_modules` = junction do worktree do mesmo commit `t_37f37a63/wt-schemas`); clones `dry/schemas-*` (dry-run). Working tree do clone canônico intocado pelo revisor (o `scripts/check-gate2-review.mjs` modificado lá é compatível com o escopo do card irmão `t_3625ab93` (`running`), não deste diff).
 
 | Check | Comando · versão | Saída (exit · contagem) | SHA |
 | :--- | :--- | :--- | :--- |
