@@ -36,6 +36,38 @@ Fonte: `scripts/check-gate2-review.mjs` (sem dependências, roda em ~1 s).
 O parecer é procurado **na `main`** (entra por PR docs-only **antes** do PR de
 código, como já é a prática) e também no diff do próprio PR.
 
+## Anti-forja — de onde o gate roda
+
+O check **não** executa o script da árvore do PR. O passo materializa o conteúdo
+de `scripts/` a partir do **ref base confiável** (`GATE2_TARGET_REF`, por padrão
+`origin/main`) num diretório temporário (`git archive`) e roda
+`node <tmp>/scripts/check-gate2-review.mjs` de lá. Assim, um PR que adultere
+`scripts/check-gate2-review.mjs` **não** consegue forjar o próprio veredito: o
+gate que o julga é sempre o da `main`. Mesmo padrão anti-forja já aplicado nos
+irmãos (`estudemarxismo/site` PR #114; `estudemarxismo/schemas`; card
+`t_37f37a63`).
+
+O `fetch-depth: 0` do checkout é mantido: o **código** do gate vem do ref base,
+mas o script continua lendo o repositório (cwd) via `git show`/`merge-base`/
+`diff` contra os SHAs do PR. O passo é *fail-closed*: se o ref base não tiver
+`scripts/check-gate2-review.mjs`, o `git archive`/`test -f` falha e o job fica
+vermelho.
+
+A invariante é provada **comportamentalmente** em
+`apps/api/tests/gate2-anti-forja.test.ts`: o teste parseia este workflow, extrai
+o `run` do passo e o **executa** num repositório git temporário — script do ref
+base com sentinela (`exit 7`), script forjado na árvore do PR com `exit 0`. E-A
+prova que roda o do ref base (não o forjado); E-B (ref alvo inexistente) e E-C
+(ref alvo sem o script) provam o *fail-closed*. Não é asserção de texto: um
+reformat do YAML não quebra o teste e uma variante do bypass (`run:` inline fora
+do bloco `|`) continua coberta (card `t_8fbe4e4c`, achado S1 do parecer do card
+`t_a779790e`).
+
+**Convenção de commit desta feature** (achado S2 do mesmo parecer): os commits
+referenciam a **Issue de origem** na mensagem — `refs estudemarxismo/site#113` —
+além do card do Kanban (`refs t_XXXXXXXX`), conforme a regra do PO "Issue criada
+e referenciada no commit".
+
 ## Modos
 
 | `GATE2_MODE` | Comportamento | Bloqueia merge? |
@@ -68,6 +100,19 @@ Execuções do script contra o histórico deste repositório:
 
 ## Limites conhecidos
 
+- **Anti-forja do passo, não do workflow.** O passo do gate roda o **código** do
+  ref base (§Anti-forja), mas o **arquivo de workflow**
+  (`.github/workflows/gate2-review.yml`) ainda é o do merge ref do PR — em
+  eventos `pull_request` o GitHub executa a definição trazida pelo PR. Um
+  colaborador com push que edite o próprio `gate2-review.yml` pode neutralizar o
+  passo antes que ele rode. Mitigação plena exigiria migrar o gatilho para
+  `pull_request_target` (definição sempre da base) com checkout explícito e sem
+  segredos no passo — mudança de gatilho fora do escopo deste card; registrada
+  como dívida.
+- **Auto-parecer no diff do PR.** O script aceita `docs/reviews/*-review.md` do
+  diff do próprio PR (`listReviewDocs().inPr` + `readDoc(preferHead)`): um PR de
+  código pode incluir o próprio parecer e satisfazer o check. Dívida registrada
+  no site (card `t_e3f23a2e`, `[MÉDIO]`); vale igualmente para este repositório.
 - **Bypass.** O ruleset `protege-main` lista `OrganizationAdmin` (e a integração
   do CMS) com `bypass_mode: always`. Um admin pode mesclar por cima de qualquer
   ruleset — inclusive deste check. Nenhum ruleset constrange o próprio admin;
