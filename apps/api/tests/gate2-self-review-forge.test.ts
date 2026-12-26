@@ -82,6 +82,22 @@ function reviewDoc(head: string, range: string, pr = '#198'): string {
   ].join('\n');
 }
 
+/** Frontmatter de um parecer `REPROVADO` (rodada anterior do @sec). */
+function reprovadoDoc(head: string, pr = '#198'): string {
+  return [
+    '---',
+    'feature: pipeline-conteudo',
+    'verdict: REPROVADO',
+    `pr: "${pr}"`,
+    `head: ${head}`,
+    `range: ${head}..${head}`,
+    '---',
+    '',
+    'Parecer de rodada anterior (REPROVADO).',
+    '',
+  ].join('\n');
+}
+
 interface RunResult {
   code: number;
   out: string;
@@ -171,5 +187,31 @@ describe('GATE 2 — parecer forjado no diff do próprio PR (anti-forja P1)', ()
     const r = runCheck(repo, { base, head });
     expect(r.code).toBe(1);
     expect(r.out).not.toContain('self-forge-review.md');
+  });
+
+  it('não aceita a reescrita de um parecer REPROVADO→APROVADO feita só no diff do PR (E-D3)', () => {
+    const repo = newRepo();
+    const root = commit(repo, 'chore: base vazia', { empty: true });
+
+    // A base (ref alvo) já tem um parecer REPROVADO para a feature — rodada
+    // anterior do @sec. É a versão que o gate deve enxergar.
+    write(repo, 'docs/reviews/rewrite-review.md', reprovadoDoc(root));
+    const base = commit(repo, 'docs(review): parecer REPROVADO (#198)');
+    setTarget(repo, base);
+
+    // O PR reescreve o parecer para APROVADO no próprio diff, cobrindo o head do
+    // código. O script anterior (`listReviewDocs` via docs.inPr + `readDoc` lendo
+    // HEAD_SHA) casava a versão reescrita e saía 0; o atual lê a lista e o
+    // conteúdo só do ref alvo (REPROVADO) ⇒ exit 1.
+    write(repo, 'apps/api/src/evil3.ts', 'export const evil3 = true;\n');
+    const codeHead = commit(repo, 'feat: código (#198)');
+    write(repo, 'docs/reviews/rewrite-review.md', reviewDoc(codeHead, `${base}..${codeHead}`));
+    const head = commit(repo, 'docs(review): parecer APROVADO (reescrito no diff) (#198)');
+
+    const r = runCheck(repo, { base, head });
+    expect(r.code).toBe(1);
+    expect(r.out).toContain('Sem parecer');
+    // O candidato visível é a versão da BASE (REPROVADO), não a reescrita.
+    expect(r.out).toContain('verdict=REPROVADO');
   });
 });

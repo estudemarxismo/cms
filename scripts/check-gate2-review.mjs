@@ -11,7 +11,8 @@
 //   - `verdict: APROVADO`;
 //   - o parecer vive na base (entra por PR docs-only ANTES do PR de código).
 //
-// Anti-forja (P1 do parecer `gate2-base-ref`): o parecer é lido EXCLUSIVAMENTE do
+// Anti-forja (P1 do parecer `gate2-base-ref-cms`; card `t_3625ab93`,
+// estudemarxismo/site#113): o parecer é lido EXCLUSIVAMENTE do
 // ref alvo (`GATE2_TARGET_REF`, ex.: `origin/main`) — nunca da árvore do PR. Um
 // PR que inclua `docs/reviews/<x>-review.md` forjado no seu próprio diff (com
 // `verdict: APROVADO`, `pr: "#N"` e `head:` de um commit anterior) NÃO conta como
@@ -35,7 +36,7 @@
 //   --pr 186 --base <sha> --head <sha> --author opedropontes --mode enforce
 
 import { execFileSync } from 'node:child_process';
-import { existsSync, readFileSync, appendFileSync } from 'node:fs';
+import { appendFileSync } from 'node:fs';
 
 const argv = process.argv.slice(2);
 const arg = (name, def) => {
@@ -80,9 +81,10 @@ function globToRe(pat) {
 }
 
 function loadAllowlist() {
-  const raw = tryGit(['show', `${TARGET_REF}:${ALLOWLIST_PATH}`])
-    ?? (existsSync(ALLOWLIST_PATH) ? readFileSync(ALLOWLIST_PATH, 'utf8') : null);
-  if (!raw) return { patterns: DEFAULT_ALLOWLIST.slice(), source: `default (${ALLOWLIST_PATH} ausente)` };
+  // Lê EXCLUSIVAMENTE do ref alvo. Sem fallback para o cwd (árvore do PR):
+  // um ref alvo sem a allowlist cai na default — nunca na allowlist do PR.
+  const raw = tryGit(['show', `${TARGET_REF}:${ALLOWLIST_PATH}`]) ?? null;
+  if (!raw) return { patterns: DEFAULT_ALLOWLIST.slice(), source: `default (${ALLOWLIST_PATH} ausente no ref alvo)` };
   const patterns = raw.split(/\r?\n/)
     .map((l) => l.replace(/#.*$/, '').trim())
     .filter(Boolean);
@@ -127,10 +129,11 @@ function listReviewDocs() {
 }
 
 function readDoc(path) {
-  // Lê sempre do ref alvo (`GATE2_TARGET_REF:path`). O fallback para o disco só
-  // vale em execução local fora de um repositório git; em CI o `git show` do ref
-  // alvo resolve e a árvore do PR (cwd) nunca é consultada.
-  return tryGit(['show', `${TARGET_REF}:${path}`]) ?? (existsSync(path) ? readFileSync(path, 'utf8') : null);
+  // Lê EXCLUSIVAMENTE do ref alvo (`GATE2_TARGET_REF:path`). Sem fallback para o
+  // disco/cwd: o caminho vem de `ls-tree <ref alvo>` e um `git show` que falhe
+  // devolve `null` (candidato descartado). A árvore do PR (cwd) nunca é
+  // consultada — nem quando o `git show` do ref alvo falha.
+  return tryGit(['show', `${TARGET_REF}:${path}`]) ?? null;
 }
 
 function isAncestorSafe(anc, desc) {

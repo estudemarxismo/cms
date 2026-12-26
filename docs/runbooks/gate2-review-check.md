@@ -39,7 +39,8 @@ por padrão `origin/main`; entra por PR docs-only **antes** do PR de código, co
 é **ignorado** — um PR não pode forjar o próprio parecer (anti-forja; cards
 `t_e3f23a2e`/`t_3625ab93`). A lista de pareceres vem de `git ls-tree <ref alvo>
 docs/reviews` e o conteúdo de `git show <ref alvo>:<path>`; a árvore do PR nunca é
-consultada.
+consultada (não há fallback para o disco/cwd — se o `git show` do ref alvo falhar, o
+candidato é descartado).
 
 ## Modos
 
