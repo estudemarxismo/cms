@@ -219,3 +219,200 @@ describe('A8 — fallback de 422 confere head/base do PR devolvido', () => {
     await expect(client.createPullRequest(input)).rejects.toThrow(/422/);
   });
 });
+
+describe('site#107 — enableAutoMerge (auto-merge squash do PR de conteúdo)', () => {
+  const PR_URL = `https://api.github.com/repos/${OWNER}/${REPO}/pulls/42`;
+  const PR_NODE_ID = 'PR_kwDOEstudeMarxismo42';
+  const GRAPHQL_URL = 'https://api.github.com/graphql';
+
+  /** Cenário do auto-merge: token 201 → GET do PR (`node_id`) → POST /graphql. */
+  function createAutoMergeScenario(
+    overrides: {
+      pr?: () => Response;
+      graphql?: () => Response;
+    } = {},
+  ) {
+    return createFetch((request) => {
+      if (request.url.endsWith('/access_tokens')) {
+        return tokenResponse('ghs_auto_merge', new Date(Date.now() + 3_600_000).toISOString());
+      }
+      if (request.url === PR_URL) {
+        return overrides.pr
+          ? overrides.pr()
+          : new Response(JSON.stringify({ number: 42, node_id: PR_NODE_ID }), { status: 200 });
+      }
+      if (request.url === GRAPHQL_URL) {
+        return overrides.graphql
+          ? overrides.graphql()
+          : new Response(
+              JSON.stringify({
+                data: {
+                  enablePullRequestAutoMerge: {
+                    pullRequest: {
+                      number: 42,
+                      autoMergeRequest: { enabledAt: '2026-12-25T18:00:00Z' },
+                    },
+                  },
+                },
+              }),
+              { status: 200 },
+            );
+      }
+      throw new Error(`requisição inesperada no cenário: ${request.method} ${request.url}`);
+    });
+  }
+
+  it('arma o auto-merge: GET do PR (node_id) → POST /graphql com a mutation e mergeMethod SQUASH', async () => {
+    const { impl, calls } = createAutoMergeScenario();
+    const client = createClient(impl);
+
+    await expect(client.enableAutoMerge(42, 'SQUASH')).resolves.toEqual({ enabled: true });
+
+    const prIndex = calls.findIndex((call) => call.url === PR_URL);
+    expect(prIndex).toBeGreaterThanOrEqual(0);
+    expect(calls[prIndex]?.method).toBe('GET');
+    const graphIndex = calls.findIndex((call) => call.url === GRAPHQL_URL);
+    expect(graphIndex).toBeGreaterThan(prIndex);
+    expect(calls[graphIndex]?.method).toBe('POST');
+
+    const body = calls[graphIndex]?.body as { query: string; variables: Record<string, unknown> };
+    expect(body.query).toContain(
+      'mutation EnableAutoMerge($pullRequestId: ID!, $mergeMethod: PullRequestMergeMethod!)',
+    );
+    expect(body.query).toContain(
+      'enablePullRequestAutoMerge(input: {pullRequestId: $pullRequestId, mergeMethod: $mergeMethod})',
+    );
+    expect(body.query).toContain('autoMergeRequest { enabledAt }');
+    // `toEqual` exato: variável a mais (ou pullRequestId errado) quebra o teste.
+    expect(body.variables).toEqual({ pullRequestId: PR_NODE_ID, mergeMethod: 'SQUASH' });
+  });
+
+  it('sem mergeMethod explícito o default é SQUASH', async () => {
+    const { impl, calls } = createAutoMergeScenario();
+    const client = createClient(impl);
+
+    await expect(client.enableAutoMerge(42)).resolves.toEqual({ enabled: true });
+
+    const body = calls.find((call) => call.url === GRAPHQL_URL)?.body as {
+      variables: Record<string, unknown>;
+    };
+    expect(body.variables.mergeMethod).toBe('SQUASH');
+  });
+
+  it('GraphQL 200 com errors[] → { enabled: false, reason } sem lançar e sem token no reason', async () => {
+    const { impl } = createAutoMergeScenario({
+      graphql: () =>
+        new Response(
+          JSON.stringify({
+            data: { enablePullRequestAutoMerge: null },
+            errors: [{ type: 'UNPROCESSABLE', message: 'Pull request is not mergeable' }],
+          }),
+          { status: 200 },
+        ),
+    });
+    const client = createClient(impl);
+
+    const result = await client.enableAutoMerge(42);
+
+    expect(result.enabled).toBe(false);
+    expect(result.reason).toContain('Pull request is not mergeable');
+    expect(result.reason).not.toContain('ghs_auto_merge');
+  });
+
+  it('GraphQL HTTP 5xx → { enabled: false, reason } sem lançar', async () => {
+    const { impl } = createAutoMergeScenario({
+      graphql: () => new Response('upstream error', { status: 502 }),
+    });
+    const client = createClient(impl);
+
+    const result = await client.enableAutoMerge(42);
+
+    expect(result.enabled).toBe(false);
+    expect(result.reason).toContain('502');
+  });
+
+  it('GraphQL 200 sem data.enablePullRequestAutoMerge → { enabled: false, reason }', async () => {
+    const { impl } = createAutoMergeScenario({
+      graphql: () =>
+        new Response(JSON.stringify({ data: { enablePullRequestAutoMerge: null } }), {
+          status: 200,
+        }),
+    });
+    const client = createClient(impl);
+
+    const result = await client.enableAutoMerge(42);
+
+    expect(result.enabled).toBe(false);
+    expect(result.reason).toBeTruthy();
+  });
+
+  it('GET do PR falhando (HTTP 404) → { enabled: false, reason } e nenhuma chamada ao /graphql', async () => {
+    const { impl, calls } = createAutoMergeScenario({
+      pr: () => new Response('Not Found', { status: 404 }),
+    });
+    const client = createClient(impl);
+
+    const result = await client.enableAutoMerge(42);
+
+    expect(result.enabled).toBe(false);
+    expect(result.reason).toContain('404');
+    expect(calls.some((call) => call.url === GRAPHQL_URL)).toBe(false);
+  });
+
+  it('PR sem node_id na resposta REST → { enabled: false, reason } e nenhuma chamada ao /graphql', async () => {
+    const { impl, calls } = createAutoMergeScenario({
+      pr: () => new Response(JSON.stringify({ number: 42 }), { status: 200 }),
+    });
+    const client = createClient(impl);
+
+    const result = await client.enableAutoMerge(42);
+
+    expect(result.enabled).toBe(false);
+    expect(result.reason).toContain('node_id');
+    expect(calls.some((call) => call.url === GRAPHQL_URL)).toBe(false);
+  });
+
+  it('erro de rede no /graphql → { enabled: false, reason } sem lançar', async () => {
+    const { impl } = createAutoMergeScenario({
+      graphql: () => {
+        throw new TypeError('fetch failed');
+      },
+    });
+    const client = createClient(impl);
+
+    const result = await client.enableAutoMerge(42);
+
+    expect(result.enabled).toBe(false);
+    expect(result.reason).toContain('fetch failed');
+    expect(result.reason).not.toContain('ghs_auto_merge');
+  });
+
+  it('createPullRequest sozinho NÃO chama o /graphql (auto-merge é método separado)', async () => {
+    const { impl, calls } = createFetch((request) => {
+      if (request.url.endsWith('/access_tokens')) {
+        return tokenResponse('ghs_pr_only', new Date(Date.now() + 3_600_000).toISOString());
+      }
+      if (request.url.endsWith(`/repos/${OWNER}/${REPO}/pulls`)) {
+        return new Response(
+          JSON.stringify({
+            number: 42,
+            html_url: `https://github.com/${OWNER}/${REPO}/pull/42`,
+            state: 'open',
+          }),
+          { status: 201 },
+        );
+      }
+      throw new Error(`requisição inesperada: ${request.method} ${request.url}`);
+    });
+    const client = createClient(impl);
+
+    await client.createPullRequest({
+      title: '[CMS] glossario: Teste',
+      head: 'editorial/glossario-teste',
+      base: 'main',
+      body: 'Teste',
+    });
+
+    expect(calls.some((call) => call.url === GRAPHQL_URL)).toBe(false);
+  });
+});

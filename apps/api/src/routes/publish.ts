@@ -112,6 +112,59 @@ async function stageImageVariants(
   }
 }
 
+/**
+ * Arma o auto-merge (squash) do PR recém-aberto/reutilizado pelo publish de conteúdo.
+ *
+ * Chamado pelo handler **depois** de `commitPublishBookkeeping` devolver `null`
+ * (bookkeeping persistido) e antes do `200`: os desfechos 409 (`STALE_DRAFT`) e 500
+ * (falha não-stale na transação) retornam antes daqui e nunca deixam PR aberto com
+ * auto-merge armado e sem linha em `publish_requests` (achado M1 do parecer do PR #232).
+ *
+ * **Nunca lança e nunca altera a resposta do publish.** `enableAutoMerge` já é
+ * não-fatal por contrato (`{ enabled, reason }`); este helper isola o `try/catch`
+ * (um cliente fora do contrato não derruba o publish) e registra
+ * `publish.auto_merge_armed` (`info`) ou `publish.auto_merge_failed` (`warn` com o
+ * `reason`, que o cliente trunca e nunca traz token).
+ *
+ * @param options.githubClient Cliente GitHub do publicador.
+ * @param options.logger Logger raiz (ausente → silencioso).
+ * @param options.prNumber Número do PR (novo ou reutilizado).
+ * @param options.draftSlug Slug do rascunho (contexto do log).
+ * @returns `true` quando o auto-merge foi armado; `false` em qualquer falha.
+ * @example
+ * ```ts
+ * await armAutoMerge({ githubClient, logger, prNumber: pr.number, draftSlug: 'mais-valia' });
+ * ```
+ */
+async function armAutoMerge(options: {
+  githubClient: GitHubPublisherClient;
+  logger?: Logger;
+  prNumber: number;
+  draftSlug: string;
+}): Promise<boolean> {
+  const { githubClient, logger, prNumber, draftSlug } = options;
+  try {
+    const result = await githubClient.enableAutoMerge(prNumber, 'SQUASH');
+    if (result.enabled) {
+      logger?.info('publish.auto_merge_armed', { prNumber, draftSlug, mergeMethod: 'SQUASH' });
+      return true;
+    }
+    logger?.warn('publish.auto_merge_failed', {
+      prNumber,
+      draftSlug,
+      reason: result.reason ?? 'motivo não informado',
+    });
+    return false;
+  } catch (error) {
+    logger?.warn('publish.auto_merge_failed', {
+      prNumber,
+      draftSlug,
+      reason: error instanceof Error ? error.message : String(error),
+    });
+    return false;
+  }
+}
+
 /** Registro de rascunho resolvido (conteúdo ou página), não nulo. */
 type DraftRecord = NonNullable<Awaited<ReturnType<typeof findDraftRecordById>>>;
 
@@ -1203,6 +1256,20 @@ export function createPublishRouter(options: PublishRouterOptions) {
         }),
       );
       if (staleResponse) return staleResponse;
+
+      // Auto-merge (squash) do PR de conteúdo (ADR-0020 §2.6 + Errata / spec
+      // `pipeline-conteudo` §7.2, site#107): armado só **depois** de o bookkeeping estar
+      // persistido — achado M1 do parecer do PR #232: antes, um 500 não-stale na transação
+      // deixava o PR aberto com auto-merge armado e sem linha em `publish_requests`
+      // (o webhook não reconciliaria e a linha R do STRIDE — "quem publicou isto?" —
+      // deixaria de valer). **Não-fatal:** falha vira `warn` e o publish segue 200
+      // (resposta e `prStatus` inalterados).
+      await armAutoMerge({
+        githubClient,
+        logger: options.logger,
+        prNumber: pr.number,
+        draftSlug: record.draft.slug,
+      });
 
       return c.json({
         published: true,

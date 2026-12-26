@@ -81,6 +81,34 @@ export interface GitHubPublisherClient {
    * precisa ser desfeito para não deixar conteúdo velho publicável.
    */
   closePullRequest(prNumber: number): Promise<PullRequestResult>;
+  /**
+   * Arma o **auto-merge** (squash) do PR via GraphQL `enablePullRequestAutoMerge`.
+   *
+   * Chamado **só** pelo publish de conteúdo (`routes/publish.ts`): o PR de
+   * `src/content/**`/`public/media/**` é content-only e mescla sozinho quando os
+   * checks verdes passam (ADR-0020 §2.6, spec `pipeline-conteudo` §7.2). Rotas
+   * `webmaster-*.ts` (PR de `src/data/*.ts` = código) **não** chamam este método.
+   *
+   * **Nunca lança.** Qualquer falha — HTTP ≠ 2xx no GET do PR ou no GraphQL,
+   * `errors[]` na resposta (ex.: repositório com `allow_auto_merge=false`), PR sem
+   * `node_id` ou erro de rede — resolve em `{ enabled: false, reason }`; o publish
+   * registra `warn` e o PR segue aberto para merge manual. O `reason` é truncado e
+   * nunca carrega token/segredo. `allow_auto_merge=false` nas settings do repo é o
+   * kill-switch global (a mutation é recusada, sem derrubar o publish).
+   *
+   * @param prNumber Número do PR já aberto/reutilizado pelo publish.
+   * @param mergeMethod Método de merge; único valor do contrato é `'SQUASH'` (default).
+   * @returns `{ enabled: true }` quando o GitHub aceitou a mutation; `{ enabled: false, reason }` caso contrário.
+   * @example
+   * ```ts
+   * const result = await githubClient.enableAutoMerge(pr.number, 'SQUASH');
+   * if (!result.enabled) logger.warn('publish.auto_merge_failed', { reason: result.reason });
+   * ```
+   */
+  enableAutoMerge(
+    prNumber: number,
+    mergeMethod?: 'SQUASH',
+  ): Promise<{ enabled: boolean; reason?: string }>;
 }
 
 /** Configuração do GitHub App (credenciais + repositório-alvo). */
@@ -228,6 +256,63 @@ const PUBLISHER_TOKEN_PERMISSIONS: Record<string, string> = {
   contents: 'write',
   pull_requests: 'write',
 };
+
+/** Mutation GraphQL que arma o auto-merge (squash) do PR — spec `pipeline-conteudo` §7.2. */
+const ENABLE_PULL_REQUEST_AUTO_MERGE_MUTATION = [
+  'mutation EnableAutoMerge($pullRequestId: ID!, $mergeMethod: PullRequestMergeMethod!) {',
+  '  enablePullRequestAutoMerge(input: {pullRequestId: $pullRequestId, mergeMethod: $mergeMethod}) {',
+  '    pullRequest { number autoMergeRequest { enabledAt } }',
+  '  }',
+  '}',
+].join('\n');
+
+/** Tamanho máximo do `reason` de `enableAutoMerge` (vai para log `warn` — truncado). */
+const AUTO_MERGE_REASON_MAX_LENGTH = 240;
+
+/** Trunca o `reason` do auto-merge para caber numa linha de log sem inflar. */
+function truncateAutoMergeReason(reason: string): string {
+  return reason.length > AUTO_MERGE_REASON_MAX_LENGTH
+    ? `${reason.slice(0, AUTO_MERGE_REASON_MAX_LENGTH)}…`
+    : reason;
+}
+
+/**
+ * Traduz a resposta do GraphQL `enablePullRequestAutoMerge` em `{ enabled, reason }`.
+ *
+ * O GraphQL do GitHub responde **HTTP 200 mesmo quando a mutation falha**: o erro
+ * chega em `errors[]` (ex.: `allow_auto_merge=false` no repo). Sem `errors[]`,
+ * `data.enablePullRequestAutoMerge` presente ⇒ sucesso.
+ *
+ * @param body Corpo JSON já parseado da resposta do `/graphql`.
+ * @returns `{ enabled: true }` ou `{ enabled: false, reason }` (mensagem do primeiro erro, truncada).
+ * @example
+ * ```ts
+ * interpretAutoMergeGraphQlResponse({ data: { enablePullRequestAutoMerge: { pullRequest: {} } } });
+ * // → { enabled: true }
+ * ```
+ */
+function interpretAutoMergeGraphQlResponse(body: unknown): {
+  enabled: boolean;
+  reason?: string;
+} {
+  const parsed = (body ?? {}) as {
+    errors?: unknown;
+    data?: { enablePullRequestAutoMerge?: unknown } | null;
+  };
+  const errors = Array.isArray(parsed.errors) ? parsed.errors : [];
+  if (errors.length > 0) {
+    const first = errors[0] as { message?: unknown } | null | undefined;
+    const message = typeof first?.message === 'string' ? first.message.trim() : '';
+    return {
+      enabled: false,
+      reason: truncateAutoMergeReason(message || 'erro GraphQL sem mensagem'),
+    };
+  }
+  if (!parsed.data?.enablePullRequestAutoMerge) {
+    return { enabled: false, reason: 'enablePullRequestAutoMerge ausente na resposta GraphQL' };
+  }
+  return { enabled: true };
+}
 
 /**
  * Cria o cliente do GitHub App (JWT RS256 → installation token → API de PRs).
@@ -391,11 +476,64 @@ export function createGitHubAppClient(config: GitHubAppConfig): GitHubPublisherC
     };
   }
 
+  async function enableAutoMerge(
+    prNumber: number,
+    mergeMethod: 'SQUASH' = 'SQUASH',
+  ): Promise<{ enabled: boolean; reason?: string }> {
+    // Contrato: **nunca lança** — qualquer falha vira `{ enabled: false, reason }`
+    // (o publish loga `warn` e o PR segue aberto para merge manual).
+    try {
+      const token = await getInstallationToken();
+      const headers = {
+        Authorization: `Bearer ${token}`,
+        Accept: 'application/vnd.github+json',
+        'X-GitHub-Api-Version': '2022-11-28',
+      };
+
+      // O GraphQL endereça o PR pelo `node_id` (ID global), não pelo número.
+      const prRes = await fetchFn(
+        `${apiBase}/repos/${config.owner}/${config.repo}/pulls/${prNumber}`,
+        { headers },
+      );
+      if (!prRes.ok) {
+        return { enabled: false, reason: `GET do PR #${prNumber} falhou (HTTP ${prRes.status})` };
+      }
+      const pr = (await prRes.json()) as { node_id?: unknown };
+      if (typeof pr.node_id !== 'string' || pr.node_id.trim() === '') {
+        return { enabled: false, reason: `PR #${prNumber} sem node_id na resposta REST` };
+      }
+
+      const graphRes = await fetchFn(`${apiBase}/graphql`, {
+        method: 'POST',
+        headers: { ...headers, 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          query: ENABLE_PULL_REQUEST_AUTO_MERGE_MUTATION,
+          variables: { pullRequestId: pr.node_id, mergeMethod },
+        }),
+      });
+      if (!graphRes.ok) {
+        return {
+          enabled: false,
+          reason: `enablePullRequestAutoMerge devolveu HTTP ${graphRes.status}`,
+        };
+      }
+      return interpretAutoMergeGraphQlResponse(await graphRes.json());
+    } catch (error) {
+      // Mensagem do erro (rede/JSON) — nunca headers nem o token.
+      const detail = error instanceof Error ? error.message : String(error);
+      return {
+        enabled: false,
+        reason: truncateAutoMergeReason(`falha ao armar auto-merge do PR #${prNumber}: ${detail}`),
+      };
+    }
+  }
+
   return {
     getInstallationToken,
     createPullRequest,
     getPullRequest,
     closePullRequest,
+    enableAutoMerge,
   };
 }
 

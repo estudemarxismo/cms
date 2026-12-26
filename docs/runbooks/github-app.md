@@ -243,6 +243,47 @@ curl -s -o /dev/null -w '%{http_code}\n' -X POST \
 Sinais no log: `draft.pr_merged` no `audit_log` (`source: github_webhook`); no boundary,
 nada de `publisher_not_configured`.
 
+### 5.1 Auto-merge (squash) do PR de conteúdo — site#107
+
+O publish de **conteúdo** (`POST /api/drafts/:id/publish`, `apps/api/src/routes/publish.ts`) chama
+`enableAutoMerge(pr.number, 'SQUASH')` **depois de o bookkeeping do publish estar persistido**
+(`commitPublishBookkeeping` devolve `null`) e **antes do `200`** — o PR novo ou reutilizado já foi
+aberto por `createPullRequest`; o cliente (`apps/api/src/git/github-app.ts`) lê o `node_id` do PR
+via REST (`GET /repos/{owner}/{repo}/pulls/{n}`) e dispara a mutation GraphQL
+`enablePullRequestAutoMerge(input: {pullRequestId, mergeMethod: SQUASH})` (spec
+`pipeline-conteudo` §7.2, ADR-0020 §2.6 + Errata). **Ordem importa (achado M1 do parecer do
+PR #232):** num 500 não-stale na transação de bookkeeping ou num 409 `STALE_DRAFT` o handler
+retorna antes desse ponto — o PR fica aberto **sem** auto-merge (merge humano), nunca armado sem
+linha em `publish_requests`.
+
+- **Não-fatal por contrato.** Qualquer falha (HTTP ≠ 2xx, `errors[]` do GraphQL, PR sem `node_id`,
+  erro de rede) vira `{ enabled: false, reason }`; o publish registra `publish.auto_merge_failed`
+  (`warn`, com o `reason` truncado e sem token/segredo) e **segue**: resposta `200`
+  (`published: true`), `prStatus: open` e o PR aberto para merge manual. Sucesso registra
+  `publish.auto_merge_armed` (`info`). A resposta do publish não muda. O armamento só é
+  tentado no caminho que vai responder `200` (bookkeeping já persistido).
+- **Pré-requisito de implantação:** `allow_auto_merge = true` nas settings do repositório
+  **`estudemarxismo/site`** (Settings → General → Pull requests → *Allow auto-merge*; conferir com
+  `gh api repos/estudemarxismo/site --jq .allow_auto_merge`). Sem isso a mutation é recusada pelo
+  GitHub: o publish **não** quebra, o PR apenas não arma o auto-merge (degradação graciosa, B15 da
+  spec `pipeline-conteudo`).
+- **Só o publish de conteúdo arma auto-merge.** As rotas `webmaster-*.ts` (PR de `src/data/*.ts` =
+  código: navegação, rodapé, FAQ, categorias) **não** chamam `enableAutoMerge` — o PR de código
+  continua exigindo parecer `@sec` e merge manual (R11 da spec). Guard estático + teste de rota em
+  `apps/api/tests/publish-automerge.test.ts`; `createPullRequest` sozinho não chama o `/graphql`
+  (`apps/api/tests/github-app.test.ts`).
+- **Como desligar (rollback):**
+  - **imediato, sem deploy:** desmarcar *Allow auto-merge* no repo `estudemarxismo/site`
+    (`allow_auto_merge=false`) — a mutation passa a falhar (não-fatal) e os PRs novos seguem para
+    merge manual; um PR já armado sai pelo *Disable auto-merge* no próprio PR (ou fechando-o);
+  - **no código:** `git revert` do PR do `cms` que introduziu a chamada — o publish volta a não
+    armar auto-merge.
+- **Diagnóstico:** `publish.auto_merge_failed` no log (`reason` traz o HTTP e/ou o
+  `errors[].message` do GraphQL); no PR do site, `autoMergeRequest.enabledAt` presente = auto-merge
+  armado. O webhook de merge (`pull_request.closed`/`merged`) segue marcando `published` venha o
+  merge de quem vier. Um publish que respondeu 500/409 **não** traz `publish.auto_merge_armed` nem
+  `publish.auto_merge_failed` — esperado: o armamento só ocorre depois do bookkeeping.
+
 ---
 
 ## 6. Rollback / reversão da configuração
@@ -253,6 +294,8 @@ nada de `publisher_not_configured`.
   instalação) em `GITHUB_APP_INSTALLATION_ID`.
 - **Webhook quebrado na janela:** o `sync-pr` manual mantém o fluxo funcionando enquanto se
   conserta o secret/URL.
+- **Auto-merge do PR de conteúdo (site#107):** desmarcar *Allow auto-merge* no `estudemarxismo/site`
+  (§5.1) e/ou `git revert` do PR do `cms` que o introduziu.
 
 ---
 
