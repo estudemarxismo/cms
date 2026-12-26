@@ -51,7 +51,22 @@ O `fetch-depth: 0` do checkout é mantido: o **código** do gate vem do ref base
 mas o script continua lendo o repositório (cwd) via `git show`/`merge-base`/
 `diff` contra os SHAs do PR. O passo é *fail-closed*: se o ref base não tiver
 `scripts/check-gate2-review.mjs`, o `git archive`/`test -f` falha e o job fica
-vermelho. Invariante travado em `apps/api/tests/gate2-anti-forja.test.ts`.
+vermelho.
+
+A invariante é provada **comportamentalmente** em
+`apps/api/tests/gate2-anti-forja.test.ts`: o teste parseia este workflow, extrai
+o `run` do passo e o **executa** num repositório git temporário — script do ref
+base com sentinela (`exit 7`), script forjado na árvore do PR com `exit 0`. E-A
+prova que roda o do ref base (não o forjado); E-B (ref alvo inexistente) e E-C
+(ref alvo sem o script) provam o *fail-closed*. Não é asserção de texto: um
+reformat do YAML não quebra o teste e uma variante do bypass (`run:` inline fora
+do bloco `|`) continua coberta (card `t_8fbe4e4c`, achado S1 do parecer do card
+`t_a779790e`).
+
+**Convenção de commit desta feature** (achado S2 do mesmo parecer): os commits
+referenciam a **Issue de origem** na mensagem — `refs estudemarxismo/site#113` —
+além do card do Kanban (`refs t_XXXXXXXX`), conforme a regra do PO "Issue criada
+e referenciada no commit".
 
 ## Modos
 
