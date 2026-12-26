@@ -82,8 +82,8 @@
 | followups-consolidado (PR #226) | APROVADO | 1 | 9507eb5..a2e2f725 | 25/12/2026 |
 | release-0-15-1 (PR #228) | APROVADO | 1 | 96b5e96..84cf665 | 25/12/2026 |
 | pipeline-conteudo-automerge (PR #232) | APROVADO | 2 | ee4b5b8..8185cd0 | 25/12/2026 |
-| gate2-anti-forja-cms (PR #234) | APROVADO | 2 | ef307ac..86a443d | 25/12/2026 |
-| gate2-anti-forja-schemas (cross-repo PR schemas#24) | APROVADO | 1 | 46530b90..6678ddf | 25/12/2026 |
+| gate2-anti-forja-cms (PR #234) | APROVADO | 3 | ef307ac..6e15f60 | 25/12/2026 |
+| gate2-anti-forja-schemas (cross-repo PR schemas#24) | APROVADO | 2 | 46530b90..1e41f03 | 25/12/2026 |
 
 ## Referências
 
