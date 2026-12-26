@@ -15,10 +15,11 @@
  * bypass (ex.: `run:` inline fora do bloco `|`) continua coberta, porque o que
  * roda é o passo de verdade.
  *
- * O env do JOB também é lido do YAML (não fixado pelo teste — regressão S3 do
- * card t_8d6ec4eb): o `GATE2_TARGET_REF` do job é o ref alvo executado pelos
- * casos e tem de ser exatamente `origin/main`; o checkout tem de ter
- * `fetch-depth: 0`.
+ * O env EFETIVO do passo também é lido do YAML (não fixado pelo teste —
+ * regressões S3 do card t_8d6ec4eb e S4 do card t_a8d92cf0): como o runner, o
+ * teste resolve `step > job`, de modo que um `env:` no PRÓPRIO passo do gate
+ * sobrescreve o do job. O `GATE2_TARGET_REF` resultante tem de ser exatamente
+ * `origin/main`; o checkout tem de ter `fetch-depth: 0`.
  *
  * Casos:
  *   E-A: o script do ref base roda; o da árvore do PR é ignorado (exit 7, não 0).
@@ -46,6 +47,7 @@ interface WorkflowStep {
   uses?: string;
   with?: Record<string, unknown>;
   run?: string;
+  env?: Record<string, unknown>;
 }
 
 interface WorkflowJob {
@@ -69,27 +71,41 @@ function gateJob(): WorkflowJob {
   return job;
 }
 
-/** `run` do passo anti-forja, lido do YAML parseado (não por `toContain`). */
-function gateStepRun(job: WorkflowJob = gateJob()): string {
+/** Passo anti-forja do job, lido do YAML parseado (fonte do `run` e do `env`). */
+function gateStep(job: WorkflowJob = gateJob()): WorkflowStep {
   const step = (job.steps ?? []).find(
     (s) => typeof s.run === 'string' && s.run.includes(SCRIPT_BASENAME),
   );
-  if (!step?.run) {
+  if (!step) {
     throw new Error(`passo anti-forja (${SCRIPT_BASENAME}) não encontrado em ${WORKFLOW_PATH}`);
   }
-  return step.run;
+  return step;
+}
+
+/** `run` do passo anti-forja, lido do YAML parseado (não por `toContain`). */
+function gateStepRun(job: WorkflowJob = gateJob()): string {
+  const run = gateStep(job).run;
+  if (typeof run !== 'string' || run.length === 0) {
+    throw new Error(`passo anti-forja (${SCRIPT_BASENAME}) sem 'run' em ${WORKFLOW_PATH}`);
+  }
+  return run;
 }
 
 /**
- * `GATE2_TARGET_REF` do JOB, lido do YAML — o teste usa o valor do workflow, não
- * um literal próprio (regressão S3 do card t_8d6ec4eb): com o literal, trocar o
- * env por `${{ github.event.pull_request.head.sha }}` anularia o anti-forja sem
- * deixar o teste vermelho.
+ * `GATE2_TARGET_REF` EFETIVO do passo, resolvido como o runner do GitHub
+ * Actions: precedência `step > job` (o `env:` do passo sobrescreve o do job).
+ *
+ * O teste usa o valor do workflow, nunca um literal próprio — e lê o env do PASSO
+ * além do do job (regressões S3 do card t_8d6ec4eb e S4 do card t_a8d92cf0): ler
+ * só o env do job deixaria um `env: GATE2_TARGET_REF: ${{ ...head.sha }}` no
+ * PRÓPRIO passo anular o anti-forja com a suíte ainda verde. Passo e job sem
+ * `GATE2_TARGET_REF` lança — fail-closed, como antes.
  */
 function gateTargetRef(job: WorkflowJob = gateJob()): string {
-  const ref = job.env?.GATE2_TARGET_REF;
+  const effective = { ...job.env, ...gateStep(job).env };
+  const ref = effective.GATE2_TARGET_REF;
   if (typeof ref !== 'string' || ref.length === 0) {
-    throw new Error(`env GATE2_TARGET_REF ausente no job ${JOB_ID} de ${WORKFLOW_PATH}`);
+    throw new Error(`env GATE2_TARGET_REF ausente no passo/job ${JOB_ID} de ${WORKFLOW_PATH}`);
   }
   return ref;
 }
@@ -175,8 +191,10 @@ interface StepResult {
 
 /**
  * Executa, num repositório git, o `run` extraído do workflow (o passo real).
- * O `targetRef` default vem do ENV DO JOB lido do YAML — nunca de um literal do
- * teste (S3 do card t_8d6ec4eb): assim uma mutação do env muda o que roda.
+ * O `targetRef` default vem do ENV EFETIVO do passo lido do YAML (job + step,
+ * precedência step > job) — nunca de um literal do teste (S3/S4 dos cards
+ * t_8d6ec4eb/t_a8d92cf0): assim uma mutação do env, no job ou no passo, muda o
+ * que roda.
  */
 function runGateStep(repo: string, targetRef: string = gateTargetRef()): StepResult {
   try {
@@ -206,9 +224,10 @@ afterAll(() => {
 
 describe('GATE 2 — anti-forja: o passo do workflow roda o check do ref base, nunca o da árvore do PR', () => {
   it('E-A: executa o script do ref base e ignora o da árvore do PR (bypass forjado não passa)', () => {
-    // S3 do parecer t_8d6ec4eb: o teste NÃO fixa o env do job — ele LÊ o
-    // `GATE2_TARGET_REF` do workflow (que `runGateStep` usa como ref alvo, via
-    // default) e exige `fetch-depth: 0` no checkout. Sem isso, trocar o env por
+    // S3/S4 dos pareceres t_8d6ec4eb/t_a8d92cf0: o teste NÃO fixa o env — ele LÊ
+    // o `GATE2_TARGET_REF` EFETIVO do passo (job + step, precedência step > job,
+    // como `runGateStep` o injeta) e exige `fetch-depth: 0` no checkout. Sem
+    // isso, trocar o env — no job OU no próprio passo — por
     // `${{ github.event.pull_request.head.sha }}` anularia o anti-forja com a
     // suíte ainda verde.
     expect(gateTargetRef()).toBe('origin/main');
