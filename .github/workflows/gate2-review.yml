@@ -49,5 +49,24 @@ jobs:
         with:
           fetch-depth: 0
 
-      - name: Gate — parecer do @sec (docs/reviews/*-review.md)
-        run: node scripts/check-gate2-review.mjs
+      # Anti-forja (card t_37f37a63; mesma classe de estudemarxismo/site#113,
+      # corrigida no PR site#114): o check NUNCA executa o script da árvore do PR.
+      # O conteúdo de `scripts/` é materializado do REF BASE confiável
+      # (`GATE2_TARGET_REF`, por padrão `origin/main`) num diretório temporário, e
+      # o gate roda de lá — um PR que adultere `scripts/check-gate2-review.mjs`
+      # NÃO consegue forjar o próprio veredito. O script continua lendo o
+      # repositório (cwd) via `git show`/`merge-base`/`diff` — daí o
+      # `fetch-depth: 0` do checkout acima.
+      - name: Gate — parecer do @sec (scripts do ref base — anti-forja)
+        run: |
+          set -euo pipefail
+          ref="$GATE2_TARGET_REF"
+          git rev-parse --verify "${ref}^{commit}" >/dev/null
+          gate_tmp="$(mktemp -d)"
+          echo "GATE 2: executando o gate do ref base '${ref}' ($(git rev-parse --short "$ref")) — árvore do PR ignorada."
+          # Extrai `scripts/` do ref confiável, preservando o layout dos imports
+          # relativos. Fail-closed: se o ref não tiver o arquivo, `git archive`/
+          # `test -f` falha e o job fica vermelho.
+          git archive --format=tar "$ref" scripts | tar -x -C "$gate_tmp"
+          test -f "$gate_tmp/scripts/check-gate2-review.mjs"
+          node "$gate_tmp/scripts/check-gate2-review.mjs"
