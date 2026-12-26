@@ -1,7 +1,7 @@
 <!--
   Template de PR — estudemarxismo/cms (metodologia v2).
   Preencha as 5 seções; não apague os títulos. O GATE 2 lê a linha "Closes #N"
-  e a tabela de evidência de checks.
+  e a tabela de evidência de checks e o Accuracy Score.
 -->
 
 ## Summary
@@ -48,6 +48,13 @@ Closes #N
 | Semgrep | | |
 | Trivy | | |
 | Gitleaks | | |
+
+### Accuracy Score
+
+<!-- Obrigatório no corpo do PR (regra do PO 22/12/2026; ver skill kanban-team-tracking,
+     §"Handoff de entrega (@infra)"). Vale para o handoff em curso, nunca "para o próximo". -->
+
+**Accuracy Score: <0–100>** — (afirmações técnicas verificadas por execução/leitura direta) ÷ (total de afirmações técnicas do documento), arredondado. Se < 100, liste as afirmações não verificadas e a ação que falta para fechá-las; se não for reconstruível, declare o motivo (e o que impede a verificação).
 
 ## Plano de rollback
 
