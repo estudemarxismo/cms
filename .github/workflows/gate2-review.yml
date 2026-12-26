@@ -7,8 +7,22 @@ name: GATE 2 — parecer @sec
 # padrão é `enforce` (nasceu report-only em 24/12/2026).
 # Fundamentação e operação: `docs/runbooks/gate2-review-check.md`.
 
+# ── Anti-forja do PRÓPRIO workflow (issue #113, card t_2b76109d) ──────────────
+# Em `pull_request` o GitHub executa a definição de workflow TRAZIDA PELO PR
+# (merge ref). Um colaborador com push que editasse este arquivo — p. ex.
+# trocando o `run:` do passo do gate por `echo ok` — neutralizaria o passo antes
+# que ele rodasse, e o check obrigatório `GATE 2 — parecer @sec` ficaria VERDE
+# sem parecer. Em `pull_request_target` o GitHub executa SEMPRE a definição do
+# branch padrão (a `main`) — o workflow vem do branch padrão do repositório base,
+# nunca do PR: a edição trazida pelo PR é ignorada.
+#
+# Segurança do `pull_request_target`: nenhuma etapa faz checkout nem `run` de
+# código do head. O head entra apenas como OBJETO git (`refs/pull/<N>/head`,
+# disponível inclusive para PRs de fork) para `merge-base`/`diff`/`show`; o único
+# código executado é `scripts/` materializado do ref base; o token é de LEITURA
+# (`contents`/`pull-requests: read`) e NÃO é persistido na árvore.
 on:
-  pull_request:
+  pull_request_target:
     branches: [main]
     types: [opened, synchronize, reopened, ready_for_review, labeled, unlabeled, edited]
 
@@ -34,6 +48,9 @@ jobs:
       # report  = NUNCA falha o job: emite annotation + step summary (rollback).
       GATE2_MODE: enforce
       GATE2_TARGET_REF: origin/main
+      # `BASE_REF` é o branch padrão do repo (o MESMO ref de onde o GitHub tira a
+      # definição do workflow); usado só no passo de materialização do head.
+      BASE_REF: ${{ github.event.repository.default_branch }}
       PR_NUMBER: ${{ github.event.pull_request.number }}
       BASE_SHA: ${{ github.event.pull_request.base.sha }}
       HEAD_SHA: ${{ github.event.pull_request.head.sha }}
@@ -41,21 +58,71 @@ jobs:
       PR_LABELS: ${{ join(github.event.pull_request.labels.*.name, ',') }}
       PR_DRAFT: ${{ github.event.pull_request.draft }}
     steps:
-      # Actions pinadas por SHA, como o resto do repo. fetch-depth: 0 é
-      # necessário: o script usa merge-base e diffs entre o head revisado e o
-      # head do PR.
-      - name: Checkout (histórico completo — merge-base e drift)
+      # `pull_request_target` já traz a definição deste arquivo do branch padrão; o
+      # checkout tem de ser EXPLÍCITO desse mesmo ref (nunca do head / merge ref) e
+      # com o histórico completo, porque o script usa `merge-base`/`diff`/`show` por
+      # SHA (o parecer revisado pode ser ancestral do head). `persist-credentials:
+      # false` garante que nenhuma credencial fica na árvore do workspace.
+      # O `ref:` usa `github.event.repository.default_branch` — o MESMO ref de onde o
+      # GitHub tira a definição — e de propósito NÃO usa nenhuma expressão
+      # `github.event.pull_request.*`/`github.head_ref`: o gate nunca faz checkout do
+      # código do PR (é o que a regra Semgrep `pull-request-target-code-checkout`,
+      # gate obrigatório, procura). Actions pinadas por SHA, como o resto do repo.
+      - name: Checkout do branch padrão (histórico completo; sem credenciais persistidas)
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          ref: ${{ github.event.repository.default_branch }}
           fetch-depth: 0
+          persist-credentials: false
 
-      # Anti-forja (card t_37f37a63; mesma classe de estudemarxismo/site#113,
-      # corrigida no PR site#114): o check NUNCA executa o script da árvore do PR.
-      # O conteúdo de `scripts/` é materializado do REF BASE confiável
-      # (`GATE2_TARGET_REF`, por padrão `origin/main`) num diretório temporário, e
-      # o gate roda de lá — um PR que adultere `scripts/check-gate2-review.mjs`
-      # NÃO consegue forjar o próprio veredito. O script continua lendo o
-      # repositório (cwd) via `git show`/`merge-base`/`diff` — daí o
+      # Materializa o HEAD do PR apenas como OBJETO git. Nada é escrito na árvore
+      # de trabalho nem executado: o gate lê os objetos via `git show`/`diff`/
+      # `merge-base`. `refs/pull/<N>/head` existe no repositório BASE para todo
+      # PR (inclusive de fork), ao contrário de um fetch por SHA. Fail-closed: se
+      # o head materializado não for o head do evento, o job fica vermelho.
+      # A busca do ref base (`origin/<base>`) é explícita para o `GATE2_TARGET_REF`
+      # não depender do refspec escolhido pelo `actions/checkout`.
+      # NOTA: com `persist-credentials: false` o fetch é ANÔNIMO — funciona porque o
+      # repositório é público. Se o repo virar privado, este passo precisa de
+      # credencial de leitura (ex.: `http.extraheader` com o GITHUB_TOKEN) e a
+      # decisão de `persist-credentials` tem de ser revista.
+      - name: Materializar o head do PR (objeto git — nada do PR é executado)
+        run: |
+          set -euo pipefail
+          # Os valores do evento entram só por `env:` (nunca interpolados no texto
+          # do `run:`), então nada do autor do PR é reavaliado pelo shell.
+          # `PR_NUMBER` é um inteiro do GitHub; validado antes de compor
+          # `refs/pull/<N>/head`.
+          case "$PR_NUMBER" in (*[!0-9]*|'') echo "::error::PR_NUMBER não é número: '${PR_NUMBER}'"; exit 1;; esac
+          case "$BASE_REF" in (*[!A-Za-z0-9._/-]*|'') echo "::error::base ref inesperado: '${BASE_REF}'"; exit 1;; esac
+          # O ref confiável do gate (`GATE2_TARGET_REF`) tem de ser o branch padrão:
+          # se o repositório mudar de default branch, o job falha aqui (fail-closed)
+          # em vez de avaliar contra um ref que ninguém combinou.
+          if [ "$GATE2_TARGET_REF" != "origin/${BASE_REF}" ]; then
+            echo "::error::GATE2_TARGET_REF ('${GATE2_TARGET_REF}') != branch padrao ('origin/${BASE_REF}')"; exit 1
+          fi
+          git fetch --no-tags origin \
+            "+refs/heads/${BASE_REF}:refs/remotes/origin/${BASE_REF}" \
+            "+refs/pull/${PR_NUMBER}/head:refs/gate2/prhead"
+          got="$(git rev-parse refs/gate2/prhead)"
+          if [ "$got" != "$HEAD_SHA" ]; then
+            echo "::error::head materializado (${got}) ≠ head do evento (${HEAD_SHA})"
+            exit 1
+          fi
+          git rev-parse --verify "${BASE_SHA}^{commit}" >/dev/null
+          git rev-parse --verify "${GATE2_TARGET_REF}^{commit}" >/dev/null
+          echo "GATE 2: base=${BASE_SHA} · head=${HEAD_SHA} · definição do workflow do branch padrão."
+
+      # Anti-forja do CÓDIGO do gate (card t_37f37a63; mesma classe de
+      # estudemarxismo/site#113, corrigida no PR site#114): o check NUNCA executa o
+      # script da árvore do PR. O conteúdo de `scripts/` é materializado do REF BASE
+      # confiável (`GATE2_TARGET_REF`, por padrão `origin/main`) num diretório
+      # temporário, e o gate roda de lá — um PR que adultere
+      # `scripts/check-gate2-review.mjs` NÃO consegue forjar o próprio veredito.
+      # Com `pull_request_target` o checkout já vem do ref base, então esta
+      # materialização é redundante por construção — mantida como defesa em
+      # profundidade (vale mesmo se o gatilho for revertido). O script continua
+      # lendo o repositório (cwd) via `git show`/`merge-base`/`diff` — daí o
       # `fetch-depth: 0` do checkout acima.
       - name: Gate — parecer do @sec (scripts do ref base — anti-forja)
         run: |

@@ -68,6 +68,66 @@ referenciam a **Issue de origem** na mensagem — `refs estudemarxismo/site#113`
 além do card do Kanban (`refs t_XXXXXXXX`), conforme a regra do PO "Issue criada
 e referenciada no commit".
 
+### Gatilho `pull_request_target` — anti-forja do próprio workflow
+
+O passo acima protege o **código** do gate; faltava proteger a **definição** do
+workflow. Em `pull_request` o GitHub executa o arquivo de workflow **trazido pelo
+PR** (merge ref): um colaborador com push que editasse
+`.github/workflows/gate2-review.yml` — trocando o `run:` do gate por `echo ok` —
+neutralizaria o passo antes que ele rodasse, e o check obrigatório
+`GATE 2 — parecer @sec` ficaria **verde sem parecer**.
+
+O gatilho é `pull_request_target`: nesse evento o GitHub executa **sempre a
+definição do branch padrão** (a `main`) — o workflow, e qualquer `actions/checkout`
+sem `ref`, vêm do branch padrão do repositório base, nunca do PR
+([docs: *Securely using `pull_request_target`*](https://docs.github.com/en/actions/reference/security/securely-using-pull_request_target)).
+A edição trazida pelo PR é ignorada. O desenho do job observa os cuidados do evento:
+
+- o **checkout é explícito** do branch padrão
+  (`ref: github.event.repository.default_branch` — o mesmo ref de onde o GitHub tira
+  a definição; nunca o head/merge ref do PR), com `fetch-depth: 0` e
+  `persist-credentials: false`. O `ref:` de propósito **não** usa nenhuma expressão
+  `github.event.pull_request.*`/`github.head_ref`: o gate nunca faz checkout de
+  código do PR — é o que a regra Semgrep `pull-request-target-code-checkout` (gate
+  obrigatório) procura, e o job falha *fail-closed* se `GATE2_TARGET_REF` deixar de
+  ser o branch padrão;
+- o **head do PR entra apenas como objeto git** (`git fetch` de
+  `refs/pull/<N>/head`, disponível inclusive para PRs de fork), validado contra o
+  `head.sha` do evento — *fail-closed*. Nada da árvore do PR é escrito em disco
+  nem executado; o gate só lê os objetos (`git show`/`diff`/`merge-base`);
+- os valores do evento entram **só por `env:`** (nunca interpolados no texto do
+  `run:`), com `PR_NUMBER`/base ref validados; o token do job é de **leitura**
+  (`contents` + `pull-requests: read`);
+- o único código executado continua sendo `scripts/` materializado do ref base
+  (§Anti-forja acima — redundante com o novo gatilho, mantido como defesa em
+  profundidade).
+
+A invariante de **forma** é afirmada em `apps/api/tests/gate2-trigger.test.ts`
+(o gatilho é `pull_request_target`, não `pull_request`; checkout do branch padrão
+sem `persist-credentials`; `refs/pull/<N>/head` validado contra `HEAD_SHA`). O
+comportamento do runner não é exercido localmente — a prova ao vivo do desenho foi
+feita no `site` (PR de prova `#146`, card `t_2b76109d`).
+
+> Corolário operacional: como a definição vem da base, uma edição **deste
+> workflow só passa a valer depois do merge** na `main`. Alterar o próprio gate
+> não tem como ser testado pelo PR que o altera (valide em branch de prova ou
+> depois do merge) — o gate não pode julgar a regra que ainda não está em vigor.
+
+> **Pré-requisito de plataforma — Actions event policy (repo público).** Desde
+> **02/12/2026** o GitHub **bloqueia o evento `pull_request_target` por padrão em
+> repositórios públicos**, salvo quando uma **Actions event policy** aplicável o
+> permite explicitamente. Sem a policy, o run deste workflow **nem começa**: morre
+> em **`startup_failure` antes de qualquer job**, o contexto obrigatório
+> `GATE 2 — parecer @sec` **não é publicado** e **todo PR fica `BLOCKED`** (só resta
+> o bypass `OrganizationAdmin`, que ignora o ruleset inteiro). A policy aplicável
+> (enforcement **Active**, condição `workflow_path` =
+> `.github/workflows/gate2-review.yml`, regra `restrict_action_events` com
+> `allowed_events: ["pull_request_target"]`) é **pré-requisito operacional** do
+> gatilho — não entra em diff, é *setting*:
+> `POST /repos/estudemarxismo/cms/actions/policies` (`gh api` precisa de permissão
+> de **Administration** no repo). Conferência:
+> `gh api repos/estudemarxismo/cms/actions/policies` (esperado: **1 policy ativa**).
+
 ## Modos
 
 | `GATE2_MODE` | Comportamento | Bloqueia merge? |
@@ -100,15 +160,33 @@ Execuções do script contra o histórico deste repositório:
 
 ## Limites conhecidos
 
-- **Anti-forja do passo, não do workflow.** O passo do gate roda o **código** do
-  ref base (§Anti-forja), mas o **arquivo de workflow**
-  (`.github/workflows/gate2-review.yml`) ainda é o do merge ref do PR — em
-  eventos `pull_request` o GitHub executa a definição trazida pelo PR. Um
-  colaborador com push que edite o próprio `gate2-review.yml` pode neutralizar o
-  passo antes que ele rode. Mitigação plena exigiria migrar o gatilho para
-  `pull_request_target` (definição sempre da base) com checkout explícito e sem
-  segredos no passo — mudança de gatilho fora do escopo deste card; registrada
-  como dívida.
+- **Anti-forja do passo *e* do workflow.** O passo do gate roda o **código** do
+  ref base (§Anti-forja) e o **arquivo de workflow** também vem do ref base
+  (§Gatilho `pull_request_target`): editar `.github/workflows/gate2-review.yml` no
+  PR não neutraliza mais o check. Limite remanescente: o gatilho é
+  `pull_request_target` com `branches: [main]`, então só PRs **contra a `main`**
+  são avaliados — um PR cuja base seja outro branch não roda o gate (mesma
+  limitação de antes e coerente com o ruleset `protege-main`, mas vale saber ao
+  empilhar PRs).
+- **Plataforma — `pull_request_target` bloqueado em repo público.** Desde
+  **02/12/2026** o GitHub **bloqueia o evento por padrão em repositório público**;
+  o gatilho só opera com a **Actions event policy** descrita em §Gatilho. **Se a
+  policy nunca existir/sumir:** o run cai em **`startup_failure` antes de qualquer
+  job**, o contexto `GATE 2 — parecer @sec` **não é reportado** e **todo PR fica
+  `BLOCKED`** — sem alternativa além do bypass `OrganizationAdmin`. Onde conferir:
+  `gh api repos/estudemarxismo/cms/actions/policies` (esperado: **1 policy ativa**
+  com `workflow_path` = `.github/workflows/gate2-review.yml`).
+- **Repositório público.** Com `persist-credentials: false` o `git fetch` do head é
+  **anônimo** — funciona porque `site`/`cms`/`schemas` são públicos. Se um deles
+  virar privado, o passo precisa de credencial de leitura e a decisão de
+  `persist-credentials` tem de ser revista.
+- **O gate não julga o próprio gate.** Como a definição do workflow vem da base,
+  uma alteração deste arquivo só entra em vigor **depois do merge**: durante o PR
+  que a altera, ainda roda a definição antiga da `main`. Alteração do gatilho/passo
+  tem de ser validada em branch de prova ou depois do merge. Corolário: o PR que
+  migra o gatilho **não consegue ficar verde no próprio check** (o contexto
+  `GATE 2 — parecer @sec` não é reportado sem a policy e o PR fica `BLOCKED`) — o
+  merge depende do bypass de `OrganizationAdmin`, com a decisão do PO no PR.
 - **Auto-parecer no diff do PR.** O script aceita `docs/reviews/*-review.md` do
   diff do próprio PR (`listReviewDocs().inPr` + `readDoc(preferHead)`): um PR de
   código pode incluir o próprio parecer e satisfazer o check. Dívida registrada
