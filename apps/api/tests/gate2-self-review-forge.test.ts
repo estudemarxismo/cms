@@ -200,9 +200,12 @@ describe('GATE 2 — parecer forjado no diff do próprio PR (anti-forja P1)', ()
     setTarget(repo, base);
 
     // O PR reescreve o parecer para APROVADO no próprio diff, cobrindo o head do
-    // código. O script anterior (`listReviewDocs` via docs.inPr + `readDoc` lendo
-    // HEAD_SHA) casava a versão reescrita e saía 0; o atual lê a lista e o
-    // conteúdo só do ref alvo (REPROVADO) ⇒ exit 1.
+    // código. "O script anterior" aqui é o da BASE do PR (`ef307ac`), não o do
+    // commit que removeu o fallback: naquele script (`listReviewDocs` via
+    // docs.inPr + `readDoc` lendo HEAD_SHA) a versão reescrita casava e saía 0;
+    // o script corrigido em `ae5b499` lê a lista e o conteúdo só do ref alvo
+    // (REPROVADO) ⇒ exit 1. O caso é RED contra `ef307ac` e GREEN desde
+    // `ae5b499` — o commit do fallback (S1/S2/S3b) não mudou o E-D3.
     write(repo, 'apps/api/src/evil3.ts', 'export const evil3 = true;\n');
     const codeHead = commit(repo, 'feat: código (#198)');
     write(repo, 'docs/reviews/rewrite-review.md', reviewDoc(codeHead, `${base}..${codeHead}`));
