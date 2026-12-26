@@ -95,5 +95,10 @@ export function createE2EMockGitHubClient(
       found.state = 'closed';
       return { number: found.number, url: found.url, state: 'closed', merged: false };
     },
+
+    async enableAutoMerge(): Promise<{ enabled: boolean; reason?: string }> {
+      // O stub E2E espelha o caminho de sucesso (PR aberto + auto-merge armado).
+      return { enabled: true };
+    },
   };
 }

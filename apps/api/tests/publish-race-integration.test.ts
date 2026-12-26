@@ -55,6 +55,7 @@ interface Harness {
   createPullRequest: ReturnType<typeof vi.fn>;
   getPullRequest: ReturnType<typeof vi.fn>;
   closePullRequest: ReturnType<typeof vi.fn>;
+  enableAutoMerge: ReturnType<typeof vi.fn>;
   deleteRemoteBranch: ReturnType<typeof vi.fn>;
   alertNotify: ReturnType<typeof vi.fn>;
 }
@@ -125,11 +126,13 @@ function createHarness(): Harness {
     url: 'https://github.com/estudemarxismo/site/pull/909',
     state: 'closed',
   }));
+  const enableAutoMerge = vi.fn(async () => ({ enabled: true }));
   const githubClient: GitHubPublisherClient = {
     getInstallationToken: vi.fn().mockResolvedValue('mock-token'),
     createPullRequest,
     getPullRequest,
     closePullRequest,
+    enableAutoMerge,
   };
 
   // Sink de alertas espiado: prova que o caminho `merged` da compensação ALERTA (e que
@@ -196,6 +199,7 @@ function createHarness(): Harness {
     createPullRequest,
     getPullRequest,
     closePullRequest,
+    enableAutoMerge,
     deleteRemoteBranch,
     alertNotify,
   };
@@ -386,6 +390,9 @@ describe('ADR-0010 — corrida de integração do publish (concorrência REAL)',
       expect(h.closePullRequest).toHaveBeenCalledTimes(1);
       expect(h.closePullRequest).toHaveBeenCalledWith(909);
       expect(h.deleteRemoteBranch).toHaveBeenCalledWith('editorial/glossario-race-edicao-durante');
+      // 409 NUNCA deixa auto-merge armado (achado M1): o armamento só acontece depois de
+      // o bookkeeping estar persistido — o PR do corpo velho é fechado, não armado.
+      expect(h.enableAutoMerge).not.toHaveBeenCalled();
 
       // NÃO-DIVERGÊNCIA: nenhum bookkeeping → sem `pr_open` espúrio; a revisão fica em
       // `in_review` na v2 (da edição), pronta para republicar com o corpo novo.
@@ -457,6 +464,9 @@ describe('ADR-0010 — corrida de integração do publish (concorrência REAL)',
       expect(revision?.version).toBe(1);
       expect(await h.db.select().from(publishRequests).all()).toHaveLength(1);
       expect(await h.db.select().from(editorialReviews).all()).toHaveLength(1);
+      // 200 com bookkeeping persistido → auto-merge armado 1× (depois da transação).
+      expect(h.enableAutoMerge).toHaveBeenCalledOnce();
+      expect(h.enableAutoMerge).toHaveBeenCalledWith(909, 'SQUASH');
       expect(activePublishLockCount()).toBe(0);
     } finally {
       h.close();
@@ -515,6 +525,7 @@ describe('ADR-0010 — corrida de integração do publish (concorrência REAL)',
       // apagar a branch (a decisão manda revisão MANUAL)…
       expect(h.closePullRequest).not.toHaveBeenCalled();
       expect(h.deleteRemoteBranch).not.toHaveBeenCalled();
+      expect(h.enableAutoMerge).not.toHaveBeenCalled();
       // …e o operador é avisado explicitamente (o texto do alerta promete branch preservada).
       expect(h.alertNotify).toHaveBeenCalledWith(
         expect.objectContaining({
