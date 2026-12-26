@@ -153,7 +153,7 @@ Ambiente do revisor: Windows 11 (Git Bash), `git 2.56.1.windows.1`, `node v26.15
 
 | # | Severidade | Descrição | Card | Dono |
 | :--- | :--- | :--- | :--- | :--- |
-| S3 | `[SUGESTÃO]` | Teste comportamental não fixa o `GATE2_TARGET_REF` (nem `fetch-depth: 0`) do YAML: mutar o env do job para o head do PR deixa a suíte verde — sugerir ler `env.GATE2_TARGET_REF` de `gateStepRun()` e afirmar `origin/main` | card sugerido a abrir (subsumido por `t_9c23e7de`) | `@infra` |
+| S3 | `[SUGESTÃO]` | Teste comportamental não fixa o `GATE2_TARGET_REF` (nem `fetch-depth: 0`) do YAML: mutar o env do job para o head do PR deixa a suíte verde — sugerir ler `env.GATE2_TARGET_REF` de `gateStepRun()` e afirmar `origin/main` | `t_45dca0d3` (subsumido por `t_9c23e7de`) | `@infra` |
 | N2 | `[MÉDIO]` (fora do diff) | Auto-parecer via `inPr`/`preferHead` no check (`cms`/`schemas`) | `t_3625ab93` | `@infra` |
 | N3 | `[MÉDIO]` (fora do diff) | Definição do workflow vem do merge ref em `pull_request` | `t_9c23e7de` / `t_56f9aaeb` | `@infra` |
 
@@ -195,7 +195,7 @@ Ambiente do revisor: Windows 11 (Git Bash), `git 2.56.1.windows.1`, `node v26.15
 - [x] CI do head `6e15f60`: 6 SUCCESS + `GATE 2` FAIL por design.
 - [x] Merge **squash** na `main` (GATE 2 do PO); rollback: `git revert <squash>` em PR de revert com `Refs #113` (o diff não toca runtime).
 - [x] Condições de merge: (1) este parecer (PR docs-only **#236**, atualizado nesta rodada) entra na `main`; (2) re-disparar o `GATE 2` do #234 (`gh run rerun 51881523945`) → deve ficar **PASS**; (3) não aplicar `gate2-exempt`; (4) squash no merge do PR de código.
-- [x] Pós-merge: executar `t_3625ab93` (inPr/preferHead) e acompanhar `t_9c23e7de`/`t_56f9aaeb`; abrir card para S3.
+- [x] Pós-merge: executar `t_3625ab93` (inPr/preferHead) e acompanhar `t_9c23e7de`/`t_56f9aaeb`; card da S3 aberto (`t_45dca0d3`).
 
 ## Referências
 

@@ -147,7 +147,7 @@ Ambiente do revisor: Windows 11 (Git Bash), `git 2.56.1.windows.1`, `node v26.15
 
 | # | Severidade | Descrição | Card | Dono |
 | :--- | :--- | :--- | :--- | :--- |
-| S3 | `[SUGESTÃO]` | Teste comportamental não fixa o `GATE2_TARGET_REF` (nem `fetch-depth: 0`) do YAML: mutar o env do job para o head do PR deixa a suíte verde — sugerir ler `env.GATE2_TARGET_REF` de `gateStepRun()` e afirmar `origin/main` | card sugerido a abrir (subsumido por `t_9c23e7de`) | `@infra` |
+| S3 | `[SUGESTÃO]` | Teste comportamental não fixa o `GATE2_TARGET_REF` (nem `fetch-depth: 0`) do YAML: mutar o env do job para o head do PR deixa a suíte verde — sugerir ler `env.GATE2_TARGET_REF` de `gateStepRun()` e afirmar `origin/main` | `t_45dca0d3` (subsumido por `t_9c23e7de`) | `@infra` |
 | N1 | `[MÉDIO]` (fora do diff) | Auto-parecer via `inPr`/`preferHead` no check (`schemas`/`cms`) | `t_3625ab93` | `@infra` |
 | N2 | `[MÉDIO]` (fora do diff) | Definição do workflow vem do merge ref em `pull_request` | `t_9c23e7de` / `t_56f9aaeb` | `@infra` |
 
@@ -189,7 +189,7 @@ Ambiente do revisor: Windows 11 (Git Bash), `git 2.56.1.windows.1`, `node v26.15
 - [x] CI do head: 5 SUCCESS + `GATE 2` FAIL por design (fecha com este parecer cross-repo na `main` do `cms`).
 - [x] Merge **squash** na `main` (GATE 2 do PO); rollback: `git revert <squash>` em PR de revert com `Refs #113` (o diff não toca runtime).
 - [x] Condições de merge: (1) este parecer entrar na `main` do `cms` (PR docs-only); (2) re-disparar o `GATE 2` do #24 (`gh run rerun 51881526584`) → deve ficar **PASS**; (3) não aplicar `gate2-exempt` (o caminho previsto é o parecer cross-repo).
-- [x] Pós-merge: executar `t_3625ab93` (inPr/preferHead) e acompanhar `t_9c23e7de`/`t_56f9aaeb`; abrir card para S3.
+- [x] Pós-merge: executar `t_3625ab93` (inPr/preferHead) e acompanhar `t_9c23e7de`/`t_56f9aaeb`; card da S3 aberto (`t_45dca0d3`).
 
 ## Referências
 
