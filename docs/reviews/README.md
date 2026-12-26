@@ -88,6 +88,8 @@
 | gate2-base-ref-cms (PR #235) | APROVADO | 3 | 2b7394d..c7cd15f | 26/12/2026 |
 | gate2-anti-forja-env-cms (PR #240) | APROVADO | 1 | a9949cc..893396d | 26/12/2026 |
 | gate2-anti-forja-env-schemas (cross-repo PR schemas#26) | APROVADO | 1 | 2a7d391..fcc07f2 | 26/12/2026 |
+| gate2-anti-forja-step-env-cms (PR #243) | APROVADO | 1 | 8668277..d5bb3cf | 26/12/2026 |
+| gate2-anti-forja-step-env-schemas (cross-repo PR schemas#27) | APROVADO | 1 | e8e9fc8..03f1150 | 26/12/2026 |
 | gate2-prt-cms (PR #244) | APROVADO | 1 | ce90958..690b80a | 26/12/2026 |
 | gate2-prt-schemas (cross-repo PR schemas#28) | APROVADO | 1 | 5d26ffc..29b5a95 | 26/12/2026 |
 | pr-template-accuracy-cms (PR #239) | APROVADO | 1 | ce90958..8299932 | 26/12/2026 |
