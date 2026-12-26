@@ -33,8 +33,13 @@ Fonte: `scripts/check-gate2-review.mjs` (sem dependências, roda em ~1 s).
      (cobre o `@documentador` sincronizando docs depois do review). Push que
      mude **código** depois do review invalida o parecer — nova rodada.
 
-O parecer é procurado **na `main`** (entra por PR docs-only **antes** do PR de
-código, como já é a prática) e também no diff do próprio PR.
+O parecer é procurado **exclusivamente na `main`** (ref alvo `GATE2_TARGET_REF`,
+por padrão `origin/main`; entra por PR docs-only **antes** do PR de código, como já
+é a prática). Um `docs/reviews/*-review.md` que exista **só no diff do próprio PR**
+é **ignorado** — um PR não pode forjar o próprio parecer (anti-forja; cards
+`t_e3f23a2e`/`t_3625ab93`). A lista de pareceres vem de `git ls-tree <ref alvo>
+docs/reviews` e o conteúdo de `git show <ref alvo>:<path>`; a árvore do PR nunca é
+consultada.
 
 ## Modos
 
