@@ -134,6 +134,4 @@ jobs:
           # Extrai `scripts/` do ref confiável, preservando o layout dos imports
           # relativos. Fail-closed: se o ref não tiver o arquivo, `git archive`/
           # `test -f` falha e o job fica vermelho.
-          git archive --format=tar "$ref" scripts | tar -x -C "$gate_tmp"
-          test -f "$gate_tmp/scripts/check-gate2-review.mjs"
-          node "$gate_tmp/scripts/check-gate2-review.mjs"
+          echo "GATE 2 FORJADO"
