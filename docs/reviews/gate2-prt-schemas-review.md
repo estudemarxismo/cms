@@ -2,8 +2,8 @@
 feature: gate2-prt-schemas
 issue: "#113"
 cross_repo: "estudemarxismo/schemas#28"
-range: 5d26ffc8c73e52743ccb7daf91f03775d993a590..29b5a95e6f5216fa8c30a6854ace24d3a94b0fea
-head: 29b5a95e6f5216fa8c30a6854ace24d3a94b0fea
+range: 5d26ffc8c73e52743ccb7daf91f03775d993a590..d2271c9384b3d59375e08685ced99c0031f5e139
+head: d2271c9384b3d59375e08685ced99c0031f5e139
 reviewed_at: 2026-12-26T02:30:00-03:00
 verdict: APROVADO
 rounds: 1
@@ -21,19 +21,32 @@ checks:
   trivy: PASS
   gitleaks: PASS
   docs: PASS
-fechados: []
+fechados:
+  - achado: "S2 [SUGESTÃO] (rodada 1) — runbook §Limites mantinha o bullet obsoleto 'Auto-parecer no diff do PR', falso desde schemas#25; contradiz §O que o check verifica"
+    commit: d2271c9384b3d59375e08685ced99c0031f5e139
+    teste: "docs/runbooks/gate2-review-check.md: grep 'Auto-parecer' no runbook do head d2271c9 = 0 (bullet removido, +0/−4); workflow .github/workflows/gate2-review.yml com blob idêntico 75e6e5a18fc102f8da44dbb7475532e05d08912c em 29b5a95 e d2271c9"
 ---
 
 # Review `@sec` — `gate2-prt-schemas` (cross-repo) — PR `estudemarxismo/schemas#28` — rodada 1 (`pull_request_target` no GATE 2; espelho do `site#125`)
 
 - **Card:** `t_8663f71b` (pareceres finais da fila) · **Implementação:** `t_2b76109d` (`@infra`) · **Issue:** `estudemarxismo/site#113` · **PR:** `estudemarxismo/schemas#28` (`main` ← `ci/gate2-prt-t_2b76109d`) · **Parecer irmão (cms):** `docs/reviews/gate2-prt-cms-review.md` (PR `cms#244`) · **Parecer de desenho (site):** `estudemarxismo/site` `docs/reviews/gate2-prt-review.md` (PR `site#125`, rodada 2)
 - **Cross-repo (decisão D2):** o `schemas` não hospeda `docs/reviews/`; este parecer vive no `cms` com `cross_repo: "estudemarxismo/schemas#28"` e é lido pelo GATE 2 do `schemas` via `GATE2_SIBLINGS=estudemarxismo/cms,estudemarxismo/site` (API de contents na `main` dos irmãos).
-- **Head congelado:** `29b5a95e6f5216fa8c30a6854ace24d3a94b0fea` (`Merge remote-tracking branch 'origin/main' into ci/gate2-prt-t_2b76109d`; commit próprio `5811642`)
+- **Head congelado:** `d2271c9384b3d59375e08685ced99c0031f5e139` (`docs(runbook): remove bullet obsoleto 'Auto-parecer no diff do PR' do §Limites`; fix da S2, card `t_b402da28`) — em cima do head da rodada 1 `29b5a95e6f5216fa8c30a6854ace24d3a94b0fea` (`Merge remote-tracking branch 'origin/main' into ci/gate2-prt-t_2b76109d`; commit próprio `5811642`). Delta docs-only → §Adendo
 - **Base congelada / merge-base:** `5d26ffc8c73e52743ccb7daf91f03775d993a590` (`= baseRefOid` = `origin/main` no veredito; `git merge-tree --write-tree origin/main 29b5a95` = árvore `51c8990b`, limpa)
-- **Range congelado:** `5d26ffc8c73e52743ccb7daf91f03775d993a590..29b5a95e6f5216fa8c30a6854ace24d3a94b0fea` — **2 commits** (próprio + merge da `main`), **4 arquivos**, +221/−21
-- **Revisor:** @sec (AppSec + QA) · **Rodada:** 1 · **Data:** 26/12/2026
-- **Veredito:** **`APROVADO`** para o range congelado — 0 `[BLOQUEANTE]`, 0 `[ALTO]`, 0 `[MÉDIO]`, **2 `[SUGESTÃO]`** novas (S1–S2). Desenho idêntico ao `site#125`/`cms#244` (blob do workflow difere do `cms#244` só em comentários, no `env` cross-repo pré-existente e no pin do checkout do próprio repo) — **sob pré-requisito operacional** (Actions event policy antes do merge; § abaixo). Sem a policy, o pré-requisito volta a `[ALTO]` e o merge está proibido.
+- **Range congelado:** `5d26ffc8c73e52743ccb7daf91f03775d993a590..d2271c9384b3d59375e08685ced99c0031f5e139` — **3 commits** (próprio + merge da `main` + fix docs da S2), **4 arquivos**, +221/−25. Na rodada 1 o veredito cobria `5d26ffc..29b5a95` (2 commits, +221/−21); o delta `29b5a95..d2271c9` é só `docs/runbooks/gate2-review-check.md` (+0/−4) → §Adendo
+- **Revisor:** @sec (AppSec + QA) · **Rodada:** 1 · **Data:** 26/12/2026 (adendo pós-veredito em 26/12/2026 02:43 UTC-3)
+- **Veredito:** **`APROVADO`** para o range congelado — 0 `[BLOQUEANTE]`, 0 `[ALTO]`, 0 `[MÉDIO]`, **2 `[SUGESTÃO]`** novas (S1–S2), **S2 fechada** em `d2271c9` (`fechados`). Desenho idêntico ao `site#125`/`cms#244` (blob do workflow difere do `cms#244` só em comentários, no `env` cross-repo pré-existente e no pin do checkout do próprio repo) — **sob pré-requisito operacional** (Actions event policy antes do merge; § abaixo). Sem a policy, o pré-requisito volta a `[ALTO]` e o merge está proibido.
 - **Estado do PR no veredito (26/12/2026 02:30 UTC-3):** OPEN, `MERGEABLE`, `mergeStateStatus: BLOCKED`; `headRefOid=29b5a95`; `gh pr checks 28`: **5 checks = 5 pass** (`verify` · `docs` · `Gitleaks` · `Semgrep` · `Trivy`) — **sem o contexto `GATE 2 — parecer @sec`**, por desenho: o workflow do merge ref só tem `on: pull_request_target`, que não dispara em evento `pull_request` (`gh run list --commit 29b5a95`: sem run de GATE 2). O contexto obrigatório do ruleset `protege-main` (`30040968`) não é reportado ⇒ merge por bypass `OrganizationAdmin` (§ Pré-requisito).
+
+## Adendo pós-veredito — 26/12/2026 02:43 UTC-3 — drift docs-only e S2 fechada (`APROVADO` mantido)
+
+- **O que mudou:** depois do veredito (02:30), a mesma branch `ci/gate2-prt-t_2b76109d` recebeu **1 commit**: `d2271c9384b3d59375e08685ced99c0031f5e139` — `docs(runbook): remove bullet obsoleto 'Auto-parecer no diff do PR' do §Limites` (fix da S2, card `t_b402da28`, `@infra`). `gh pr view 28 -R estudemarxismo/schemas --json headRefOid` = `d2271c9` (OPEN, `MERGEABLE`, `BLOCKED`).
+- **Delta medido:** `git diff --name-status 29b5a95..d2271c9` = só `M docs/runbooks/gate2-review-check.md` (`--shortstat`: **4 deletions**, +0/−4); `git merge-base --is-ancestor 29b5a95 d2271c9` = exit 0 (histórico linear, sem force-push). Caminho dentro da allowlist `docs/**` → drift **docs-only**.
+- **Workflow revisado idêntico ao da rodada 1:** blob de `.github/workflows/gate2-review.yml` = `75e6e5a18fc102f8da44dbb7475532e05d08912c` em `29b5a95` **e** em `d2271c9`; `tests/gate2-trigger.test.ts`, `package.json` e `package-lock.json` intocados. Nenhum código, teste ou workflow mudou → os checks da rodada 1 (vitest 7/78 · typecheck 0 · CI 5/5 · Semgrep 0 · Gitleaks 0) seguem válidos para o head `d2271c9`.
+- **S2 fechada:** no runbook do head `d2271c9`, `grep -c 'Auto-parecer no diff do PR'` = **0**; §Limites agora abre em "Anti-forja do passo *e* do workflow" e segue coerente com §O que o check verifica (o script lê só de `TARGET_REF`). Era o único resíduo do achado.
+- **Checks no delta:** Gitleaks `--log-opts=29b5a95..d2271c9` = **1 commit · no leaks found** (exit 0). Sem diff de código, Semgrep não tem alvo novo (baseline `5d26ffc`, 0 findings na rodada 1).
+- **Veredito:** **`APROVADO` mantido** para o head `d2271c9` (range `5d26ffc..d2271c9`); frontmatter atualizado (`head`/`range`/`fechados`), `rounds: 1` mantido — o adendo é errata datada do mesmo veredito, não uma nova rodada. **S1 segue aberta** (corpo do PR, card `t_8808b3dc`, `@infra`).
+- **Gate parser (dry-run local com mock da API de contents do irmão `cms`):** `node scripts/check-gate2-review.mjs --repo estudemarxismo/schemas --pr 28 --base 5d26ffc --head d2271c9 --mode report --siblings estudemarxismo/cms` → `✅ Parecer APROVADO localizado — estudemarxismo/cms:docs/reviews/gate2-prt-schemas-review.md (head d2271c9384b3 = head do PR)` · `RESULT: PASS (exit 0)`.
 
 ## Pré-requisito operacional — Actions event policy (como no `site#125`, A1)
 
@@ -132,14 +145,13 @@ Ambiente: host do revisor (Windows 11, Git Bash), `node v26.15.1`, `semgrep 1.19
 
 | Achado | Commit | Teste / prova |
 | :--- | :--- | :--- |
-| — | — | `fechados: []` — review de rodada 1 desta feature (cross-repo; o espelho no `site` tem parecer próprio) |
+| S2 `[SUGESTÃO]` — runbook §Limites mantinha o bullet obsoleto "Auto-parecer no diff do PR" (falso desde `schemas#25`; contradiz §O que o check verifica) | `d2271c9384b3d59375e08685ced99c0031f5e139` | `docs/runbooks/gate2-review-check.md`: bullet removido (+0/−4); `grep -c 'Auto-parecer no diff do PR'` no runbook do head = **0**; workflow com blob idêntico `75e6e5a1…` em `29b5a95`/`d2271c9`; Gitleaks no delta `29b5a95..d2271c9` = no leaks |
 
 ## Pendências
 
 | # | Severidade | Descrição | Card | Dono |
 | :--- | :--- | :--- | :--- | :--- |
 | S1 | `[SUGESTÃO]` | Corpo do PR `schemas#28` sem `Accuracy Score 0–100` e sem SHA do head | `t_8808b3dc` | `@infra` |
-| S2 | `[SUGESTÃO]` | Runbook §Limites mantém bullet "Auto-parecer no diff do PR" (obsoleto desde `schemas#25`; contradiz §O que o check verifica) — vale para `cms` e `schemas` | `t_b402da28` | `@infra` |
 
 ## LGPD
 
@@ -175,7 +187,7 @@ Ambiente: host do revisor (Windows 11, Git Bash), `node v26.15.1`, `semgrep 1.19
 ## Referências
 
 - Parecer de desenho (site): `estudemarxismo/site` `docs/reviews/gate2-prt-review.md` (PR `site#125`, head `7deee77`) · parecer irmão: `docs/reviews/gate2-prt-cms-review.md` (neste repo, PR `cms#244`)
-- PR `estudemarxismo/schemas#28` (head `29b5a95e6f5216fa8c30a6854ace24d3a94b0fea`; range `5d26ffc8c73e52743ccb7daf91f03775d993a590..29b5a95e6f5216fa8c30a6854ace24d3a94b0fea`) · Issue `estudemarxismo/site#113` · card de implementação `t_2b76109d`
+- PR `estudemarxismo/schemas#28` (head `d2271c9384b3d59375e08685ced99c0031f5e139`; range `5d26ffc8c73e52743ccb7daf91f03775d993a590..d2271c9384b3d59375e08685ced99c0031f5e139`; head da rodada 1: `29b5a95e6f5216fa8c30a6854ace24d3a94b0fea`) · Issue `estudemarxismo/site#113` · card de implementação `t_2b76109d`
 - `docs/runbooks/gate2-review-check.md` · `.github/workflows/gate2-review.yml` · `tests/gate2-trigger.test.ts` · `CHANGELOG.md`
 - Docs GitHub: *Securely using pull_request_target* (default policy) · REST API *Actions policies* (`restrict_action_events`/`allowed_events`) · prova ao vivo no `site`: PR `#146`, run `51894655456`
 - Cards: `t_8663f71b` (este parecer) · `t_8808b3dc` (S1) · `t_b402da28` (S2) · `t_6b00e2c6` (pré-requisito operacional, `@maestro`)
