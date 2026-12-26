@@ -84,7 +84,10 @@
 | pipeline-conteudo-automerge (PR #232) | APROVADO | 2 | ee4b5b8..8185cd0 | 25/12/2026 |
 | gate2-anti-forja-cms (PR #234) | APROVADO | 3 | ef307ac..6e15f60 | 25/12/2026 |
 | gate2-anti-forja-schemas (cross-repo PR schemas#24) | APROVADO | 2 | 46530b90..1e41f03 | 25/12/2026 |
-| gate2-base-ref-schemas (cross-repo PR schemas#25) | APROVADO | 2 | d58c3e9..025d3c0 | 26/12/2026 |
+| gate2-base-ref-schemas (cross-repo PR schemas#25) | APROVADO | 3 | 2a7d391..49e6ab9 | 26/12/2026 |
+| gate2-base-ref-cms (PR #235) | APROVADO | 3 | 2b7394d..c7cd15f | 26/12/2026 |
+| gate2-anti-forja-env-cms (PR #240) | APROVADO | 1 | a9949cc..893396d | 26/12/2026 |
+| gate2-anti-forja-env-schemas (cross-repo PR schemas#26) | APROVADO | 1 | 2a7d391..fcc07f2 | 26/12/2026 |
 
 ## Referências
 
