@@ -193,10 +193,6 @@ Execuções do script contra o histórico deste repositório:
   migra o gatilho **não consegue ficar verde no próprio check** (o contexto
   `GATE 2 — parecer @sec` não é reportado sem a policy e o PR fica `BLOCKED`) — o
   merge depende do bypass de `OrganizationAdmin`, com a decisão do PO no PR.
-- **Auto-parecer no diff do PR.** O script aceita `docs/reviews/*-review.md` do
-  diff do próprio PR (`listReviewDocs().inPr` + `readDoc(preferHead)`): um PR de
-  código pode incluir o próprio parecer e satisfazer o check. Dívida registrada
-  no site (card `t_e3f23a2e`, `[MÉDIO]`); vale igualmente para este repositório.
 - **Bypass.** O ruleset `protege-main` lista `OrganizationAdmin` (e a integração
   do CMS) com `bypass_mode: always`. Um admin pode mesclar por cima de qualquer
   ruleset — inclusive deste check. Nenhum ruleset constrange o próprio admin;
